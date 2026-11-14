@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -241,9 +241,27 @@ def check_density(density: int) -> None:
         raise ValueError(f"LDPlayer must be 480 DPI; actual Android density is {density} DPI")
 
 
+@dataclass(frozen=True)
+class DesktopSettings:
+    click_timeout_ms: int = 5000
+    session_interval_ms: int = 5000
+    run_count: int = 1
+    run_forever: bool = False
+
+
 class DesktopControl:
-    def __init__(self, timeout_ms: int = 5000, stop_event: threading.Event | None = None):
+    def __init__(
+        self,
+        timeout_ms: int = 5000,
+        stop_event: threading.Event | None = None,
+        session_interval_ms: int = 5000,
+        run_count: int = 1,
+        run_forever: bool = False,
+    ):
         self.timeout_ms = timeout_ms
+        self.session_interval_ms = session_interval_ms
+        self.run_count = run_count
+        self.run_forever = run_forever
         self.stop_event = stop_event or threading.Event()
         self._runner: Runner | None = None
         self._lock = threading.Lock()
@@ -261,6 +279,44 @@ class DesktopControl:
                 self._runner.change_timeout_s = parsed / 1000
         return parsed
 
+    def apply_options(
+        self, timeout: str, interval: str, count: str, forever: bool
+    ) -> DesktopSettings:
+        try:
+            timeout_ms = int(timeout.strip())
+        except ValueError as error:
+            raise ValueError("Click timeout must be an integer in ms") from error
+        if not 100 <= timeout_ms <= 120000:
+            raise ValueError("Click timeout must be between 100 and 120000 ms")
+        try:
+            interval_ms = int(interval.strip())
+        except ValueError as error:
+            raise ValueError("Session interval must be an integer in ms") from error
+        if not 0 <= interval_ms <= 3600000:
+            raise ValueError("Session interval must be between 0 and 3600000 ms")
+        try:
+            run_count = int(count.strip())
+        except ValueError as error:
+            raise ValueError("Run count must be an integer") from error
+        if not 1 <= run_count <= 10000:
+            raise ValueError("Run count must be between 1 and 10000")
+        if not isinstance(forever, bool):
+            raise TypeError("Run forever must be a checkbox value")
+        with self._lock:
+            self.timeout_ms = timeout_ms
+            self.session_interval_ms = interval_ms
+            self.run_count = run_count
+            self.run_forever = forever
+            if self._runner is not None:
+                self._runner.change_timeout_s = timeout_ms / 1000
+            return DesktopSettings(timeout_ms, interval_ms, run_count, forever)
+
+    def settings(self) -> DesktopSettings:
+        with self._lock:
+            return DesktopSettings(
+                self.timeout_ms, self.session_interval_ms, self.run_count, self.run_forever
+            )
+
     def attach(self, runner: Runner) -> None:
         with self._lock:
             self._runner = runner
@@ -271,19 +327,26 @@ class DesktopControl:
             self._runner = None
 
 
-def load_timeout(path: Path) -> int:
+def load_settings(path: Path) -> DesktopSettings:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))["click_timeout_ms"]
+        values = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(values, dict):
+            raise TypeError("Invalid settings file")
         control = DesktopControl()
-        return control.apply_timeout_ms(str(value))
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return 5000
+        return control.apply_options(
+            str(values.get("click_timeout_ms", 5000)),
+            str(values.get("session_interval_ms", 5000)),
+            str(values.get("run_count", 1)),
+            values.get("run_forever", False),
+        )
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return DesktopSettings()
 
 
-def save_timeout(path: Path, timeout_ms: int) -> None:
+def save_settings(path: Path, settings: DesktopSettings) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps({"click_timeout_ms": timeout_ms}), encoding="utf-8")
+    temporary.write_text(json.dumps(asdict(settings)), encoding="utf-8")
     temporary.replace(path)
 
 
@@ -347,7 +410,7 @@ def run_session(
                     )
                     return "paused"
                 if runner.finished:
-                    emit({"event": "session_end"})
+                    emit({"event": "session_end", "reason": runner.finished_reason})
                     return "finished"
                 frame = source.latest()
                 if control.stop_event.is_set():
@@ -360,3 +423,57 @@ def run_session(
     finally:
         control.detach()
         source.stop()
+
+
+def wait_for_start(
+    source: DesktopSource, make_runner: Callable[[], Runner], control: DesktopControl
+) -> bool:
+    source.start()
+    try:
+        detector = make_runner().screens["init"]["detectors"][0]
+        deadline = time.monotonic() + 30
+        while not control.stop_event.is_set():
+            frame = source.latest()
+            if frame is None:
+                raise RuntimeError("LDPlayer frame capture stopped")
+            check_resolution(source.raw_width, source.raw_height)
+            if detector.detect(frame) is not None:
+                return True
+            if time.monotonic() >= deadline:
+                raise RuntimeError("LDPlayer did not return to adventure start")
+        return False
+    finally:
+        source.stop()
+
+
+def run_repeated_sessions(
+    run_once: Callable[[], str],
+    wait_until_ready: Callable[[], bool],
+    control: DesktopControl,
+    emit: Callable[[dict[str, Any]], None],
+) -> str:
+    completed = 0
+    while not control.stop_event.is_set():
+        result = run_once()
+        if result != "finished":
+            return result
+        completed += 1
+        settings = control.settings()
+        emit(
+            {
+                "event": "run_progress",
+                "completed": completed,
+                "total": None if settings.run_forever else settings.run_count,
+            }
+        )
+        if not settings.run_forever and completed >= settings.run_count:
+            return "finished"
+        emit({"event": "interval", "interval_ms": settings.session_interval_ms})
+        if control.stop_event.wait(settings.session_interval_ms / 1000):
+            emit({"event": "stopped"})
+            return "stopped"
+        if not wait_until_ready():
+            emit({"event": "stopped"})
+            return "stopped"
+    emit({"event": "stopped"})
+    return "stopped"

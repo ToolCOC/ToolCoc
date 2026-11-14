@@ -4,9 +4,10 @@ from threading import Event
 import numpy as np
 import pytest
 
-from gametool.core import Frame, Point
+from gametool.core import Frame, Match, Point, Rect
 from gametool.desktop import (
     DesktopControl,
+    DesktopSettings,
     LdInstance,
     LdWindow,
     StopAwareInput,
@@ -14,12 +15,14 @@ from gametool.desktop import (
     check_resolution,
     clear_output,
     is_ldplayer_process,
-    load_timeout,
+    load_settings,
     parse_adb_devices,
     parse_ldconsole_list2,
+    run_repeated_sessions,
     run_session,
-    save_timeout,
+    save_settings,
     select_ldplayer_serial,
+    wait_for_start,
 )
 
 
@@ -87,6 +90,127 @@ def test_apply_timeout_changes_running_runner():
     assert runner.change_timeout_s == 2.5
     with pytest.raises(ValueError, match="timeout"):
         control.apply_timeout_ms("0")
+
+
+def test_apply_options_updates_running_timeout_and_keeps_values_on_invalid_input():
+    class Runner:
+        change_timeout_s = 5.0
+
+    runner = Runner()
+    control = DesktopControl()
+    control.attach(runner)
+
+    assert control.apply_options("2500", "7500", "3", True) == DesktopSettings(2500, 7500, 3, True)
+    assert runner.change_timeout_s == 2.5
+
+    with pytest.raises(ValueError, match="Session interval"):
+        control.apply_options("3000", "-1", "2", False)
+    assert control.settings() == DesktopSettings(2500, 7500, 3, True)
+
+
+def test_repeated_sessions_obey_count_and_interval():
+    class InstantEvent(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = []
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            return False
+
+    stopped = InstantEvent()
+    control = DesktopControl(stop_event=stopped)
+    control.apply_options("5000", "2500", "3", False)
+    runs = []
+    ready = []
+    events = []
+
+    result = run_repeated_sessions(
+        lambda: runs.append(True) or "finished",
+        lambda: ready.append(True) or True,
+        control,
+        events.append,
+    )
+
+    assert result == "finished"
+    assert len(runs) == 3
+    assert len(ready) == 2
+    assert stopped.waits == [2.5, 2.5]
+    assert [event["event"] for event in events] == [
+        "run_progress",
+        "interval",
+        "run_progress",
+        "interval",
+        "run_progress",
+    ]
+
+
+def test_infinite_sessions_stop_during_interval():
+    class StopAfterTwo(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = 0
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 2:
+                self.set()
+                return True
+            return False
+
+    stopped = StopAfterTwo()
+    control = DesktopControl(stop_event=stopped)
+    control.apply_options("5000", "1000", "1", True)
+    runs = []
+    events = []
+
+    result = run_repeated_sessions(
+        lambda: runs.append(True) or "finished", lambda: True, control, events.append
+    )
+
+    assert result == "stopped"
+    assert len(runs) == 2
+    assert events[-1]["event"] == "stopped"
+
+
+def test_wait_for_start_checks_init_without_clicking():
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        started = False
+        stopped = False
+        index = 0
+
+        def start(self):
+            self.started = True
+
+        def latest(self):
+            self.index += 1
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, self.index)
+
+        def stop(self):
+            self.stopped = True
+
+    class Detector:
+        calls = 0
+
+        def detect(self, frame):
+            self.calls += 1
+            return Match(1.0, Rect(100, 200, 40, 20)) if self.calls == 2 else None
+
+    detector = Detector()
+    source = Source()
+
+    assert (
+        wait_for_start(
+            source,
+            lambda: type("Runner", (), {"screens": {"init": {"detectors": [detector]}}})(),
+            DesktopControl(),
+        )
+        is True
+    )
+    assert source.started and source.stopped
+    assert detector.calls == 2
 
 
 def test_wrong_resolution_stops_before_runner_is_created(tmp_path: Path):
@@ -264,6 +388,7 @@ def test_finished_session_emits_log_and_stops_source(tmp_path: Path):
             self.events = []
             self.paused_reason = None
             self.finished = False
+            self.finished_reason = "accept"
 
         def process(self, frame):
             self.events.append({"event": "click", "screen": "accept"})
@@ -281,6 +406,7 @@ def test_finished_session_emits_log_and_stops_source(tmp_path: Path):
     assert runner.change_timeout_s == 2.5
     assert source.stopped is True
     assert [event["event"] for event in emitted] == ["ready", "click", "session_end"]
+    assert emitted[-1]["reason"] == "accept"
     assert emitted[0]["density"] == 480
     assert '"screen": "accept"' in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
 
@@ -299,11 +425,11 @@ def test_clear_output_removes_logs_and_captures_but_keeps_settings(tmp_path: Pat
     assert (tmp_path / "settings.json").read_text(encoding="utf-8") == "settings"
 
 
-def test_timeout_setting_is_saved_and_loaded(tmp_path: Path):
+def test_session_settings_are_saved_and_loaded(tmp_path: Path):
     settings = tmp_path / "GameTool" / "settings.json"
 
-    save_timeout(settings, 2750)
+    save_settings(settings, DesktopSettings(2750, 7500, 3, True))
 
-    assert load_timeout(settings) == 2750
+    assert load_settings(settings) == DesktopSettings(2750, 7500, 3, True)
     settings.write_text("broken", encoding="utf-8")
-    assert load_timeout(settings) == 5000
+    assert load_settings(settings) == DesktopSettings()

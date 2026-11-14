@@ -54,8 +54,9 @@ thời điểm game đổi màu.
   frame vào `output/` cùng log `events.jsonl`.
 - Flow hiện quyết định bằng màu: xanh đánh, đỏ rút. Bộ đọc glyph là module tùy chọn và
   chưa bật trong flow vì chưa có đủ crop chữ số.
-- `accept` kết thúc một session và dừng tool. Đếm đuốc đang tắt vì chưa có crop chữ số `0`.
-- Nút `advance` dùng offset `[0, -95]` theo plan. Kiểm tra điểm này trên `diagnose` trước
+- `accept` hoặc việc game quay về màn **Bắt Đầu Phiêu Lưu** sau khi đã vào lượt kết thúc
+  một session. Đếm đuốc đang tắt vì chưa có crop chữ số `0`.
+- Nút `advance` dùng offset `[0, -45]` để bấm gần tâm vòng tròn. Kiểm tra điểm này trên `diagnose` trước
   khi chạy phiên thật.
 - Matcher hiện dùng OpenCV grayscale CCOEFF. Mask chữ cho `tap_continue` được tạo tự động
   từ crop bằng Otsu. Có thể thêm matcher, policy hoặc action bằng class mới rồi đăng ký trong
@@ -80,14 +81,17 @@ tìm được instance, có nhiều instance cùng chạy, ADB chưa bật, ho�
 ghi lỗi trong bảng log và không click. Nếu LDPlayer đặt ở độ phân giải khác, chỉnh độ
 phân giải và DPI của instance rồi khởi động lại giả lập trước khi bấm Start.
 
-**Stop** dừng sau thao tác ADB đang thực hiện. Ô **Timeout click (ms)** là thời gian chờ
-màn hình đổi sau mỗi click trước khi retry; bấm **Apply** để áp dụng ngay cho session đang
-chạy và lưu cho lần mở sau. GameTool giữ khoảng cách click tối thiểu 1 giây và các giới
-hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại `%LOCALAPPDATA%\GameTool\output`;
-cấu hình timeout lưu tại `%LOCALAPPDATA%\GameTool\settings.json`.
+**Stop** dừng sau thao tác ADB đang thực hiện hoặc trong lúc chờ giữa hai lượt. Ô
+**Timeout click (ms)** là thời gian chờ màn hình đổi sau mỗi click trước khi retry.
+**Nghỉ giữa lượt (ms)** mặc định 5000 ms; **Số lượt** mặc định 1. Tick **Chạy vô hạn** để
+lặp cho đến khi bấm Stop. Sau mỗi lượt, app đợi màn hình **Bắt Đầu Phiêu Lưu** xuất hiện
+rồi mới chạy tiếp. **Apply** hoặc **Start** áp dụng và lưu các giá trị tại
+`%LOCALAPPDATA%\GameTool\settings.json`. GameTool giữ khoảng cách click tối thiểu 1 giây
+và các giới hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại
+`%LOCALAPPDATA%\GameTool\output`.
 Nút **Xóa log** xóa bảng log, file sự kiện và toàn bộ ảnh capture trong
 `%LOCALAPPDATA%\GameTool\output`. Nếu đang chạy, app dừng session trước rồi xóa;
-cấu hình timeout vẫn được giữ lại.
+cấu hình vẫn được giữ lại.
 
 PyInstaller phải chạy trên Windows để tạo và thử file `.exe`. `bun run build` trên macOS
 chỉ tạo wheel/sdist Python, không tạo được file Windows `.exe`.

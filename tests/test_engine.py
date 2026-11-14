@@ -142,6 +142,37 @@ def test_router_uses_known_initial_screen_before_scanning_unrelated_screens():
     assert unrelated.calls == 0
 
 
+def test_returning_to_start_after_progress_ends_session_without_clicking_start():
+    clock = FakeClock()
+    inner = FakeInput()
+    initial = StubDetector(Rect(100, 200, 40, 20))
+    advance = StubDetector(Rect(200, 300, 40, 20), False)
+    runner = Runner(
+        screens={
+            "init": {"detectors": [initial], "action": {"type": "click"}, "next": ["advance"]},
+            "advance": {"detectors": [advance], "action": {"type": "click"}},
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+    runner.process(Frame(image, 0, 1))
+    initial.active = False
+    advance.active = True
+    clock.value = 1.1
+    runner.process(Frame(image, 1.1, 2))
+    initial.active = True
+    advance.active = False
+    clock.value = 2.2
+
+    runner.process(Frame(image, 2.2, 3))
+
+    assert runner.finished is True
+    assert runner.finished_reason == "returned_to_start"
+    assert inner.taps == [Point(120, 210), Point(220, 310)]
+
+
 def test_click_jitter_stays_inside_requested_radius():
     clock = FakeClock()
     inner = FakeInput()
@@ -178,6 +209,86 @@ def test_invalid_click_target_pauses_without_input():
     runner.process(Frame(np.zeros((960, 540, 3), np.uint8), 0, 1))
     assert inner.taps == []
     assert runner.paused_reason == "click outside game frame"
+
+
+def test_choice_waits_until_color_region_enters_view():
+    class SlidingColor:
+        calls = 0
+
+        def classify(self, image, rect=None):
+            self.calls += 1
+            return (
+                ColorResult(None, float("inf"), 0)
+                if self.calls == 1
+                else ColorResult("green", 5, 500)
+            )
+
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "choice": {
+                "detectors": [
+                    StubDetector(Rect(100, 730, 80, 20)),
+                    StubDetector(Rect(330, 730, 120, 20)),
+                ],
+                "decide": {
+                    "classifier": SlidingColor(),
+                    "relative_to": 1,
+                    "rect": (-30, 90, 197, 28),
+                    "map": {"green": 1, "red": 0},
+                },
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+
+    runner.process(Frame(image, 0, 1))
+    assert runner.paused_reason is None
+    assert inner.taps == []
+
+    clock.value = 1
+    runner.process(Frame(image, 1, 2))
+    assert inner.taps == [Point(390, 740)]
+
+
+def test_choice_pauses_when_color_region_never_enters_view():
+    class OutsideColor:
+        def classify(self, image, rect=None):
+            return ColorResult(None, float("inf"), 0)
+
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "choice": {
+                "detectors": [
+                    StubDetector(Rect(100, 730, 80, 20)),
+                    StubDetector(Rect(330, 730, 120, 20)),
+                ],
+                "decide": {
+                    "classifier": OutsideColor(),
+                    "relative_to": 1,
+                    "rect": (-30, 90, 197, 28),
+                    "map": {"green": 1, "red": 0},
+                },
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        unknown_screen_timeout_s=2,
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+    for index, tick in enumerate((0, 1, 2.1), 1):
+        clock.value = tick
+        runner.process(Frame(image, tick, index))
+
+    assert inner.taps == []
+    assert runner.paused_reason == "choice color region unavailable"
 
 
 def test_gated_input_prevents_simultaneous_clicks_from_two_callers():

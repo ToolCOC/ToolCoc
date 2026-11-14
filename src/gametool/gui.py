@@ -16,10 +16,12 @@ from gametool.desktop import (
     clear_output,
     data_root,
     discover_ldplayer,
-    load_timeout,
+    load_settings,
     resource_root,
+    run_repeated_sessions,
     run_session,
-    save_timeout,
+    save_settings,
+    wait_for_start,
 )
 from gametool.engine import ClickGate, GatedInput, RealClock, Runner
 
@@ -28,10 +30,16 @@ class GameToolWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("GameTool - Phiêu Lưu Cổ Vật")
-        self.root.geometry("800x520")
-        self.root.minsize(800, 520)
+        self.root.geometry("800x550")
+        self.root.minsize(800, 550)
         self.root.resizable(False, False)
-        self.control = DesktopControl(load_timeout(data_root() / "settings.json"))
+        settings = load_settings(data_root() / "settings.json")
+        self.control = DesktopControl(
+            settings.click_timeout_ms,
+            session_interval_ms=settings.session_interval_ms,
+            run_count=settings.run_count,
+            run_forever=settings.run_forever,
+        )
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.worker: threading.Thread | None = None
         self._clear_after_stop = False
@@ -57,7 +65,23 @@ class GameToolWindow:
         ttk.Button(options, text="Xóa log", command=self.clear_logs).grid(
             row=0, column=5, padx=(12, 0)
         )
+        ttk.Label(options, text="Nghỉ giữa lượt (ms):").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        )
+        self.interval_var = tk.StringVar(value=str(settings.session_interval_ms))
+        ttk.Entry(options, textvariable=self.interval_var, width=10).grid(
+            row=1, column=2, sticky="w", pady=(10, 0)
+        )
+        ttk.Label(options, text="Số lượt:").grid(row=1, column=3, sticky="e", pady=(10, 0))
+        self.run_count_var = tk.StringVar(value=str(settings.run_count))
+        self.run_count_entry = ttk.Entry(options, textvariable=self.run_count_var, width=8)
+        self.run_count_entry.grid(row=1, column=4, sticky="w", pady=(10, 0))
+        self.forever_var = tk.BooleanVar(value=settings.run_forever)
+        ttk.Checkbutton(
+            options, text="Chạy vô hạn", variable=self.forever_var, command=self._toggle_run_count
+        ).grid(row=1, column=5, sticky="w", padx=(12, 0), pady=(10, 0))
         options.grid_columnconfigure(6, weight=1)
+        self._toggle_run_count()
 
         self.status_var = tk.StringVar(value="Sẵn sàng. Bấm Start để tìm LDPlayer.")
         ttk.Label(content, textvariable=self.status_var).pack(anchor="w", pady=(12, 8))
@@ -87,18 +111,35 @@ class GameToolWindow:
         item = self.log.insert("", "end", values=(now, event, details))
         self.log.see(item)
 
-    def apply(self) -> None:
+    def _toggle_run_count(self) -> None:
+        self.run_count_entry.configure(state="disabled" if self.forever_var.get() else "normal")
+
+    def apply(self) -> bool:
         try:
-            value = self.control.apply_timeout_ms(self.timeout_var.get())
-            save_timeout(data_root() / "settings.json", value)
+            settings = self.control.apply_options(
+                self.timeout_var.get(),
+                self.interval_var.get(),
+                self.run_count_var.get(),
+                self.forever_var.get(),
+            )
+            save_settings(data_root() / "settings.json", settings)
         except (ValueError, OSError) as error:
-            messagebox.showerror("Timeout không hợp lệ", str(error), parent=self.root)
-            return
-        self.timeout_var.set(str(value))
-        self.append_log("Cấu hình", f"Chờ màn hình đổi: {value} ms")
+            messagebox.showerror("Cấu hình không hợp lệ", str(error), parent=self.root)
+            return False
+        self.timeout_var.set(str(settings.click_timeout_ms))
+        self.interval_var.set(str(settings.session_interval_ms))
+        self.run_count_var.set(str(settings.run_count))
+        mode = "vô hạn" if settings.run_forever else f"{settings.run_count} lượt"
+        self.append_log(
+            "Cấu hình",
+            f"Chờ màn hình đổi {settings.click_timeout_ms} ms · nghỉ {settings.session_interval_ms} ms · {mode}",
+        )
+        return True
 
     def start(self) -> None:
         if self.worker is not None and self.worker.is_alive():
+            return
+        if not self.apply():
             return
         self.control.stop_event.clear()
         self.start_button.configure(state="disabled")
@@ -162,13 +203,18 @@ class GameToolWindow:
                     clock,
                 )
 
-            run_session(
-                source,
-                make_runner,
+            run_repeated_sessions(
+                lambda: run_session(
+                    source,
+                    make_runner,
+                    self.control,
+                    self.messages.put,
+                    data_root() / "output",
+                    density,
+                ),
+                lambda: wait_for_start(source, make_runner, self.control),
                 self.control,
                 self.messages.put,
-                data_root() / "output",
-                density,
             )
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             self.messages.put({"event": "error", "reason": str(error)})
@@ -197,7 +243,19 @@ class GameToolWindow:
                     self.append_log("Tạm dừng", f"{event['reason']} · {event['frame']}")
                 elif kind == "session_end":
                     self.status_var.set("Hoàn tất session")
-                    self.append_log("Hoàn tất", "Đã bấm Chấp Nhận và kết thúc session")
+                    detail = (
+                        "Game đã quay về Bắt Đầu Phiêu Lưu"
+                        if event.get("reason") == "returned_to_start"
+                        else "Đã bấm Chấp Nhận và kết thúc session"
+                    )
+                    self.append_log("Hoàn tất", detail)
+                elif kind == "run_progress":
+                    total = "∞" if event["total"] is None else str(event["total"])
+                    self.status_var.set(f"Đã hoàn tất {event['completed']}/{total} lượt")
+                    self.append_log("Tiến độ", f"{event['completed']}/{total} lượt")
+                elif kind == "interval":
+                    self.status_var.set(f"Nghỉ {event['interval_ms']} ms trước lượt tiếp theo")
+                    self.append_log("Nghỉ", f"{event['interval_ms']} ms")
                 elif kind == "stopped":
                     self.status_var.set("Đã dừng")
                     self.append_log("Đã dừng", "Không gửi thêm click")

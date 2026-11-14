@@ -85,11 +85,14 @@ class Runner:
         self.wait_since = 0.0
         self.retry_count = 0
         self.unknown_since: float | None = None
+        self.unready_color_since: float | None = None
         self.cooldowns: dict[str, float] = {}
         self.click_times: deque[float] = deque()
         self.preferred_screen: str | None = "init" if "init" in screens else None
+        self.left_start = False
         self.paused_reason: str | None = None
         self.finished = False
+        self.finished_reason: str | None = None
         self.events: list[dict[str, Any]] = []
 
     def process(self, frame: Frame) -> None:
@@ -101,6 +104,7 @@ class Runner:
             matches = self._matches(interrupt, frame)
             if matches is None:
                 continue
+            self.unready_color_since = None
             if (
                 now >= self.cooldowns.get(interrupt["name"], 0)
                 and self.input.gate.ready()
@@ -130,6 +134,7 @@ class Runner:
             self._pause("ambiguous screen", frame)
             return
         if not recognized:
+            self.unready_color_since = None
             if self.unknown_since is None:
                 self.unknown_since = now
             elif now - self.unknown_since >= self.unknown_screen_timeout_s:
@@ -137,6 +142,14 @@ class Runner:
             return
         self.unknown_since = None
         name, screen, matches = recognized[0]
+        if name == "init" and self.left_start:
+            self.finished = True
+            self.finished_reason = "returned_to_start"
+            return
+        if name != "init":
+            self.left_start = True
+        if "decide" not in screen:
+            self.unready_color_since = None
         if self.waiting_screen is not None:
             if name != self.waiting_screen:
                 self.waiting_screen, self.retry_count = None, 0
@@ -182,11 +195,19 @@ class Runner:
                     self._pause(f"unknown win-rate glyph: {error}", frame)
                     return
             if key is None:
+                if result.distance == float("inf"):
+                    if self.unready_color_since is None:
+                        self.unready_color_since = now
+                    elif now - self.unready_color_since >= self.unknown_screen_timeout_s:
+                        self._pause("choice color region unavailable", frame)
+                    return
+                self.unready_color_since = None
                 self._pause(
                     f"unknown choice color: {result.distance:.1f}, pixels={result.pixel_count}",
                     frame,
                 )
                 return
+            self.unready_color_since = None
             selected = matches[key]
             action = {"type": "click"}
         if action is None or not self._act(action, selected, frame):
@@ -195,6 +216,7 @@ class Runner:
         self.preferred_screen = next(iter(screen.get("next", [])), name)
         if screen.get("session_end"):
             self.finished = True
+            self.finished_reason = name
         else:
             self.waiting_screen, self.wait_since = name, now
 

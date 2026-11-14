@@ -58,7 +58,7 @@ def test_advance_detects_button_at_native_pixel_8a_scale():
     result = diagnose_frame(frame, flow, root / "assets")["screens"]["advance"]
 
     assert result["found"] is True
-    assert result["click"] == [271, 973]
+    assert result["click"] == [271, 1023]
 
 
 def test_claim_now_detects_popup_at_native_pixel_8a_scale():

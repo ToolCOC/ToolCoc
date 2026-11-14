@@ -19,7 +19,7 @@ screens:
       threshold: 0.90
       sharpness_ratio_min: 0.6
       brightness_tolerance: 0.15
-    action: {type: click, offset: [0, -95], jitter_px: 4}
+    action: {type: click, offset: [0, -45], jitter_px: 4}
   tap_continue:
     detect:
       template: tap_continue.png

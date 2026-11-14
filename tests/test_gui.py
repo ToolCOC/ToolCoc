@@ -2,6 +2,7 @@ from pathlib import Path
 from queue import Queue
 from threading import Event
 
+from gametool.desktop import DesktopControl, DesktopSettings, load_settings
 from gametool.gui import GameToolWindow
 
 
@@ -93,3 +94,29 @@ def test_clear_logs_waits_for_running_session_to_close_files(tmp_path: Path, mon
 
     assert not output.exists()
     assert window.status_var.value == "Đã xóa log và ảnh chụp"
+
+
+def test_apply_saves_session_interval_and_run_mode(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    class Value:
+        def __init__(self, value):
+            self.value = value
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.control = DesktopControl()
+    window.timeout_var = Value("2500")
+    window.interval_var = Value("7500")
+    window.run_count_var = Value("3")
+    window.forever_var = Value(True)
+    window.append_log = lambda event, details: None
+
+    assert window.apply() is True
+    assert window.control.settings() == DesktopSettings(2500, 7500, 3, True)
+    assert load_settings(tmp_path / "settings.json") == DesktopSettings(2500, 7500, 3, True)
