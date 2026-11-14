@@ -163,6 +163,11 @@ def data_root() -> Path:
     return (Path(base) if base else Path.home() / ".local" / "share") / "GameTool"
 
 
+def clear_output(output: Path) -> None:
+    if output.exists():
+        shutil.rmtree(output)
+
+
 def find_adb() -> Path:
     candidates = [
         resource_root() / "adb.exe",
@@ -227,8 +232,13 @@ def discover_ldplayer() -> tuple[Path, str, str]:
 
 
 def check_resolution(width: int, height: int) -> None:
-    if (width, height) != (1080, 2040):
-        raise ValueError(f"LDPlayer must be 1080x2040; actual framebuffer is {width}x{height}")
+    if (width, height) != (1080, 1920):
+        raise ValueError(f"LDPlayer must be 1080x1920; actual framebuffer is {width}x{height}")
+
+
+def check_density(density: int) -> None:
+    if density != 480:
+        raise ValueError(f"LDPlayer must be 480 DPI; actual Android density is {density} DPI")
 
 
 class DesktopControl:
@@ -294,6 +304,7 @@ def run_session(
     control: DesktopControl,
     emit: Callable[[dict[str, Any]], None],
     output: Path,
+    density: int,
 ) -> str:
     source.start()
     try:
@@ -304,9 +315,17 @@ def run_session(
         if frame is None:
             raise RuntimeError("LDPlayer did not return a frame")
         check_resolution(source.raw_width, source.raw_height)
+        check_density(density)
         runner = make_runner()
         control.attach(runner)
-        emit({"event": "ready", "resolution": "1080x2040", "timeout_ms": control.timeout_ms})
+        emit(
+            {
+                "event": "ready",
+                "resolution": "1080x1920",
+                "density": density,
+                "timeout_ms": control.timeout_ms,
+            }
+        )
         output.mkdir(parents=True, exist_ok=True)
         with (output / "events.jsonl").open("a", encoding="utf-8") as log:
             while not control.stop_event.is_set():

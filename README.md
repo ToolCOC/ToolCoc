@@ -75,16 +75,19 @@ bun run package:win
 
 Lệnh tạo một file `dist/GameTool.exe`. Chép file này cho người dùng; họ chỉ cần mở một
 instance LDPlayer và bấm **Start**. App tự tìm cửa sổ LDPlayer, xác định ADB serial của
-instance đó và kiểm tra framebuffer đúng **1080×2040** trước cú click đầu tiên. Nếu không
+instance đó và kiểm tra framebuffer đúng **1080×1920**, mật độ hiển thị **480 DPI** trước cú click đầu tiên. Nếu không
 tìm được instance, có nhiều instance cùng chạy, ADB chưa bật, hoặc độ phân giải sai, app
 ghi lỗi trong bảng log và không click. Nếu LDPlayer đặt ở độ phân giải khác, chỉnh độ
-phân giải của instance rồi khởi động lại giả lập trước khi bấm Start.
+phân giải và DPI của instance rồi khởi động lại giả lập trước khi bấm Start.
 
 **Stop** dừng sau thao tác ADB đang thực hiện. Ô **Timeout click (ms)** là thời gian chờ
 màn hình đổi sau mỗi click trước khi retry; bấm **Apply** để áp dụng ngay cho session đang
 chạy và lưu cho lần mở sau. GameTool giữ khoảng cách click tối thiểu 1 giây và các giới
 hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại `%LOCALAPPDATA%\GameTool\output`;
 cấu hình timeout lưu tại `%LOCALAPPDATA%\GameTool\settings.json`.
+Nút **Xóa log** xóa bảng log, file sự kiện và toàn bộ ảnh capture trong
+`%LOCALAPPDATA%\GameTool\output`. Nếu đang chạy, app dừng session trước rồi xóa;
+cấu hình timeout vẫn được giữ lại.
 
 PyInstaller phải chạy trên Windows để tạo và thử file `.exe`. `bun run build` trên macOS
 chỉ tạo wheel/sdist Python, không tạo được file Windows `.exe`.
@@ -97,7 +100,9 @@ installer bằng Inno Setup và tạo Release kèm `GameToolSetup.exe`. Vào m�
 GitHub repository, tải trực tiếp file setup và gửi cho người dùng cuối. Mỗi Release có tag
 gồm version và commit rút gọn, nên có thể xác định đúng source của file setup. Có thể chạy
 thủ công từ **Actions → Build Windows Setup → Run workflow** trên `main` khi cần. Người dùng
-cuối chỉ cần chạy file setup; không cần Bun, uv, Python hoặc source.
+cuối chỉ cần chạy file setup; không cần Bun, uv, Python hoặc source. Trong setup có ô
+**Create a desktop shortcut**, mặc định bỏ chọn. Biểu tượng của app, shortcut và setup
+được tạo từ `assets/logo.jpg`; chạy `bun run icon:build` nếu thay ảnh logo.
 
 Nếu bạn có máy build Windows, chạy `bun run package:setup` tại repo để tạo
 `dist/GameToolSetup.exe`. Script sẽ tự gọi `bun run package:win` trước. Máy build cần Bun,

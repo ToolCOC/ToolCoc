@@ -1,0 +1,95 @@
+from pathlib import Path
+from queue import Queue
+from threading import Event
+
+from gametool.gui import GameToolWindow
+
+
+def test_clear_logs_button_clears_visible_rows_and_saved_capture(tmp_path: Path, monkeypatch):
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "events.jsonl").write_text("event", encoding="utf-8")
+    (output / "paused.png").write_bytes(b"image")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    class Log:
+        def __init__(self):
+            self.rows = ["old"]
+
+        def get_children(self):
+            return self.rows[:]
+
+        def delete(self, row):
+            self.rows.remove(row)
+
+    class Status:
+        value = ""
+
+        def set(self, value):
+            self.value = value
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.worker = None
+    window.log = Log()
+    window.status_var = Status()
+
+    window.clear_logs()
+
+    assert window.log.rows == []
+    assert not output.exists()
+    assert window.status_var.value == "Đã xóa log và ảnh chụp"
+
+
+def test_clear_logs_waits_for_running_session_to_close_files(tmp_path: Path, monkeypatch):
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "events.jsonl").write_text("event", encoding="utf-8")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    class Worker:
+        def is_alive(self):
+            return True
+
+    class Button:
+        def configure(self, **kwargs):
+            pass
+
+    class Status:
+        value = ""
+
+        def set(self, value):
+            self.value = value
+
+    class Log:
+        def get_children(self):
+            return ["old"]
+
+        def delete(self, row):
+            pass
+
+    class Root:
+        def after(self, delay, callback):
+            pass
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.worker = Worker()
+    window.control = type("Control", (), {"stop_event": Event()})()
+    window.start_button = Button()
+    window.stop_button = Button()
+    window.status_var = Status()
+    window.log = Log()
+    window.root = Root()
+    window.messages = Queue()
+    window._clear_after_stop = False
+    window.append_log = lambda event, details: None
+
+    window.clear_logs()
+
+    assert window.control.stop_event.is_set()
+    assert output.exists()
+
+    window.messages.put({"event": "worker_done"})
+    window.poll()
+
+    assert not output.exists()
+    assert window.status_var.value == "Đã xóa log và ảnh chụp"

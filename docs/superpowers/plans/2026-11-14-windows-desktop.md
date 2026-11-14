@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Use superpowers:executing-plans to implement this plan task-by-task. Leave the working tree uncommitted.
 
-**Goal:** Ship a Windows GUI executable that automatically runs the existing game flow in a 1080×2040 LDPlayer instance.
+**Goal:** Ship a Windows GUI executable that automatically runs the existing game flow in a 1080×1920, 480 DPI LDPlayer instance.
 
 **Architecture:** A discovery and session module owns LDPlayer/ADB selection, resolution validation, stop handling, and runner events. A Tkinter module renders state and drains worker events. The Bun packaging script builds a windowed PyInstaller executable with assets and ADB.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Click timeout is the post-click screen-change wait in milliseconds.
-- The framebuffer must be exactly 1080×2040 before any click.
+- The framebuffer must be exactly 1080×1920 with Android density 480 DPI before any click.
 - GUI callbacks must not block the Tkinter event loop.
 - Do not stage or commit.
 

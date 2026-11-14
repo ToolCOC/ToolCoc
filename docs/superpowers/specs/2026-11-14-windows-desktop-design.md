@@ -11,7 +11,7 @@ Use the existing Python ADB frame and input adapters with a Tkinter desktop wind
 ## Behavior
 
 - On Start, discover one running LDPlayer instance and its ADB device. If several instances cannot be identified unambiguously, show an error and do not click.
-- Capture one frame and require an actual framebuffer size of 1080×2040 before creating the runner.
+- Capture one frame and require an actual framebuffer size of 1080×1920 and Android density of 480 DPI before creating the runner.
 - Start runs on a worker thread; Stop requests cancellation between captures. All UI updates come through the Tkinter event loop.
 - The log table shows time, event, and details. Runner events remain in `%LOCALAPPDATA%\GameTool\output\events.jsonl`.
 - Apply validates a positive click timeout in milliseconds, persists it under the user's local application data, and updates the running runner.

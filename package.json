@@ -19,10 +19,11 @@
     "run:ldplayer:sendinput": "uv run gametool run --backend dxcam --input sendinput --window-title LDPlayer",
     "capture": "uv run gametool capture",
     "capture:window": "uv run gametool capture --backend dxcam --window-title LDPlayer",
+    "icon:build": "uv run python scripts/make_icon.py",
     "diagnose": "uv run gametool diagnose",
     "bench": "uv run gametool bench",
     "package:check": "bun build scripts/package-win.ts scripts/package-setup.ts scripts/release-win.ts --target=bun --outdir output/packager-check",
-    "package:win": "bun scripts/package-win.ts",
+    "package:win": "bun run icon:build && bun scripts/package-win.ts",
     "package:setup": "bun run package:win && bun scripts/package-setup.ts",
     "release:win": "bun scripts/release-win.ts"
   }

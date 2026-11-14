@@ -13,6 +13,8 @@ test("Windows package embeds GUI, assets, config and ADB in one executable", () 
     const args = pyinstallerArgs(join(temp, "repo"), join(temp, "adb.exe"));
     expect(args).toContain("--onefile");
     expect(args).toContain("--windowed");
+    expect(args).toContain("--icon");
+    expect(args).toContain(join(temp, "repo", "assets", "logo.ico"));
     expect(args).toContain("src/gametool/gui.py");
     expect(args.some((arg) => arg.endsWith(";assets"))).toBe(true);
     expect(args.some((arg) => arg.endsWith(";config"))).toBe(true);

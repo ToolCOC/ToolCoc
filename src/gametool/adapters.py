@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,14 @@ class AdbClient:
 
     def device_state(self) -> str:
         return self._run(["get-state"]).decode(errors="replace").strip()
+
+    def display_density(self) -> int:
+        output = self._run(["shell", "wm", "density"]).decode(errors="replace")
+        for kind in ("Override", "Physical"):
+            match = re.search(rf"(?m)^{kind} density:\s*(\d+)\s*$", output)
+            if match:
+                return int(match.group(1))
+        raise ValueError(f"Could not read Android display density: {output.strip()}")
 
     def screencap(self) -> bytes:
         return self._run(["exec-out", "screencap", "-p"])

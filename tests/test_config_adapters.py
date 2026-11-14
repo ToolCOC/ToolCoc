@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 import pytest
 
-from gametool.adapters import AdbFrameSource, AdbInput, FileSource
+from gametool.adapters import AdbClient, AdbFrameSource, AdbInput, FileSource
 from gametool.config import load_flow
 from gametool.core import Point
 from gametool.engine import ClickGate, GatedInput
@@ -58,14 +58,44 @@ def test_adb_input_maps_full_native_9_by_20_frame():
     assert adb.taps == [(200, 2200)]
 
 
-def test_adb_input_maps_full_ldplayer_1080_by_2040_frame():
-    image = np.full((2040, 1080, 3), (30, 150, 220), np.uint8)
+def test_adb_input_maps_full_ldplayer_1080_by_1920_frame():
+    image = np.full((1920, 1080, 3), (30, 150, 220), np.uint8)
     adb = FakeAdb(image)
     source = AdbFrameSource(adb)
     source.start()
-    assert source.latest().image.shape == (1020, 540, 3)
-    AdbInput(adb, source).tap(Point(270, 510))
-    assert adb.taps == [(540, 1020)]
+    assert source.latest().image.shape == (960, 540, 3)
+    AdbInput(adb, source).tap(Point(270, 480))
+    assert adb.taps == [(540, 960)]
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        (b"Physical density: 480\n", 480),
+        (b"Physical density: 320\nOverride density: 480\n", 480),
+        (b"Physical density: 480\nOverride density: 320\n", 320),
+    ],
+)
+def test_adb_display_density_uses_effective_android_density(output: bytes, expected: int):
+    client = AdbClient("adb", "emulator-5554")
+    commands = []
+
+    def run(args):
+        commands.append(args)
+        return output
+
+    client._run = run
+
+    assert client.display_density() == expected
+    assert commands == [["shell", "wm", "density"]]
+
+
+def test_adb_display_density_rejects_unknown_output():
+    client = AdbClient("adb", "emulator-5554")
+    client._run = lambda args: b"Unknown command\n"
+
+    with pytest.raises(ValueError, match="density"):
+        client.display_density()
 
 
 def test_file_source_replays_images_once(tmp_path: Path):

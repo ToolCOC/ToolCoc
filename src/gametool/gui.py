@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
-from typing import Any
+from typing import Any, cast
 
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.desktop import (
     DesktopControl,
     StopAwareInput,
+    clear_output,
     data_root,
     discover_ldplayer,
     load_timeout,
@@ -32,12 +34,13 @@ class GameToolWindow:
         self.control = DesktopControl(load_timeout(data_root() / "settings.json"))
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.worker: threading.Thread | None = None
+        self._clear_after_stop = False
 
         content = ttk.Frame(root, padding=16)
         content.pack(fill="both", expand=True)
         ttk.Label(content, text="GameTool", font=("Segoe UI", 16, "bold")).pack(anchor="w")
         ttk.Label(
-            content, text="Tự động Phiêu Lưu Cổ Vật trên LDPlayer · yêu cầu 1080 × 2040"
+            content, text="Tự động Phiêu Lưu Cổ Vật trên LDPlayer · yêu cầu 1080 × 1920 · 480 DPI"
         ).pack(anchor="w", pady=(2, 14))
 
         options = ttk.LabelFrame(content, text="Điều khiển", padding=10)
@@ -51,7 +54,10 @@ class GameToolWindow:
         self.timeout_entry = ttk.Entry(options, textvariable=self.timeout_var, width=10)
         self.timeout_entry.grid(row=0, column=3, padx=(0, 8))
         ttk.Button(options, text="Apply", command=self.apply).grid(row=0, column=4)
-        options.grid_columnconfigure(5, weight=1)
+        ttk.Button(options, text="Xóa log", command=self.clear_logs).grid(
+            row=0, column=5, padx=(12, 0)
+        )
+        options.grid_columnconfigure(6, weight=1)
 
         self.status_var = tk.StringVar(value="Sẵn sàng. Bấm Start để tìm LDPlayer.")
         ttk.Label(content, textvariable=self.status_var).pack(anchor="w", pady=(12, 8))
@@ -98,7 +104,7 @@ class GameToolWindow:
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
         self.status_var.set("Đang tìm LDPlayer...")
-        self.append_log("Start", "Đang tìm LDPlayer và kiểm tra độ phân giải")
+        self.append_log("Start", "Đang tìm LDPlayer và kiểm tra độ phân giải, DPI")
         self.worker = threading.Thread(target=self.run_worker, name="GameToolWorker", daemon=True)
         self.worker.start()
 
@@ -108,11 +114,31 @@ class GameToolWindow:
         self.status_var.set("Đang dừng...")
         self.append_log("Stop", "Đang chờ thao tác ADB hiện tại kết thúc")
 
+    def clear_logs(self) -> None:
+        if self.worker is not None and self.worker.is_alive():
+            self._clear_after_stop = True
+            if not self.control.stop_event.is_set():
+                self.stop()
+            self.status_var.set("Đang dừng để xóa log và ảnh chụp...")
+            return
+        self._clear_logs_now()
+
+    def _clear_logs_now(self) -> None:
+        try:
+            clear_output(data_root() / "output")
+        except OSError as error:
+            messagebox.showerror("Không xóa được log", str(error), parent=self.root)
+            return
+        for row in self.log.get_children():
+            self.log.delete(row)
+        self.status_var.set("Đã xóa log và ảnh chụp")
+
     def run_worker(self) -> None:
         try:
             adb_path, serial, title = discover_ldplayer()
             self.messages.put({"event": "device", "title": title, "serial": serial})
             adb = AdbClient(str(adb_path), serial)
+            density = adb.display_density()
             source = AdbFrameSource(adb)
 
             def make_runner() -> Runner:
@@ -137,7 +163,12 @@ class GameToolWindow:
                 )
 
             run_session(
-                source, make_runner, self.control, self.messages.put, data_root() / "output"
+                source,
+                make_runner,
+                self.control,
+                self.messages.put,
+                data_root() / "output",
+                density,
             )
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             self.messages.put({"event": "error", "reason": str(error)})
@@ -153,8 +184,10 @@ class GameToolWindow:
                     self.status_var.set(f"{event['title']} · {event['serial']}")
                     self.append_log("LDPlayer", f"{event['title']} · ADB {event['serial']}")
                 elif kind == "ready":
-                    self.status_var.set("Đang chạy · 1080 × 2040")
-                    self.append_log("Đã kết nối", f"1080 × 2040 · timeout {event['timeout_ms']} ms")
+                    self.status_var.set("Đang chạy · 1080 × 1920 · 480 DPI")
+                    self.append_log(
+                        "Đã kết nối", f"1080 × 1920 · 480 DPI · timeout {event['timeout_ms']} ms"
+                    )
                 elif kind == "click":
                     self.append_log("Click", f"{event['screen']} · score {event['score']:.3f}")
                 elif kind == "interrupt":
@@ -174,6 +207,9 @@ class GameToolWindow:
                 elif kind == "worker_done":
                     self.start_button.configure(state="normal")
                     self.stop_button.configure(state="disabled")
+                    if self._clear_after_stop:
+                        self._clear_after_stop = False
+                        self._clear_logs_now()
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -185,6 +221,8 @@ class GameToolWindow:
 
 def main() -> None:
     root = tk.Tk()
+    if sys.platform == "win32":
+        cast(Any, root).iconbitmap(default=str(resource_root() / "assets" / "logo.ico"))
     style = ttk.Style(root)
     if root.tk.call("tk", "windowingsystem") == "win32" and "vista" in style.theme_names():
         style.theme_use("vista")

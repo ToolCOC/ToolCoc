@@ -12,6 +12,7 @@ from gametool.desktop import (
     StopAwareInput,
     StopRequested,
     check_resolution,
+    clear_output,
     is_ldplayer_process,
     load_timeout,
     parse_adb_devices,
@@ -61,14 +62,14 @@ def test_browser_title_does_not_count_as_ldplayer_process():
 
 
 def test_ldconsole_parser_keeps_running_instances():
-    output = "0,LDPlayer,111,222,1,1234,4444,1080,2040,320\n1,LDPlayer-1,333,444,0,2345,5555\n"
+    output = "0,LDPlayer,111,222,1,1234,4444,1080,1920,480\n1,LDPlayer-1,333,444,0,2345,5555\n"
 
     assert parse_ldconsole_list2(output) == [LdInstance(0, "LDPlayer", 111, 1234)]
 
 
 def test_resolution_guard_checks_actual_framebuffer():
-    check_resolution(1080, 2040)
-    with pytest.raises(ValueError, match="1080x2040"):
+    check_resolution(1080, 1920)
+    with pytest.raises(ValueError, match="1080x1920"):
         check_resolution(1080, 2400)
 
 
@@ -106,9 +107,46 @@ def test_wrong_resolution_stops_before_runner_is_created(tmp_path: Path):
     source = Source()
     created = []
 
-    with pytest.raises(ValueError, match="1080x2040"):
+    with pytest.raises(ValueError, match="1080x1920"):
         run_session(
-            source, lambda: created.append(True), DesktopControl(5000), lambda event: None, tmp_path
+            source,
+            lambda: created.append(True),
+            DesktopControl(5000),
+            lambda event: None,
+            tmp_path,
+            480,
+        )
+
+    assert created == []
+    assert source.stopped is True
+
+
+def test_wrong_density_stops_before_runner_is_created(tmp_path: Path):
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        stopped = False
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, 1)
+
+        def stop(self):
+            self.stopped = True
+
+    source = Source()
+    created = []
+
+    with pytest.raises(ValueError, match="480 DPI"):
+        run_session(
+            source,
+            lambda: created.append(True),
+            DesktopControl(5000),
+            lambda event: None,
+            tmp_path,
+            320,
         )
 
     assert created == []
@@ -120,7 +158,7 @@ def test_stop_after_capture_sends_no_click(tmp_path: Path):
 
     class Source:
         raw_width = 1080
-        raw_height = 2040
+        raw_height = 1920
         stopped = False
 
         def start(self):
@@ -128,7 +166,7 @@ def test_stop_after_capture_sends_no_click(tmp_path: Path):
 
         def latest(self):
             stop.set()
-            return Frame(np.zeros((1020, 540, 3), np.uint8), 0.0, 1)
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, 1)
 
         def stop(self):
             self.stopped = True
@@ -138,7 +176,7 @@ def test_stop_after_capture_sends_no_click(tmp_path: Path):
     control = DesktopControl(5000, stop_event=stop)
 
     result = run_session(
-        source, lambda: created.append(True), control, lambda event: None, tmp_path
+        source, lambda: created.append(True), control, lambda event: None, tmp_path, 480
     )
 
     assert result == "stopped"
@@ -171,13 +209,13 @@ def test_stop_during_process_reports_stopped_instead_of_error(tmp_path: Path):
 
     class Source:
         raw_width = 1080
-        raw_height = 2040
+        raw_height = 1920
 
         def start(self):
             pass
 
         def latest(self):
-            return Frame(np.zeros((1020, 540, 3), np.uint8), 0.0, 1)
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, 1)
 
         def stop(self):
             pass
@@ -198,7 +236,7 @@ def test_stop_during_process_reports_stopped_instead_of_error(tmp_path: Path):
 
     events = []
     result = run_session(
-        Source(), lambda: Runner(), DesktopControl(5000, stopped), events.append, tmp_path
+        Source(), lambda: Runner(), DesktopControl(5000, stopped), events.append, tmp_path, 480
     )
 
     assert result == "stopped"
@@ -208,14 +246,14 @@ def test_stop_during_process_reports_stopped_instead_of_error(tmp_path: Path):
 def test_finished_session_emits_log_and_stops_source(tmp_path: Path):
     class Source:
         raw_width = 1080
-        raw_height = 2040
+        raw_height = 1920
         stopped = False
 
         def start(self):
             pass
 
         def latest(self):
-            return Frame(np.zeros((1020, 540, 3), np.uint8), 0.0, 1)
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, 1)
 
         def stop(self):
             self.stopped = True
@@ -235,13 +273,30 @@ def test_finished_session_emits_log_and_stops_source(tmp_path: Path):
     runner = Runner()
     emitted = []
 
-    result = run_session(source, lambda: runner, DesktopControl(2500), emitted.append, tmp_path)
+    result = run_session(
+        source, lambda: runner, DesktopControl(2500), emitted.append, tmp_path, 480
+    )
 
     assert result == "finished"
     assert runner.change_timeout_s == 2.5
     assert source.stopped is True
     assert [event["event"] for event in emitted] == ["ready", "click", "session_end"]
+    assert emitted[0]["density"] == 480
     assert '"screen": "accept"' in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+
+
+def test_clear_output_removes_logs_and_captures_but_keeps_settings(tmp_path: Path):
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "events.jsonl").write_text("event", encoding="utf-8")
+    (output / "paused_20261114_120000.png").write_bytes(b"image")
+    (tmp_path / "settings.json").write_text("settings", encoding="utf-8")
+
+    clear_output(output)
+    clear_output(output)
+
+    assert not output.exists()
+    assert (tmp_path / "settings.json").read_text(encoding="utf-8") == "settings"
 
 
 def test_timeout_setting_is_saved_and_loaded(tmp_path: Path):

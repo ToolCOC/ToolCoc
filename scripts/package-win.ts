@@ -9,6 +9,7 @@ export function pyinstallerArgs(root: string, adb: string): string[] {
     "uv", "run", "--extra", "windows", "pyinstaller",
     "--noconfirm", "--clean", "--onefile", "--windowed",
     "--name", "GameTool", "--paths", "src", "--collect-all", "cv2",
+    "--icon", join(root, "assets", "logo.ico"),
     "--add-data", `${join(root, "assets")};assets`,
     "--add-data", `${join(root, "config")};config`,
     ...binaries.flatMap((file) => ["--add-binary", `${file};.`]),
