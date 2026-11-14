@@ -1,0 +1,16 @@
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
+.codex/
+.cursor/
+.gemini/
+.mcp.json
+.vscode/
+build/
+dist/
+output/

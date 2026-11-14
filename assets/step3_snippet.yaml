@@ -1,0 +1,15 @@
+# Artifact Adventure - Step 3: tap_continue (màn hình nhận thưởng)
+# Chỉ quan tâm dòng chữ "Chạm điểm bất kì để tiếp tục"; thấy là click bất kỳ chỗ nào.
+tap_continue:
+  template: templates/tap_continue.png         # 305x31, chữ xám trên nền tối
+  mask: templates/tap_continue_mask.png        # chỉ so khớp pixel chữ, bỏ qua nền mờ thay đổi
+  source_frame: captures/step3_tap_continue.jpg  # 598x1028 (cả cửa sổ BlueStacks)
+  template_rect: [126, 939, 305, 31]           # x, y, w, h trong ảnh gốc
+  roi: [100, 920, 360, 70]                     # tạm theo ảnh này, sẽ tính lại sau khi chuẩn hóa frame
+  preprocess: [grayscale]
+  threshold: 0.85                              # chữ: 0.97 khi nền đổi; không chữ: 0.18-0.34
+  action:
+    type: click_anywhere
+    point: [0.5, 0.5]                          # tương đối trong vùng game (giữa màn hình), không phụ thuộc kích thước
+    jitter_px: 6
+  post_delay_ms: 300                           # chờ màn hình đóng rồi mới xét bước tiếp theo

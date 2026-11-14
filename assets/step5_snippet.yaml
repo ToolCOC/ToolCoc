@@ -1,0 +1,18 @@
+# Artifact Adventure - Step 5: accept (bước cuối, kết thúc 1 session)
+btn_accept:
+  template: templates/btn_accept.png         # 285x66, chữ "Chấp Nhận" (KHÔNG gồm "Tổng thu: 15135" vì số đổi)
+  template_rect: [372, 297, 285, 66]
+  source_frame: captures/step5_accept.png    # 1024x470 (ảnh gốc, đang bị phóng to ~1.84x)
+  roi: null                                  # chờ ảnh cỡ cửa sổ thật
+  click_offset: [0, 0]                       # tâm chữ ≈ tâm nút
+  preprocess: [grayscale]
+  threshold: 0.90
+  gates:                                     # chặn trạng thái bị popup che (mờ/tối)
+    sharpness_min: 300                       # tạm; mẫu sạch ≈ 536, blur nhẹ ≈ 206-300. PHẢI hiệu chỉnh lại sau khi chuẩn hóa tỉ lệ frame
+    fill_color:
+      point_rect: [340, 270, 30, 20]         # vùng nền xanh lá của nút (không có chữ)
+      ref_BGR: [73, 205, 144]
+      max_distance: 12                       # nút bị tối/phủ màu -> không click
+  after_click:
+    session_end: true                        # đánh dấu hết 1 session, quay lại bước 1 hoặc dừng tool theo cấu hình
+    post_delay_ms: 500

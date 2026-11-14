@@ -1,0 +1,245 @@
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+
+from gametool.core import Frame, Match, Point, Rect
+from gametool.engine import ClickGate, ClickTooSoon, GatedInput, Runner
+from gametool.vision import ColorResult
+
+
+class FakeClock:
+    def __init__(self):
+        self.value = 0.0
+
+    def now(self):
+        return self.value
+
+
+class FakeInput:
+    def __init__(self):
+        self.taps = []
+
+    def tap(self, point):
+        self.taps.append(point)
+
+
+def test_gate_allows_first_click_then_enforces_one_second_for_all_actions():
+    clock = FakeClock()
+    inner = FakeInput()
+    input_control = GatedInput(inner, ClickGate(clock, jitter=(0, 0)))
+    input_control.tap(Point(1, 2))
+    clock.value = 0.999
+    with pytest.raises(ClickTooSoon):
+        input_control.tap(Point(3, 4))
+    assert len(inner.taps) == 1
+    clock.value = 1.0
+    input_control.tap(Point(3, 4))
+    assert inner.taps == [Point(1, 2), Point(3, 4)]
+
+
+@dataclass
+class StubDetector:
+    rect: Rect
+    active: bool = True
+    calls: int = 0
+
+    def detect(self, frame):
+        self.calls += 1
+        return Match(1.0, self.rect) if self.active else None
+
+
+def test_runner_waits_for_screen_change_and_interrupt_uses_same_gate():
+    clock = FakeClock()
+    inner = FakeInput()
+    main = StubDetector(Rect(100, 200, 40, 20))
+    popup = StubDetector(Rect(300, 400, 40, 20), False)
+    runner = Runner(
+        screens={"advance": {"detectors": [main], "action": {"type": "click"}}},
+        interrupts=[{"name": "claim", "detectors": [popup], "action": {"type": "click"}}],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        change_timeout_s=5,
+        max_retries=2,
+    )
+    frame = Frame(np.zeros((960, 540, 3), np.uint8), 0, 1)
+    runner.process(frame)
+    assert inner.taps == [Point(120, 210)]
+    clock.value = 1.1
+    runner.process(Frame(frame.image, 1.1, 2))
+    assert len(inner.taps) == 1
+    popup.active = True
+    runner.process(Frame(frame.image, 1.1, 3))
+    assert inner.taps[-1] == Point(320, 410)
+    clock.value = 1.5
+    runner.process(Frame(frame.image, 1.5, 4))
+    assert len(inner.taps) == 2
+
+
+def test_runner_pauses_after_bounded_retries():
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "advance": {
+                "detectors": [StubDetector(Rect(0, 0, 20, 20))],
+                "action": {"type": "click"},
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        change_timeout_s=2,
+        max_retries=2,
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+    for index, tick in enumerate([0, 2.1, 4.2, 6.3], 1):
+        clock.value = tick
+        runner.process(Frame(image, tick, index))
+    assert len(inner.taps) == 3
+    assert runner.paused_reason == "advance did not change after 2 retries"
+
+
+def test_temporary_unknown_frame_does_not_reset_change_wait():
+    clock = FakeClock()
+    inner = FakeInput()
+    detector = StubDetector(Rect(100, 200, 40, 20))
+    runner = Runner(
+        screens={"advance": {"detectors": [detector], "action": {"type": "click"}}},
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        change_timeout_s=5,
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+    runner.process(Frame(image, 0, 1))
+    detector.active = False
+    clock.value = 1.1
+    runner.process(Frame(image, 1.1, 2))
+    detector.active = True
+    clock.value = 1.2
+    runner.process(Frame(image, 1.2, 3))
+    assert len(inner.taps) == 1
+
+
+def test_router_uses_known_initial_screen_before_scanning_unrelated_screens():
+    clock = FakeClock()
+    initial = StubDetector(Rect(100, 200, 40, 20))
+    unrelated = StubDetector(Rect(200, 300, 40, 20), False)
+    runner = Runner(
+        screens={
+            "init": {"detectors": [initial], "action": {"type": "click"}, "next": ["advance"]},
+            "advance": {"detectors": [unrelated], "action": {"type": "click"}},
+        },
+        interrupts=[],
+        input_control=GatedInput(FakeInput(), ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+    )
+    runner.process(Frame(np.zeros((960, 540, 3), np.uint8), 0, 1))
+    assert initial.calls == 1
+    assert unrelated.calls == 0
+
+
+def test_click_jitter_stays_inside_requested_radius():
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "init": {
+                "detectors": [StubDetector(Rect(100, 200, 40, 20))],
+                "action": {"type": "click", "jitter_px": 4},
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+    )
+    runner.process(Frame(np.zeros((960, 540, 3), np.uint8), 0, 1))
+    assert 116 <= inner.taps[0].x <= 124
+    assert 206 <= inner.taps[0].y <= 214
+
+
+def test_invalid_click_target_pauses_without_input():
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "init": {
+                "detectors": [StubDetector(Rect(100, 200, 40, 20))],
+                "action": {"type": "click", "offset": [0, -500]},
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+    )
+    runner.process(Frame(np.zeros((960, 540, 3), np.uint8), 0, 1))
+    assert inner.taps == []
+    assert runner.paused_reason == "click outside game frame"
+
+
+def test_gated_input_prevents_simultaneous_clicks_from_two_callers():
+    class SlowInput(FakeInput):
+        def tap(self, point):
+            time.sleep(0.02)
+            super().tap(point)
+
+    clock = FakeClock()
+    inner = SlowInput()
+    gated = GatedInput(inner, ClickGate(clock, jitter=(0, 0)))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: _try_tap(gated), range(2)))
+    assert sorted(results) == ["blocked", "clicked"]
+    assert len(inner.taps) == 1
+
+
+def _try_tap(gated):
+    try:
+        gated.tap(Point(1, 2))
+        return "clicked"
+    except ClickTooSoon:
+        return "blocked"
+
+
+def test_choice_uses_glyph_fallback_when_color_is_unknown():
+    class UnknownColor:
+        def classify(self, image, rect=None):
+            return ColorResult(None, 60, 500)
+
+    class Reader:
+        def read(self, image):
+            return "41%"
+
+        def should_fight(self, value):
+            return value == "41%"
+
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "choice": {
+                "detectors": [
+                    StubDetector(Rect(100, 600, 40, 20)),
+                    StubDetector(Rect(300, 600, 40, 20)),
+                ],
+                "decide": {
+                    "classifier": UnknownColor(),
+                    "map": {"green": 1, "red": 0},
+                    "fallback": {
+                        "reader": Reader(),
+                        "relative_to": 1,
+                        "rect": [0, 90, 80, 30],
+                        "fight": 1,
+                        "retreat": 0,
+                    },
+                },
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+    )
+    runner.process(Frame(np.zeros((960, 540, 3), np.uint8), 0, 1))
+    assert inner.taps == [Point(320, 610)]

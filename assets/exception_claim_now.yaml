@@ -1,0 +1,20 @@
+# Artifact Adventure - Ngoại lệ: nút "Nhận Ngay" (thi thoảng xuất hiện giữa lúc chạy)
+interrupts:
+  - name: claim_now
+    priority: high                           # luôn được kiểm tra trước bước đang chạy
+    detector:
+      template: templates/btn_claim_now.png  # 304x67, chữ "Nhận Ngay"
+      template_rect: [374, 237, 304, 67]
+      source_frame: captures/exception_claim_now.png  # 1066x402 (đang bị phóng to)
+      roi: null                              # chờ ảnh cỡ cửa sổ thật
+      preprocess: [grayscale]
+      threshold: 0.90
+      gates:
+        sharpness_min: 250                   # tạm; mẫu sạch ≈ 447, cần hiệu chỉnh sau khi chuẩn hóa tỉ lệ
+    action:
+      type: click
+      offset: [0, 0]                         # tâm chữ ≈ tâm nút
+    after:
+      resume: current_step                   # click xong quay lại đúng bước đang dở, KHÔNG chuyển bước
+      cooldown_ms: 1000                      # chống click lặp khi nút chưa kịp biến mất
+      post_delay_ms: 300

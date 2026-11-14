@@ -1,0 +1,28 @@
+{
+  "name": "gametool-workspace",
+  "private": true,
+  "scripts": {
+    "build": "uv build",
+    "test": "bun run test:python && bun run test:package",
+    "test:python": "uv run --extra dev pytest -q",
+    "test:package": "bun test scripts/package-win.test.ts scripts/package-setup.test.ts scripts/release-win.test.ts",
+    "gui": "uv run python -m gametool.gui",
+    "lint": "uv run --extra dev ruff check src tests",
+    "lint:fix": "uv run --extra dev ruff check src tests --fix",
+    "format": "uv run --extra dev ruff format src tests",
+    "format:check": "uv run --extra dev ruff format --check src tests",
+    "typecheck": "uv run --extra dev mypy --strict src/gametool",
+    "run:avd": "uv run gametool run",
+    "run:ldplayer": "uv run gametool run",
+    "run:ldplayer:window": "uv run gametool run --backend dxcam --input postmessage --window-title LDPlayer",
+    "run:ldplayer:sendinput": "uv run gametool run --backend dxcam --input sendinput --window-title LDPlayer",
+    "capture": "uv run gametool capture",
+    "capture:window": "uv run gametool capture --backend dxcam --window-title LDPlayer",
+    "diagnose": "uv run gametool diagnose",
+    "bench": "uv run gametool bench",
+    "package:check": "bun build scripts/package-win.ts scripts/package-setup.ts scripts/release-win.ts --target=bun --outdir output/packager-check",
+    "package:win": "bun scripts/package-win.ts",
+    "package:setup": "bun run package:win && bun scripts/package-setup.ts",
+    "release:win": "bun scripts/release-win.ts"
+  }
+}

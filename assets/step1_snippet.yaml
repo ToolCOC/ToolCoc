@@ -1,0 +1,10 @@
+# Artifact Adventure - Step 1: init
+btn_start:
+  template: templates/btn_start.png        # 238x102, chữ "Bắt Đầu Phiêu Lưu!"
+  source_frame: captures/step1_init.png    # 666x396 (ảnh gốc bạn gửi)
+  template_rect: [294, 220, 238, 102]      # x, y, w, h trong ảnh gốc
+  roi: null                                # CHƯA có: cần ảnh full frame chuẩn
+  click_offset: [0, 0]                     # tâm template nằm trong vùng bấm
+  preprocess: [grayscale]
+  threshold: 0.90
+  next: step2

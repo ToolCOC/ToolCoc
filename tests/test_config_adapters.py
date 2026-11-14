@@ -1,0 +1,199 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from gametool.adapters import AdbFrameSource, AdbInput, FileSource
+from gametool.config import load_flow
+from gametool.core import Point
+from gametool.engine import ClickGate, GatedInput
+
+
+class FakeAdb:
+    def __init__(self, image):
+        self.image = image
+        self.taps = []
+
+    def device_state(self):
+        return "device"
+
+    def screencap(self):
+        return cv2.imencode(".png", self.image)[1].tobytes()
+
+    def tap(self, x, y):
+        self.taps.append((x, y))
+
+
+def test_adb_source_normalizes_and_input_maps_back_to_device_pixels():
+    image = np.zeros((1920, 1080, 3), np.uint8)
+    image[200:300, 400:500] = (0, 255, 0)
+    adb = FakeAdb(image)
+    source = AdbFrameSource(adb)
+    source.start()
+    frame = source.latest()
+    assert frame is not None and frame.image.shape == (960, 540, 3)
+    AdbInput(adb, source).tap(Point(250, 400))
+    assert adb.taps == [(500, 800)]
+
+
+def test_adb_input_maps_through_centered_game_viewport():
+    image = np.zeros((2400, 1080, 3), np.uint8)
+    image[720:1680, 270:810] = (30, 150, 220)
+    adb = FakeAdb(image)
+    source = AdbFrameSource(adb)
+    source.start()
+    assert source.latest().image.shape == (960, 540, 3)
+    AdbInput(adb, source).tap(Point(100, 200))
+    assert adb.taps == [(370, 920)]
+
+
+def test_adb_input_maps_full_native_9_by_20_frame():
+    image = np.full((2400, 1080, 3), (30, 150, 220), np.uint8)
+    adb = FakeAdb(image)
+    source = AdbFrameSource(adb)
+    source.start()
+    assert source.latest().image.shape == (1200, 540, 3)
+    AdbInput(adb, source).tap(Point(100, 1100))
+    assert adb.taps == [(200, 2200)]
+
+
+def test_adb_input_maps_full_ldplayer_1080_by_2040_frame():
+    image = np.full((2040, 1080, 3), (30, 150, 220), np.uint8)
+    adb = FakeAdb(image)
+    source = AdbFrameSource(adb)
+    source.start()
+    assert source.latest().image.shape == (1020, 540, 3)
+    AdbInput(adb, source).tap(Point(270, 510))
+    assert adb.taps == [(540, 1020)]
+
+
+def test_file_source_replays_images_once(tmp_path: Path):
+    path = tmp_path / "frame.png"
+    cv2.imwrite(str(path), np.zeros((960, 540, 3), np.uint8))
+    source = FileSource([path])
+    source.start()
+    assert source.latest().index == 1
+    assert source.latest() is None
+
+
+def test_flow_rejects_missing_template_and_unsafe_click_interval(tmp_path: Path):
+    path = tmp_path / "flow.yaml"
+    path.write_text("""
+module: demo
+standard_resolution: [540, 960]
+safety: {min_click_interval_ms: 500}
+screens:
+  init:
+    detect: {template: missing.png, scales: [1.0], threshold: 0.9}
+    action: {type: click}
+""")
+    with pytest.raises(ValueError, match="min_click_interval_ms"):
+        load_flow(path, tmp_path)
+    path.write_text(path.read_text().replace("500", "1000"))
+    with pytest.raises(FileNotFoundError):
+        load_flow(path, tmp_path)
+
+
+def test_flow_rejects_roi_outside_540_by_960(tmp_path: Path):
+    cv2.imwrite(str(tmp_path / "button.png"), np.zeros((30, 30, 3), np.uint8))
+    path = tmp_path / "flow.yaml"
+    path.write_text("""
+module: demo
+standard_resolution: [540, 960]
+screens:
+  init:
+    detect: {template: button.png, scales: [1.0], threshold: 0.9, roi: [500, 0, 100, 100]}
+    action: {type: click}
+""")
+    with pytest.raises(ValueError, match="ROI"):
+        load_flow(path, tmp_path)
+
+
+def test_flow_rejects_invalid_scale_and_unknown_next_screen(tmp_path: Path):
+    cv2.imwrite(str(tmp_path / "button.png"), np.zeros((30, 30, 3), np.uint8))
+    path = tmp_path / "flow.yaml"
+    path.write_text("""
+module: demo
+screens:
+  init:
+    detect: {template: button.png, scales: [-1.0], threshold: 0.9}
+    action: {type: click}
+    next: [missing]
+""")
+    with pytest.raises(ValueError, match="scale"):
+        load_flow(path, tmp_path)
+    path.write_text(path.read_text().replace("-1.0", "1.0"))
+    with pytest.raises(ValueError, match="next screen"):
+        load_flow(path, tmp_path)
+
+
+def test_flow_rejects_swipe_without_required_points(tmp_path: Path):
+    cv2.imwrite(str(tmp_path / "button.png"), np.zeros((30, 30, 3), np.uint8))
+    path = tmp_path / "flow.yaml"
+    path.write_text("""
+module: demo
+screens:
+  init:
+    detect: {template: button.png, scales: [1.0], threshold: 0.9}
+    action: {type: swipe, duration_ms: 200}
+""")
+    with pytest.raises(ValueError, match="start"):
+        load_flow(path, tmp_path)
+
+
+def test_flow_rejects_empty_detect_all(tmp_path: Path):
+    path = tmp_path / "flow.yaml"
+    path.write_text("""
+module: demo
+screens:
+  choice:
+    detect_all: []
+    action: {type: click}
+""")
+    with pytest.raises(ValueError, match="detect_all"):
+        load_flow(path, tmp_path)
+
+
+def test_flow_compiles_optional_glyph_fallback(tmp_path: Path):
+    from gametool.config import compile_flow
+    from gametool.glyph import GlyphNumberReader
+
+    for name in ("retreat", "fight"):
+        cv2.imwrite(str(tmp_path / f"{name}.png"), np.zeros((30, 30, 3), np.uint8))
+    for name in "0123456789%+":
+        cv2.imwrite(str(tmp_path / f"{name}.png"), np.full((10, 10, 3), 255, np.uint8))
+    glyphs = ", ".join(f"'{name}': '{name}.png'" for name in "0123456789%+")
+    path = tmp_path / "flow.yaml"
+    path.write_text(f"""
+module: demo
+screens:
+  choice:
+    detect_all:
+      - {{name: retreat, template: retreat.png, scales: [1.0], threshold: 0.9}}
+      - {{name: fight, template: fight.png, scales: [1.0], threshold: 0.9}}
+    decide:
+      type: by_color
+      classifier: {{rect: [0, 0, 100, 30], references: {{green: [104, 225, 176]}}}}
+      map: {{green: fight}}
+      fallback_digits:
+        relative_to: fight
+        rect: [0, 90, 100, 30]
+        glyph_templates: {{{glyphs}}}
+        mode: white
+        fight: fight
+        retreat: retreat
+""")
+
+    class Clock:
+        def now(self):
+            return 0.0
+
+    class Input:
+        def tap(self, point):
+            pass
+
+    clock = Clock()
+    flow = load_flow(path, tmp_path)
+    runner = compile_flow(flow, tmp_path, GatedInput(Input(), ClickGate(clock)), clock)
+    assert isinstance(runner.screens["choice"]["decide"]["fallback"]["reader"], GlyphNumberReader)

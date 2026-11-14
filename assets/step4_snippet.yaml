@@ -1,0 +1,49 @@
+# Artifact Adventure - Step 4: choice (Rút Lui / Chiến Đấu)
+choice_screen:
+  # Nhận diện đúng màn hình: phải thấy CẢ HAI tiêu đề (AllOf). Không dùng banner "Zobo Hai Đầu chắn đường!"
+  # vì tên quái đổi mỗi lần.
+  detect_all:
+    - btn_retreat
+    - btn_fight
+
+btn_retreat:
+  template: templates/btn_retreat.png     # 158x42, chữ "Rút Lui"
+  template_rect: [185, 1140, 158, 42]
+  source_frame: captures/step4_choice.png # 1032x1438 (ảnh gốc bạn gửi)
+  click_offset: [0, 0]                    # tâm chữ nằm trong thẻ bấm
+  threshold: 0.90
+
+btn_fight:
+  template: templates/btn_fight.png       # 237x46, chữ "Chiến Đấu"
+  template_rect: [625, 1137, 237, 46]
+  click_offset: [0, 0]
+  threshold: 0.90
+
+# --- Quyết định theo MÀU dòng "Tỷ lệ thắng ..." (cả dòng đổi cùng một màu) ---
+win_rate_color:
+  rect: [570, 1305, 365, 52]              # cả dòng tỷ lệ (nhãn + số), màu đổi theo mức thắng
+  pixel_filter: { S_min: 110, V_min: 170 }  # chỉ lấy pixel chữ (đủ bão hòa, đủ sáng), bỏ nền
+  classifier: nearest_lab                 # so màu trung vị với các màu tham chiếu (xử lý được đỏ vòng quanh hue 0)
+  references:
+    green:  { BGR: [104, 225, 176], label: high }   # đã đo: mẫu 90% + 8%
+    red:    { BGR: [50, 97, 212], label: low }   # đã đo: mẫu 25% + 10% (tổng 35)
+    # mid: CHƯA CÓ MẪU - cần ảnh có tổng khoảng 41-70% để biết game đổi màu ở đâu
+  min_pixels: 300                         # ít hơn -> coi là chưa thấy dòng, không quyết định
+  max_distance: 40                        # xa mọi màu tham chiếu -> pause_and_log
+
+decision:
+  rule: by_color
+  map:
+    high: fight                           # xanh -> Chiến Đấu
+    low:  retreat                         # đỏ  -> Rút Lui
+    mid:  read_digits                     # (nếu có) mức giữa: đọc số, tổng > 40 mới đánh
+  on_unknown: pause_and_log
+
+# --- Dự phòng: đọc số (chỉ cần nếu có mức "mid"); xem glyph đã có trong templates/rate_glyphs/ ---
+win_rate_digits:
+  rect: [725, 1305, 205, 52]
+  glyph_templates: templates/rate_glyphs/ # hiện có: 0, 8, 9, plus, pct
+  segment: color_mask
+  parse: "<base>% [+ <bonus>%]"
+  total: base + bonus
+  fight_if_total_gt: 40

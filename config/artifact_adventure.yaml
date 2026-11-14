@@ -1,0 +1,72 @@
+module: artifact_adventure
+standard_resolution: [540, 960]
+safety:
+  min_click_interval_ms: 1000
+  click_jitter_ms: [0, 200]
+  change_timeout_s: 5
+  max_retries_per_screen: 3
+  max_clicks_per_minute: 40
+  unknown_screen_timeout_s: 30
+screens:
+  init:
+    detect: {template: btn_start.png, scales: [0.525, 0.54, 0.8, 1.0], threshold: 0.90}
+    action: {type: click, offset: [0, 0], jitter_px: 4}
+    next: [advance]
+  advance:
+    detect:
+      template: btn_advance.png
+      scales: [0.52, 0.53, 0.54, 0.56]
+      threshold: 0.90
+      sharpness_ratio_min: 0.6
+      brightness_tolerance: 0.15
+    action: {type: click, offset: [0, -95], jitter_px: 4}
+  tap_continue:
+    detect:
+      template: tap_continue.png
+      scales: [0.96, 0.97, 0.98]
+      threshold: 0.85
+      mask_mode: text
+      roi: [60, 840, 430, 120]
+    action: {type: click_anywhere, point: [0.5, 0.5], jitter_px: 6}
+  choice:
+    detect_all:
+      - {name: btn_retreat, template: btn_retreat.png, scales: [0.52, 0.54, 0.56], threshold: 0.90, roi: [20, 450, 500, 450]}
+      - {name: btn_fight, template: btn_fight.png, scales: [0.52, 0.5275, 0.54, 0.56], threshold: 0.90, roi: [20, 450, 500, 450]}
+    decide:
+      type: by_color
+      classifier:
+        relative_to: btn_fight
+        rect: [-30, 90, 197, 28]
+        references: {green: [104, 225, 176], red: [50, 97, 212]}
+        min_pixels: 300
+        max_distance: 40
+      map: {green: btn_fight, red: btn_retreat}
+  accept:
+    detect:
+      template: btn_accept.png
+      scales: [0.52, 0.525, 0.54, 0.56]
+      threshold: 0.90
+      sharpness_ratio_min: 0.6
+      fill_color_distance: 12
+    action: {type: click, jitter_px: 4}
+    session_end: true
+interrupts:
+  - name: claim_now
+    priority: 100
+    detect:
+      template: btn_claim_now.png
+      scales: [0.50, 0.52, 0.54, 0.56]
+      threshold: 0.90
+      sharpness_ratio_min: 0.6
+    action: {type: click, jitter_px: 4}
+    cooldown_ms: 1000
+  - name: resume_stall
+    priority: 90
+    detect:
+      template: btn_resume_stall.png
+      scales: [0.9, 1.0, 1.1]
+      threshold: 0.90
+      mask_mode: text
+      roi: [180, 805, 180, 145]
+    action: {type: click, offset: [0, -20]}
+    cooldown_ms: 5000
