@@ -120,3 +120,34 @@ def test_apply_saves_session_interval_and_run_mode(tmp_path: Path, monkeypatch):
     assert window.apply() is True
     assert window.control.settings() == DesktopSettings(2500, 7500, 3, True)
     assert load_settings(tmp_path / "settings.json") == DesktopSettings(2500, 7500, 3, True)
+
+
+def test_retry_events_show_delay_and_exhaustion_in_gui():
+    class Status:
+        value = ""
+
+        def set(self, value):
+            self.value = value
+
+    class Root:
+        def after(self, delay, callback):
+            pass
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.status_var = Status()
+    window.root = Root()
+    window.messages = Queue()
+    logs = []
+    window.append_log = lambda event, details: logs.append((event, details))
+
+    window.messages.put(
+        {"event": "retry", "reason": "session paused", "attempt": 2, "max": 5, "delay_ms": 5000}
+    )
+    window.poll()
+    assert "2/5" in window.status_var.value
+    assert "5000 ms" in window.status_var.value
+
+    window.messages.put({"event": "retry_exhausted", "reason": "session paused", "attempts": 5})
+    window.poll()
+    assert "5" in window.status_var.value
+    assert logs[-1][0] == "Hết lượt thử"

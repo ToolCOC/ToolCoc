@@ -173,6 +173,104 @@ def test_infinite_sessions_stop_during_interval():
     assert events[-1]["event"] == "stopped"
 
 
+def test_paused_session_retries_after_five_seconds_and_resets_after_success():
+    class InstantEvent(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = []
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            return False
+
+    stopped = InstantEvent()
+    control = DesktopControl(stop_event=stopped)
+    control.apply_options("5000", "2000", "2", False)
+    outcomes = iter(["paused", "finished", "paused", "finished"])
+    events = []
+
+    result = run_repeated_sessions(lambda: next(outcomes), lambda: True, control, events.append)
+
+    assert result == "finished"
+    assert stopped.waits == [5.0, 2.0, 5.0]
+    assert [event["attempt"] for event in events if event["event"] == "retry"] == [1, 1]
+    assert [event["completed"] for event in events if event["event"] == "run_progress"] == [
+        1,
+        2,
+    ]
+
+
+def test_paused_session_stops_after_five_retries():
+    class InstantEvent(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = []
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            return False
+
+    stopped = InstantEvent()
+    control = DesktopControl(stop_event=stopped)
+    runs = []
+    events = []
+
+    result = run_repeated_sessions(
+        lambda: runs.append(True) or "paused", lambda: True, control, events.append
+    )
+
+    assert result == "paused"
+    assert len(runs) == 6
+    assert stopped.waits == [5.0] * 5
+    assert [event["attempt"] for event in events if event["event"] == "retry"] == [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
+    assert events[-1]["event"] == "retry_exhausted"
+
+
+def test_retry_handles_run_and_ready_exceptions():
+    class InstantEvent(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = []
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            return False
+
+    stopped = InstantEvent()
+    control = DesktopControl(stop_event=stopped)
+    control.apply_options("5000", "1000", "2", False)
+    runs = iter([RuntimeError("capture failed"), "finished", "finished"])
+    ready = iter([RuntimeError("start missing"), True])
+    events = []
+
+    def run_once():
+        result = next(runs)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def wait_until_ready():
+        result = next(ready)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    result = run_repeated_sessions(run_once, wait_until_ready, control, events.append)
+
+    assert result == "finished"
+    assert stopped.waits == [5.0, 1.0, 5.0]
+    assert [event["reason"] for event in events if event["event"] == "error"] == [
+        "capture failed",
+        "start missing",
+    ]
+
+
 def test_wait_for_start_checks_init_without_clicking():
     class Source:
         raw_width = 1080

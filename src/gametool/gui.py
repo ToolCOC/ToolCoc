@@ -256,6 +256,14 @@ class GameToolWindow:
                 elif kind == "interval":
                     self.status_var.set(f"Nghỉ {event['interval_ms']} ms trước lượt tiếp theo")
                     self.append_log("Nghỉ", f"{event['interval_ms']} ms")
+                elif kind == "retry":
+                    detail = f"Thử lại {event['attempt']}/{event['max']} sau {event['delay_ms']} ms"
+                    self.status_var.set(detail)
+                    self.append_log("Thử lại", f"{detail} · {event['reason']}")
+                elif kind == "retry_exhausted":
+                    detail = f"Đã thử lại {event['attempts']} lần; dừng"
+                    self.status_var.set(detail)
+                    self.append_log("Hết lượt thử", f"{detail} · {event['reason']}")
                 elif kind == "stopped":
                     self.status_var.set("Đã dừng")
                     self.append_log("Đã dừng", "Không gửi thêm click")

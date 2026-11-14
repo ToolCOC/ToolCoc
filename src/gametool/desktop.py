@@ -453,10 +453,38 @@ def run_repeated_sessions(
     emit: Callable[[dict[str, Any]], None],
 ) -> str:
     completed = 0
+    retries = 0
+
+    def retry_after_failure(reason: str) -> bool:
+        nonlocal retries
+        if control.stop_event.is_set():
+            emit({"event": "stopped"})
+            return False
+        if retries >= 5:
+            emit({"event": "retry_exhausted", "reason": reason, "attempts": retries})
+            return False
+        retries += 1
+        emit({"event": "retry", "reason": reason, "attempt": retries, "max": 5, "delay_ms": 5000})
+        if control.stop_event.wait(5):
+            emit({"event": "stopped"})
+            return False
+        return True
+
     while not control.stop_event.is_set():
-        result = run_once()
+        try:
+            result = run_once()
+        except Exception as error:  # noqa: BLE001 - retry unexpected session failures
+            emit({"event": "error", "reason": str(error)})
+            if retry_after_failure(str(error)):
+                continue
+            return "stopped" if control.stop_event.is_set() else "error"
+        if result == "paused":
+            if retry_after_failure("session paused"):
+                continue
+            return "stopped" if control.stop_event.is_set() else "paused"
         if result != "finished":
             return result
+        retries = 0
         completed += 1
         settings = control.settings()
         emit(
@@ -472,8 +500,18 @@ def run_repeated_sessions(
         if control.stop_event.wait(settings.session_interval_ms / 1000):
             emit({"event": "stopped"})
             return "stopped"
-        if not wait_until_ready():
-            emit({"event": "stopped"})
-            return "stopped"
+        while not control.stop_event.is_set():
+            try:
+                ready = wait_until_ready()
+            except Exception as error:  # noqa: BLE001 - retry unexpected capture failures
+                emit({"event": "error", "reason": str(error)})
+                if retry_after_failure(str(error)):
+                    continue
+                return "stopped" if control.stop_event.is_set() else "error"
+            if not ready:
+                emit({"event": "stopped"})
+                return "stopped"
+            retries = 0
+            break
     emit({"event": "stopped"})
     return "stopped"

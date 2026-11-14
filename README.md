@@ -89,6 +89,10 @@ rồi mới chạy tiếp. **Apply** hoặc **Start** áp dụng và lưu các g
 `%LOCALAPPDATA%\GameTool\settings.json`. GameTool giữ khoảng cách click tối thiểu 1 giây
 và các giới hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại
 `%LOCALAPPDATA%\GameTool\output`.
+Khi một session tạm dừng hoặc phát sinh lỗi trong lúc chạy, app chờ 5 giây rồi thử lại
+từ màn hình hiện tại, tối đa 5 lần. Lỗi lúc chờ màn bắt đầu cũng được thử lại. Sau khi
+session chạy xong, bộ đếm retry về 0. Hết 5 lần mà vẫn lỗi, app dừng và giữ log cùng
+ảnh chụp để kiểm tra.
 Nút **Xóa log** xóa bảng log, file sự kiện và toàn bộ ảnh capture trong
 `%LOCALAPPDATA%\GameTool\output`. Nếu đang chạy, app dừng session trước rồi xóa;
 cấu hình vẫn được giữ lại.
