@@ -6,7 +6,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -81,13 +81,12 @@ def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
         user32.GetWindowTextW(hwnd, buffer, size + 1)
         return buffer.value
 
-    @callback_type
     def _root(hwnd: int, _parameter: int) -> bool:
         if user32.IsWindowVisible(hwnd) and re.search(title_regex, _title(hwnd), re.IGNORECASE):
             roots.append(hwnd)
         return True
 
-    user32.EnumWindows(_root, 0)
+    user32.EnumWindows(callback_type(_root), 0)
     if len(roots) != 1:
         raise ValueError(
             f"Expected one emulator window matching {title_regex!r}, found {len(roots)}"
@@ -108,12 +107,11 @@ def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
 
     _append(roots[0])
 
-    @callback_type
     def _child(hwnd: int, _parameter: int) -> bool:
         _append(hwnd)
         return True
 
-    user32.EnumChildWindows(roots[0], _child, 0)
+    user32.EnumChildWindows(roots[0], callback_type(_child), 0)
     return select_viewport(candidates)
 
 
@@ -222,7 +220,7 @@ class SendInputInput:
         if user32 is None and sys.platform != "win32":
             raise RuntimeError("SendInput is available only on Windows")
         self.viewport: Viewport = viewport
-        self.user32: Any = user32 or ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+        self.user32: Any = user32 or cast(Any, ctypes).WinDLL("user32", use_last_error=True)
         if user32 is None:
             self.user32.SendInput.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
             self.user32.SendInput.restype = ctypes.c_uint

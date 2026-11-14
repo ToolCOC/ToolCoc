@@ -12,6 +12,7 @@
     "format": "uv run --extra dev ruff format src tests",
     "format:check": "uv run --extra dev ruff format --check src tests",
     "typecheck": "uv run --extra dev mypy --strict src/gametool",
+    "typecheck:windows": "uv run --extra dev mypy --strict --platform win32 src/gametool",
     "run:avd": "uv run gametool run",
     "run:ldplayer": "uv run gametool run",
     "run:ldplayer:window": "uv run gametool run --backend dxcam --input postmessage --window-title LDPlayer",

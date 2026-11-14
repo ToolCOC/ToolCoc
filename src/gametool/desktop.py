@@ -124,7 +124,6 @@ def find_ldplayer_windows() -> list[LdWindow]:
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     found: dict[int, LdWindow] = {}
 
-    @callback_type
     def visit(hwnd: int, _parameter: int) -> bool:
         if not user32.IsWindowVisible(hwnd):
             return True
@@ -150,7 +149,7 @@ def find_ldplayer_windows() -> list[LdWindow]:
             found[pid.value] = LdWindow(hwnd, title_buffer.value, pid.value, executable)
         return True
 
-    user32.EnumWindows(visit, 0)
+    user32.EnumWindows(callback_type(visit), 0)
     return list(found.values())
 
 

@@ -20,6 +20,7 @@ và SendInput khi LDPlayer không nhận PostMessage.
 bun run test
 bun run lint
 bun run typecheck
+bun run typecheck:windows
 bun run build
 bun run capture -- --output output/current.png --serial <device-id>
 bun run diagnose -- --image output/current.png
