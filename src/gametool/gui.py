@@ -30,8 +30,8 @@ class GameToolWindow:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("GameTool - Phiêu Lưu Cổ Vật")
-        self.root.geometry("800x550")
-        self.root.minsize(800, 550)
+        self.root.geometry("800x580")
+        self.root.minsize(800, 580)
         self.root.resizable(False, False)
         settings = load_settings(data_root() / "settings.json")
         self.control = DesktopControl(
@@ -39,6 +39,7 @@ class GameToolWindow:
             session_interval_ms=settings.session_interval_ms,
             run_count=settings.run_count,
             run_forever=settings.run_forever,
+            retreat_at=settings.retreat_at,
         )
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.worker: threading.Thread | None = None
@@ -82,6 +83,19 @@ class GameToolWindow:
         ).grid(row=1, column=5, sticky="w", padx=(12, 0), pady=(10, 0))
         options.grid_columnconfigure(6, weight=1)
         self._toggle_run_count()
+        ttk.Label(options, text="Rút lui khi tỷ lệ:").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(10, 0)
+        )
+        self.retreat_var = tk.StringVar(
+            value={"yellow": "Vàng", "red": "Đỏ", "never": "Khô máu"}[settings.retreat_at]
+        )
+        ttk.Combobox(
+            options,
+            textvariable=self.retreat_var,
+            values=("Vàng", "Đỏ", "Khô máu"),
+            state="readonly",
+            width=12,
+        ).grid(row=2, column=2, columnspan=2, sticky="w", pady=(10, 0))
 
         self.status_var = tk.StringVar(value="Sẵn sàng. Bấm Start để tìm LDPlayer.")
         ttk.Label(content, textvariable=self.status_var).pack(anchor="w", pady=(12, 8))
@@ -121,6 +135,7 @@ class GameToolWindow:
                 self.interval_var.get(),
                 self.run_count_var.get(),
                 self.forever_var.get(),
+                {"Vàng": "yellow", "Đỏ": "red", "Khô máu": "never"}.get(self.retreat_var.get(), ""),
             )
             save_settings(data_root() / "settings.json", settings)
         except (ValueError, OSError) as error:
@@ -130,9 +145,10 @@ class GameToolWindow:
         self.interval_var.set(str(settings.session_interval_ms))
         self.run_count_var.set(str(settings.run_count))
         mode = "vô hạn" if settings.run_forever else f"{settings.run_count} lượt"
+        retreat = {"yellow": "Vàng", "red": "Đỏ", "never": "Khô máu"}[settings.retreat_at]
         self.append_log(
             "Cấu hình",
-            f"Chờ màn hình đổi {settings.click_timeout_ms} ms · nghỉ {settings.session_interval_ms} ms · {mode}",
+            f"Chờ màn hình đổi {settings.click_timeout_ms} ms · nghỉ {settings.session_interval_ms} ms · {mode} · Rút lui: {retreat}",
         )
         return True
 

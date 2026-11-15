@@ -26,6 +26,53 @@ class FakeInput:
         self.taps.append(point)
 
 
+@pytest.mark.parametrize(
+    ("mode", "color", "expected_x"),
+    [
+        ("yellow", "green", 390),
+        ("yellow", "yellow", 140),
+        ("yellow", "red", 140),
+        ("red", "green", 390),
+        ("red", "yellow", 390),
+        ("red", "red", 140),
+        ("never", "green", 390),
+        ("never", "yellow", 390),
+        ("never", "red", 390),
+    ],
+)
+def test_choice_retreat_policy(mode: str, color: str, expected_x: int):
+    class Classifier:
+        def classify(self, image, rect=None):
+            return ColorResult(color, 0, 1000)
+
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "choice": {
+                "detectors": [
+                    StubDetector(Rect(100, 730, 80, 20)),
+                    StubDetector(Rect(330, 730, 120, 20)),
+                ],
+                "decide": {
+                    "classifier": Classifier(),
+                    "relative_to": 1,
+                    "rect": (-30, 90, 197, 28),
+                    "map": {"green": 1, "yellow": 1, "red": 0},
+                },
+            }
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        retreat_at=mode,
+    )
+
+    runner.process(Frame(np.zeros((960, 540, 3), np.uint8), 0, 1))
+
+    assert inner.taps == [Point(expected_x, 740)]
+
+
 def test_gate_allows_first_click_then_enforces_one_second_for_all_actions():
     clock = FakeClock()
     inner = FakeInput()

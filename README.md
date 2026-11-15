@@ -52,7 +52,8 @@ thời điểm game đổi màu.
 - Sau click, tool chờ anchor đổi hoặc hết 5 giây; retry tối đa 3 lần rồi tạm dừng.
 - Màu lạ, màn hình không nhận diện quá 30 giây hoặc vượt 40 click/phút sẽ tạm dừng và lưu
   frame vào `output/` cùng log `events.jsonl`.
-- Flow hiện quyết định bằng màu: xanh đánh, đỏ rút. Bộ đọc glyph là module tùy chọn và
+- Flow nhận ba màu tỷ lệ: xanh, vàng, đỏ; lựa chọn trong GUI quyết định khi nào rút lui.
+  Bộ đọc glyph là module tùy chọn và
   chưa bật trong flow vì chưa có đủ crop chữ số.
 - `accept` hoặc việc game quay về màn **Bắt Đầu Phiêu Lưu** sau khi đã vào lượt kết thúc
   một session. Đếm đuốc đang tắt vì chưa có crop chữ số `0`.
@@ -90,6 +91,8 @@ rồi mới chạy tiếp. **Apply** hoặc **Start** áp dụng và lưu các g
 `%LOCALAPPDATA%\GameTool\settings.json`. GameTool giữ khoảng cách click tối thiểu 1 giây
 và các giới hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại
 `%LOCALAPPDATA%\GameTool\output`.
+**Rút lui khi tỷ lệ** mặc định **Đỏ**: xanh/vàng đánh, đỏ rút. Chọn **Vàng** để rút ở
+vàng hoặc đỏ; chọn **Khô máu** để đánh ở cả ba màu. Màu không nhận diện được vẫn tạm dừng.
 Khi một session tạm dừng hoặc phát sinh lỗi trong lúc chạy, app chờ 5 giây rồi thử lại
 từ màn hình hiện tại, tối đa 5 lần. Lỗi lúc chờ màn bắt đầu cũng được thử lại. Sau khi
 session chạy xong, bộ đếm retry về 0. Hết 5 lần mà vẫn lỗi, app dừng và giữ log cùng

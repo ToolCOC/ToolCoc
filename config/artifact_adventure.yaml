@@ -44,10 +44,10 @@ screens:
       classifier:
         relative_to: btn_fight
         rect: [-30, 90, 197, 28]
-        references: {green: [104, 225, 176], red: [50, 97, 212]}
+        references: {green: [104, 225, 176], yellow: [104, 218, 233], red: [50, 97, 212]}
         min_pixels: 300
         max_distance: 40
-      map: {green: btn_fight, red: btn_retreat}
+      map: {green: btn_fight, yellow: btn_fight, red: btn_retreat}
   accept:
     detect:
       template: btn_accept.png

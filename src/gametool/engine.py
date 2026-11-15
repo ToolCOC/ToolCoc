@@ -4,7 +4,7 @@ import random
 import threading
 import time
 from collections import deque
-from typing import Any
+from typing import Any, Literal
 
 from gametool.core import Clock, Frame, InputController, Match, Point, Rect
 from gametool.glyph import UnknownGlyph
@@ -71,6 +71,7 @@ class Runner:
         max_retries: int = 3,
         max_clicks_per_minute: int = 40,
         unknown_screen_timeout_s: float = 30,
+        retreat_at: Literal["yellow", "red", "never"] = "red",
     ):
         self.screens = screens
         self.interrupts = interrupts
@@ -80,6 +81,7 @@ class Runner:
         self.max_retries = max_retries
         self.max_clicks_per_minute = max_clicks_per_minute
         self.unknown_screen_timeout_s = unknown_screen_timeout_s
+        self.retreat_at = retreat_at
         self.last_index = -1
         self.waiting_screen: str | None = None
         self.wait_since = 0.0
@@ -175,7 +177,16 @@ class Runner:
                 dx, dy, width, height = decision["rect"]
                 rect = (anchor.x + dx, anchor.y + dy, width, height)
             result = classifier.classify(frame.image, rect)
-            key = screen["decide"]["map"].get(result.label)
+            targets = decision["map"]
+            key = targets.get(result.label)
+            if result.label in ("green", "yellow", "red") and {
+                "green",
+                "red",
+            }.issubset(targets):
+                retreat = (self.retreat_at == "yellow" and result.label != "green") or (
+                    self.retreat_at == "red" and result.label == "red"
+                )
+                key = targets["red" if retreat else "green"]
             fallback = decision.get("fallback")
             if key is None and fallback is not None:
                 anchor = matches[fallback["relative_to"]].rect

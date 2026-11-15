@@ -115,11 +115,14 @@ def test_apply_saves_session_interval_and_run_mode(tmp_path: Path, monkeypatch):
     window.interval_var = Value("7500")
     window.run_count_var = Value("3")
     window.forever_var = Value(True)
+    window.retreat_var = Value("Khô máu")
     window.append_log = lambda event, details: None
 
     assert window.apply() is True
-    assert window.control.settings() == DesktopSettings(2500, 7500, 3, True)
-    assert load_settings(tmp_path / "settings.json") == DesktopSettings(2500, 7500, 3, True)
+    assert window.control.settings() == DesktopSettings(2500, 7500, 3, True, "never")
+    assert load_settings(tmp_path / "settings.json") == DesktopSettings(
+        2500, 7500, 3, True, "never"
+    )
 
 
 def test_retry_events_show_delay_and_exhaustion_in_gui():

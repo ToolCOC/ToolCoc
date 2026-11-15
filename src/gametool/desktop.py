@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol, cast
 
 import cv2
 
@@ -247,6 +247,7 @@ class DesktopSettings:
     session_interval_ms: int = 5000
     run_count: int = 1
     run_forever: bool = False
+    retreat_at: Literal["yellow", "red", "never"] = "red"
 
 
 class DesktopControl:
@@ -257,11 +258,13 @@ class DesktopControl:
         session_interval_ms: int = 5000,
         run_count: int = 1,
         run_forever: bool = False,
+        retreat_at: Literal["yellow", "red", "never"] = "red",
     ):
         self.timeout_ms = timeout_ms
         self.session_interval_ms = session_interval_ms
         self.run_count = run_count
         self.run_forever = run_forever
+        self.retreat_at = retreat_at
         self.stop_event = stop_event or threading.Event()
         self._runner: Runner | None = None
         self._lock = threading.Lock()
@@ -280,7 +283,7 @@ class DesktopControl:
         return parsed
 
     def apply_options(
-        self, timeout: str, interval: str, count: str, forever: bool
+        self, timeout: str, interval: str, count: str, forever: bool, retreat_at: str | None = None
     ) -> DesktopSettings:
         try:
             timeout_ms = int(timeout.strip())
@@ -302,25 +305,35 @@ class DesktopControl:
             raise ValueError("Run count must be between 1 and 10000")
         if not isinstance(forever, bool):
             raise TypeError("Run forever must be a checkbox value")
+        retreat = self.retreat_at if retreat_at is None else retreat_at
+        if retreat not in ("yellow", "red", "never"):
+            raise ValueError("Retreat mode must be yellow, red or never")
         with self._lock:
             self.timeout_ms = timeout_ms
             self.session_interval_ms = interval_ms
             self.run_count = run_count
             self.run_forever = forever
+            self.retreat_at = cast(Literal["yellow", "red", "never"], retreat)
             if self._runner is not None:
                 self._runner.change_timeout_s = timeout_ms / 1000
-            return DesktopSettings(timeout_ms, interval_ms, run_count, forever)
+                self._runner.retreat_at = self.retreat_at
+            return DesktopSettings(timeout_ms, interval_ms, run_count, forever, self.retreat_at)
 
     def settings(self) -> DesktopSettings:
         with self._lock:
             return DesktopSettings(
-                self.timeout_ms, self.session_interval_ms, self.run_count, self.run_forever
+                self.timeout_ms,
+                self.session_interval_ms,
+                self.run_count,
+                self.run_forever,
+                self.retreat_at,
             )
 
     def attach(self, runner: Runner) -> None:
         with self._lock:
             self._runner = runner
             runner.change_timeout_s = self.timeout_ms / 1000
+            runner.retreat_at = self.retreat_at
 
     def detach(self) -> None:
         with self._lock:
@@ -338,6 +351,7 @@ def load_settings(path: Path) -> DesktopSettings:
             str(values.get("session_interval_ms", 5000)),
             str(values.get("run_count", 1)),
             values.get("run_forever", False),
+            values.get("retreat_at", "red"),
         )
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return DesktopSettings()

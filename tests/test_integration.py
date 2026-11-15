@@ -286,6 +286,70 @@ def test_real_native_green_choice_selects_fight():
     assert choice["click"] == [392, 983]
 
 
+def test_real_yellow_choice_is_classified_yellow():
+    root = Path(__file__).resolve().parents[1]
+    flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")
+    crop = cv2.imread(str(root / "tests/choice_yellow_native.jpg"))
+    crop = cv2.resize(crop, (540, round(crop.shape[0] * 540 / crop.shape[1])))
+    image = np.zeros((1200, 540, 3), np.uint8)
+    image[780 : 780 + crop.shape[0]] = crop
+
+    choice = diagnose_frame(image, flow, root / "assets")["screens"]["choice"]
+
+    assert choice["found"] is True
+    assert choice["color"]["label"] == "yellow"
+
+
+@pytest.mark.parametrize(
+    ("mode", "retreat"),
+    [("yellow", True), ("red", False), ("never", False)],
+)
+def test_real_yellow_choice_obeys_retreat_mode(mode: str, retreat: bool):
+    root = Path(__file__).resolve().parents[1]
+    flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")
+    crop = cv2.imread(str(root / "tests/choice_yellow_native.jpg"))
+    crop = cv2.resize(crop, (540, round(crop.shape[0] * 540 / crop.shape[1])))
+    image = np.zeros((1200, 540, 3), np.uint8)
+    image[780 : 780 + crop.shape[0]] = crop
+    clicks: list[Point] = []
+
+    class RecordingInput:
+        def tap(self, point: Point) -> None:
+            clicks.append(point)
+
+        def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
+            raise AssertionError("choice should only tap")
+
+    clock = Clock()
+    runner = compile_flow(
+        flow,
+        root / "assets",
+        GatedInput(RecordingInput(), ClickGate(clock, jitter=(0, 0))),
+        clock,
+    )
+    runner.retreat_at = mode
+
+    runner.process(Frame(image, 0, 1))
+
+    assert len(clicks) == 1
+    assert (clicks[0].x < 270) is retreat
+
+
+def test_real_red_choice_remains_classified_red():
+    root = Path(__file__).resolve().parents[1]
+    flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")
+    crop = cv2.imread(str(root / "assets/photo_2026-11-14_16-05-09.jpg"))
+    crop = cv2.resize(crop, (540, round(crop.shape[0] * 540 / crop.shape[1])))
+    image = np.zeros((1200, 540, 3), np.uint8)
+    image[760 : 760 + crop.shape[0]] = crop
+
+    choice = diagnose_frame(image, flow, root / "assets")["screens"]["choice"]
+
+    assert choice["found"] is True
+    assert choice["color"]["label"] == "red"
+    assert choice["click"][0] < 270
+
+
 def test_real_native_accept_click_finishes_session():
     root = Path(__file__).resolve().parents[1]
     flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")

@@ -95,17 +95,23 @@ def test_apply_timeout_changes_running_runner():
 def test_apply_options_updates_running_timeout_and_keeps_values_on_invalid_input():
     class Runner:
         change_timeout_s = 5.0
+        retreat_at = "red"
 
     runner = Runner()
     control = DesktopControl()
     control.attach(runner)
 
-    assert control.apply_options("2500", "7500", "3", True) == DesktopSettings(2500, 7500, 3, True)
+    assert control.apply_options("2500", "7500", "3", True, "yellow") == DesktopSettings(
+        2500, 7500, 3, True, "yellow"
+    )
     assert runner.change_timeout_s == 2.5
+    assert runner.retreat_at == "yellow"
 
     with pytest.raises(ValueError, match="Session interval"):
         control.apply_options("3000", "-1", "2", False)
-    assert control.settings() == DesktopSettings(2500, 7500, 3, True)
+    with pytest.raises(ValueError, match="Retreat"):
+        control.apply_options("3000", "7500", "2", False, "blue")
+    assert control.settings() == DesktopSettings(2500, 7500, 3, True, "yellow")
 
 
 def test_repeated_sessions_obey_count_and_interval():
@@ -526,8 +532,11 @@ def test_clear_output_removes_logs_and_captures_but_keeps_settings(tmp_path: Pat
 def test_session_settings_are_saved_and_loaded(tmp_path: Path):
     settings = tmp_path / "GameTool" / "settings.json"
 
-    save_settings(settings, DesktopSettings(2750, 7500, 3, True))
+    save_settings(settings, DesktopSettings(2750, 7500, 3, True, "never"))
 
-    assert load_settings(settings) == DesktopSettings(2750, 7500, 3, True)
+    assert load_settings(settings) == DesktopSettings(2750, 7500, 3, True, "never")
     settings.write_text("broken", encoding="utf-8")
     assert load_settings(settings) == DesktopSettings()
+    assert DesktopSettings().retreat_at == "red"
+    settings.write_text('{"click_timeout_ms": 2750}', encoding="utf-8")
+    assert load_settings(settings) == DesktopSettings(2750, 5000, 1, False, "red")
