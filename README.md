@@ -56,7 +56,8 @@ thời điểm game đổi màu.
   chưa bật trong flow vì chưa có đủ crop chữ số.
 - `accept` hoặc việc game quay về màn **Bắt Đầu Phiêu Lưu** sau khi đã vào lượt kết thúc
   một session. Đếm đuốc đang tắt vì chưa có crop chữ số `0`.
-- Nút `advance` dùng offset `[0, -45]` để bấm gần tâm vòng tròn. Kiểm tra điểm này trên `diagnose` trước
+- Nút `advance` thử hai crop chữ từ AVD và LDPlayer trong vùng đáy màn hình, rồi dùng
+  offset `[0, -45]` để bấm gần tâm vòng tròn. Kiểm tra điểm này trên `diagnose` trước
   khi chạy phiên thật.
 - Matcher hiện dùng OpenCV grayscale CCOEFF. Mask chữ cho `tap_continue` được tạo tự động
   từ crop bằng Otsu. Có thể thêm matcher, policy hoặc action bằng class mới rồi đăng ký trong

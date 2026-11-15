@@ -46,11 +46,11 @@ def diagnose_frame(image: np.ndarray, flow: FlowConfig, asset_root: Path) -> dic
     for name, entry in runner.screens.items():
         started = time.perf_counter()
         results = [detector.explain(frame) for detector in entry["detectors"]]
-        matches = (
-            [result.match for result in results]
-            if all(result.found for result in results)
-            else None
-        )
+        found = [result.match for result in results if result.found and result.match is not None]
+        if entry.get("match_mode") == "any":
+            matches = found[:1] or None
+        else:
+            matches = found if len(found) == len(results) else None
         candidates = [
             {
                 "found": result.found,

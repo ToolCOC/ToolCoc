@@ -93,6 +93,7 @@ class ActionConfig(BaseModel):
 class ScreenConfig(BaseModel):
     detect: MatchConfig | None = None
     detect_all: list[MatchConfig] | None = None
+    detect_any: list[MatchConfig] | None = None
     action: ActionConfig | None = None
     decide: DecisionConfig | None = None
     session_end: bool = False
@@ -100,10 +101,14 @@ class ScreenConfig(BaseModel):
 
     @model_validator(mode="after")
     def valid_detector(self) -> ScreenConfig:
-        if (self.detect is None) == (self.detect_all is None):
-            raise ValueError("Specify exactly one of detect and detect_all")
+        if sum(value is not None for value in (self.detect, self.detect_all, self.detect_any)) != 1:
+            raise ValueError("Specify exactly one of detect, detect_all and detect_any")
         if self.detect_all is not None and not self.detect_all:
             raise ValueError("detect_all requires at least one template")
+        if self.detect_any is not None and not self.detect_any:
+            raise ValueError("detect_any requires at least one template")
+        if self.detect_any is not None and self.decide is not None:
+            raise ValueError("detect_any cannot be used with decide")
         if self.action is None and self.decide is None:
             raise ValueError("Screen needs action or decide")
         return self
@@ -168,7 +173,9 @@ def load_flow(path: Path, asset_root: Path) -> FlowConfig:
     specs = [
         spec
         for screen in flow.screens.values()
-        for spec in ([screen.detect] if screen.detect else screen.detect_all or [])
+        for spec in (
+            [screen.detect] if screen.detect else screen.detect_all or screen.detect_any or []
+        )
     ]
     specs += [interrupt.detect for interrupt in flow.interrupts]
     for spec in specs:
@@ -220,13 +227,15 @@ def compile_flow(
 
     screens: dict[str, dict[str, Any]] = {}
     for name, spec in flow.screens.items():
-        match_specs = [spec.detect] if spec.detect else spec.detect_all or []
+        match_specs = [spec.detect] if spec.detect else spec.detect_all or spec.detect_any or []
         entry: dict[str, Any] = {
             "detectors": [detector(item) for item in match_specs],
             "action": spec.action.model_dump(exclude_none=True) if spec.action else None,
             "session_end": spec.session_end,
             "next": spec.next,
         }
+        if spec.detect_any is not None:
+            entry["match_mode"] = "any"
         if spec.decide:
             names = {item.name: index for index, item in enumerate(match_specs)}
             if any(target not in names for target in spec.decide.map.values()):

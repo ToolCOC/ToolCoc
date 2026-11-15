@@ -221,6 +221,12 @@ class Runner:
             self.waiting_screen, self.wait_since = name, now
 
     def _matches(self, entry: dict[str, Any], frame: Frame) -> list[Match] | None:
+        if entry.get("match_mode") == "any":
+            for detector in entry["detectors"]:
+                match = detector.detect(frame)
+                if match is not None:
+                    return [match]
+            return None
         matches = [detector.detect(frame) for detector in entry["detectors"]]
         return [match for match in matches if match is not None] if all(matches) else None
 

@@ -13,13 +13,19 @@ screens:
     action: {type: click, offset: [0, 0], jitter_px: 4}
     next: [advance]
   advance:
-    detect:
-      template: btn_advance.png
-      scales: [0.52, 0.53, 0.54, 0.56]
-      threshold: 0.88
-      roi: [180, 700, 180, 220]
-      sharpness_ratio_min: 0.6
-      brightness_tolerance: 0.15
+    detect_any:
+      - template: btn_advance.png
+        scales: [0.52, 0.53, 0.54, 0.56]
+        threshold: 0.90
+        roi: [180, 700, 180, 220]
+        sharpness_ratio_min: 0.6
+        brightness_tolerance: 0.15
+      - template: btn_advance_ldplayer.png
+        scales: [1.0]
+        threshold: 0.85
+        roi: [180, 700, 180, 220]
+        sharpness_ratio_min: 0.6
+        brightness_tolerance: 0.15
     action: {type: click, offset: [0, -45], jitter_px: 4}
   tap_continue:
     detect:

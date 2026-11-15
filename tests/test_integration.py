@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from gametool.cli import diagnose_frame, main
-from gametool.config import compile_flow, load_flow
+from gametool.config import FlowConfig, compile_flow, load_flow
 from gametool.core import Frame, Point
 from gametool.engine import ClickGate, GatedInput
 
@@ -71,7 +71,9 @@ def test_advance_detects_real_ldplayer_text_crop():
     result = diagnose_frame(image, flow, root / "assets")["screens"]["advance"]
 
     assert result["found"] is True
-    assert result["candidates"][0]["rect"] == [227, 818, 88, 20]
+    assert [candidate["found"] for candidate in result["candidates"]] == [False, True]
+    assert result["candidates"][1]["score"] >= 0.95
+    assert result["candidates"][1]["rect"] == [227, 818, 88, 20]
     assert result["click"] == [271, 783]
 
 
@@ -86,6 +88,50 @@ def test_advance_ignores_matching_text_outside_button_region():
     result = diagnose_frame(image, flow, root / "assets")["screens"]["advance"]
 
     assert result["found"] is False
+
+
+def test_detect_any_uses_second_template_when_first_rejects():
+    root = Path(__file__).resolve().parents[1]
+    flow = FlowConfig.model_validate(
+        {
+            "module": "test",
+            "screens": {
+                "advance": {
+                    "detect_any": [
+                        {"template": "btn_advance.png", "scales": [0.52], "threshold": 0.99},
+                        {"template": "btn_advance.png", "scales": [0.54], "threshold": 0.90},
+                    ],
+                    "action": {"type": "click"},
+                }
+            },
+        }
+    )
+    original = cv2.imread(str(root / "assets/btn_advance.png"))
+    crop = cv2.resize(original, (90, 20), interpolation=cv2.INTER_AREA)
+    image = np.zeros((960, 540, 3), np.uint8)
+    image[818:838, 227:317] = crop
+    report = diagnose_frame(image, flow, root / "assets")["screens"]["advance"]
+    clicks: list[Point] = []
+
+    class RecordingInput:
+        def tap(self, point: Point) -> None:
+            clicks.append(point)
+
+        def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
+            raise AssertionError("advance should only tap")
+
+    clock = Clock()
+    runner = compile_flow(
+        flow,
+        root / "assets",
+        GatedInput(RecordingInput(), ClickGate(clock, jitter=(0, 0))),
+        clock,
+    )
+    runner.process(Frame(image, 0.0, 1))
+
+    assert report["found"] is True
+    assert [candidate["found"] for candidate in report["candidates"]] == [False, True]
+    assert clicks == [Point(272, 828)]
 
 
 def test_claim_now_detects_popup_at_native_pixel_8a_scale():
