@@ -16,7 +16,8 @@ screens:
     detect:
       template: btn_advance.png
       scales: [0.52, 0.53, 0.54, 0.56]
-      threshold: 0.90
+      threshold: 0.88
+      roi: [180, 700, 180, 220]
       sharpness_ratio_min: 0.6
       brightness_tolerance: 0.15
     action: {type: click, offset: [0, -45], jitter_px: 4}

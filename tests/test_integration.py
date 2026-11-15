@@ -61,6 +61,33 @@ def test_advance_detects_button_at_native_pixel_8a_scale():
     assert result["click"] == [271, 1023]
 
 
+def test_advance_detects_real_ldplayer_text_crop():
+    root = Path(__file__).resolve().parents[1]
+    flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")
+    crop = cv2.imread(str(root / "tests/advance_ldplayer.png"))
+    image = np.zeros((960, 540, 3), np.uint8)
+    image[818:838, 227:315] = crop
+
+    result = diagnose_frame(image, flow, root / "assets")["screens"]["advance"]
+
+    assert result["found"] is True
+    assert result["candidates"][0]["rect"] == [227, 818, 88, 20]
+    assert result["click"] == [271, 783]
+
+
+def test_advance_ignores_matching_text_outside_button_region():
+    root = Path(__file__).resolve().parents[1]
+    flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")
+    original = cv2.imread(str(root / "assets/btn_advance.png"))
+    crop = cv2.resize(original, (88, 20), interpolation=cv2.INTER_AREA)
+    image = np.zeros((960, 540, 3), np.uint8)
+    image[300:320, 227:315] = crop
+
+    result = diagnose_frame(image, flow, root / "assets")["screens"]["advance"]
+
+    assert result["found"] is False
+
+
 def test_claim_now_detects_popup_at_native_pixel_8a_scale():
     root = Path(__file__).resolve().parents[1]
     flow = load_flow(root / "config/artifact_adventure.yaml", root / "assets")
@@ -152,7 +179,7 @@ def test_cli_accepts_config_and_asset_paths_after_subcommand(tmp_path: Path, cap
 @pytest.mark.parametrize(
     "asset,scale,position,screen",
     [
-        ("btn_advance.png", 0.54, (200, 300), "advance"),
+        ("btn_advance.png", 0.54, (227, 818), "advance"),
         ("tap_continue.png", 0.97, (120, 880), "tap_continue"),
         ("btn_accept.png", 0.54, (200, 300), "accept"),
         ("btn_claim_now.png", 0.54, (200, 300), "claim_now"),
