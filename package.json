@@ -5,7 +5,7 @@
     "build": "uv build",
     "test": "bun run test:python && bun run test:package",
     "test:python": "uv run --extra dev pytest -q",
-    "test:package": "bun test scripts/package-win.test.ts scripts/package-setup.test.ts scripts/release-win.test.ts",
+    "test:package": "bun test scripts/package-win.test.ts scripts/package-setup.test.ts scripts/release-win.test.ts scripts/version-tag.test.ts",
     "gui": "uv run python -m gametool.gui",
     "lint": "uv run --extra dev ruff check src tests",
     "lint:fix": "uv run --extra dev ruff check src tests --fix",
@@ -22,9 +22,10 @@
     "icon:build": "uv run python scripts/make_icon.py",
     "diagnose": "uv run gametool diagnose",
     "bench": "uv run gametool bench",
-    "package:check": "bun build scripts/package-win.ts scripts/package-setup.ts scripts/release-win.ts --target=bun --outdir output/packager-check",
+    "package:check": "bun build scripts/package-win.ts scripts/package-setup.ts scripts/release-win.ts scripts/version-tag.ts --target=bun --outdir output/packager-check",
     "package:win": "bun run icon:build && bun scripts/package-win.ts",
     "package:setup": "bun run package:win && bun scripts/package-setup.ts",
+    "release:r2": "uv run --extra release python tools/release.py",
     "release:win": "bun scripts/release-win.ts"
   }
 }

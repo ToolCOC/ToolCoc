@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import logging
 import queue
 import sys
 import threading
 import tkinter as tk
 from datetime import datetime
+from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, cast
 
+from gametool import __version__
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.desktop import (
@@ -24,6 +27,11 @@ from gametool.desktop import (
     wait_for_start,
 )
 from gametool.engine import ClickGate, GatedInput, RealClock, Runner
+from gametool.updater import AssetsInstaller, JsonStateStore
+from gametool.updater.http import fetch_manifest
+from gametool.updater.service import UpdateService
+from gametool.updater.trusted_keys import PUBLIC_KEYS
+from gametool.updater.windows_exe import WindowsExeInstaller, confirm_update, post_update_guard
 
 
 class GameToolWindow:
@@ -44,6 +52,19 @@ class GameToolWindow:
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.worker: threading.Thread | None = None
         self._clear_after_stop = False
+        self.update_state = JsonStateStore(data_root() / "state.json")
+        self.assets_installer = AssetsInstaller(data_root() / "assets")
+        self.update_state.update(assets_version=self.assets_installer.current_version())
+        self.updates = UpdateService(
+            lambda: fetch_manifest("https://toolcoc.firebaseapp.com/version.json"),
+            PUBLIC_KEYS,
+            self.update_state,
+            __version__,
+            self.messages.put,
+        )
+        self._pending_update: tuple[str, Any] | None = None
+        self._update_blocked = False
+        self._restarting = False
 
         content = ttk.Frame(root, padding=16)
         content.pack(fill="both", expand=True)
@@ -99,6 +120,22 @@ class GameToolWindow:
 
         self.status_var = tk.StringVar(value="Sẵn sàng. Bấm Start để tìm LDPlayer.")
         ttk.Label(content, textvariable=self.status_var).pack(anchor="w", pady=(12, 8))
+        update_row = ttk.Frame(content)
+        update_row.pack(fill="x", pady=(0, 8))
+        self.version_var = tk.StringVar(
+            value=f"GameTool v{__version__} · Dữ liệu v{self.assets_installer.current_version()}"
+        )
+        ttk.Label(update_row, textvariable=self.version_var).pack(side="left")
+        self.update_button = ttk.Button(
+            update_row, text="Kiểm tra cập nhật", command=self.check_updates
+        )
+        self.update_button.pack(side="right")
+        self.cancel_update_button = ttk.Button(
+            update_row, text="Hủy tải", command=self.updates.cancel.set, state="disabled"
+        )
+        self.cancel_update_button.pack(side="right", padx=(0, 8))
+        self.update_progress = ttk.Progressbar(content, mode="determinate", maximum=100)
+        self.update_progress.pack(fill="x")
 
         log_frame = ttk.LabelFrame(content, text="Log", padding=8)
         log_frame.pack(fill="both", expand=True)
@@ -119,6 +156,8 @@ class GameToolWindow:
 
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.poll)
+        if PUBLIC_KEYS:
+            self.root.after(0, lambda: self.check_updates(manual=False))
 
     def append_log(self, event: str, details: str) -> None:
         now = datetime.now().strftime("%H:%M:%S")
@@ -153,6 +192,8 @@ class GameToolWindow:
         return True
 
     def start(self) -> None:
+        if getattr(self, "_update_blocked", False):
+            return
         if self.worker is not None and self.worker.is_alive():
             return
         if not self.apply():
@@ -170,6 +211,59 @@ class GameToolWindow:
         self.stop_button.configure(state="disabled")
         self.status_var.set("Đang dừng...")
         self.append_log("Stop", "Đang chờ thao tác ADB hiện tại kết thúc")
+
+    def check_updates(self, manual: bool = True) -> None:
+        if self.update_button.instate(["disabled"]):
+            return
+        if not PUBLIC_KEYS:
+            if manual:
+                messagebox.showinfo(
+                    "Cập nhật", "Chưa cấu hình khóa phát hành công khai.", parent=self.root
+                )
+            return
+
+        def worker() -> None:
+            try:
+                self.updates.check(manual)
+            finally:
+                self.messages.put({"event": "update_check_done"})
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _download_update(self, kind: str) -> None:
+        def worker() -> None:
+            try:
+                self.updates.download_release(kind, data_root())
+            except Exception as error:  # noqa: BLE001 - report background update failures to GUI
+                self.messages.put({"event": "update_error", "message": str(error)})
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_update(self) -> None:
+        if getattr(self, "_pending_update", None) is None:
+            return
+        pending = self._pending_update
+        assert pending is not None
+        kind, path = pending
+        if self.worker is not None and self.worker.is_alive():
+            return
+        self._pending_update = None
+        try:
+            if kind == "assets":
+                self.updates.apply_assets(path, data_root())
+                self.version_var.set(
+                    f"GameTool v{__version__} · Dữ liệu v{self.assets_installer.current_version()}"
+                )
+            elif kind == "app":
+                manifest = self.updates.manifest
+                assert manifest is not None
+                WindowsExeInstaller().apply(path, self.update_state, manifest.app.latest_version)
+                self._restarting = True
+                self.root.destroy()
+                return
+        except Exception as error:  # noqa: BLE001 - keep current installation on update failure
+            self.append_log("Cập nhật lỗi", str(error))
+            messagebox.showerror("Cập nhật lỗi", str(error), parent=self.root)
 
     def clear_logs(self) -> None:
         if self.worker is not None and self.worker.is_alive():
@@ -200,24 +294,47 @@ class GameToolWindow:
 
             def make_runner() -> Runner:
                 base = resource_root()
-                flow = load_flow(base / "config/artifact_adventure.yaml", base / "assets")
-                clock = RealClock()
-                gate = ClickGate(
-                    clock,
-                    flow.safety.min_click_interval_ms / 1000,
-                    (
-                        flow.safety.click_jitter_ms[0] / 1000,
-                        flow.safety.click_jitter_ms[1] / 1000,
-                    ),
-                )
-                return compile_flow(
-                    flow,
+                current = self.assets_installer.current_paths()
+
+                def build(flow_path: Path, template_root: Path) -> Runner:
+                    flow = load_flow(flow_path, template_root)
+                    clock = RealClock()
+                    gate = ClickGate(
+                        clock,
+                        flow.safety.min_click_interval_ms / 1000,
+                        (
+                            flow.safety.click_jitter_ms[0] / 1000,
+                            flow.safety.click_jitter_ms[1] / 1000,
+                        ),
+                    )
+                    return compile_flow(
+                        flow,
+                        template_root,
+                        GatedInput(
+                            StopAwareInput(AdbInput(adb, source), self.control.stop_event), gate
+                        ),
+                        clock,
+                    )
+
+                flow_path, template_root = current or (
+                    base / "config/artifact_adventure.yaml",
                     base / "assets",
-                    GatedInput(
-                        StopAwareInput(AdbInput(adb, source), self.control.stop_event), gate
-                    ),
-                    clock,
                 )
+                try:
+                    return build(flow_path, template_root)
+                except Exception as error:
+                    if current is None:
+                        raise
+                    previous = self.assets_installer.rollback_previous()
+                    self.update_state.update(assets_version=previous)
+                    self.messages.put(
+                        {"event": "assets_rollback", "message": str(error), "version": previous}
+                    )
+                    flow_path, template_root = self.assets_installer.current_paths() or (
+                        base / "config/artifact_adventure.yaml",
+                        base / "assets",
+                    )
+                    return build(flow_path, template_root)
 
             run_repeated_sessions(
                 lambda: run_session(
@@ -259,6 +376,8 @@ class GameToolWindow:
                     self.append_log("Tạm dừng", f"{event['reason']} · {event['frame']}")
                 elif kind == "session_end":
                     self.status_var.set("Hoàn tất session")
+                    if getattr(self, "_pending_update", None) is not None:
+                        self.control.stop_event.set()
                     detail = (
                         "Game đã quay về Bắt Đầu Phiêu Lưu"
                         if event.get("reason") == "returned_to_start"
@@ -287,14 +406,90 @@ class GameToolWindow:
                     self.status_var.set("Lỗi: " + event["reason"])
                     self.append_log("Lỗi", event["reason"])
                 elif kind == "worker_done":
-                    self.start_button.configure(state="normal")
+                    self.start_button.configure(
+                        state="disabled" if getattr(self, "_update_blocked", False) else "normal"
+                    )
                     self.stop_button.configure(state="disabled")
                     if self._clear_after_stop:
                         self._clear_after_stop = False
                         self._clear_logs_now()
+                    self._apply_update()
+                elif kind == "update_checking":
+                    self.update_button.configure(state="disabled", text="Đang kiểm tra...")
+                elif kind == "update_check_done":
+                    if self.update_button.cget("text") == "Đang kiểm tra...":
+                        self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                elif kind in ("update_available", "update_mandatory"):
+                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                    manifest = event["manifest"]
+                    notes = "\n".join(manifest.app.notes)
+                    mandatory = kind == "update_mandatory"
+                    if mandatory:
+                        self._update_blocked = True
+                        self.start_button.configure(state="disabled")
+                    else:
+                        self._update_blocked = False
+                        if self.worker is None or not self.worker.is_alive():
+                            self.start_button.configure(state="normal")
+                    prompt = (
+                        f"GameTool v{manifest.app.latest_version} đã có.\n{notes}\n\nCập nhật ngay?"
+                    )
+                    accepted = mandatory or messagebox.askyesno(
+                        "Cập nhật GameTool", prompt, parent=self.root
+                    )
+                    if accepted:
+                        if mandatory and self.worker is not None and self.worker.is_alive():
+                            self.stop()
+                        self._download_update("app")
+                    else:
+                        self.updates.dismissed.add(manifest.app.latest_version)
+                elif kind == "assets_available":
+                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                    self._download_update("assets")
+                elif kind == "update_downloading":
+                    self.update_button.configure(state="disabled")
+                    self.cancel_update_button.configure(state="normal")
+                    self.append_log("Cập nhật", f"Đang tải {event['kind']}")
+                elif kind == "update_progress":
+                    self.update_progress.configure(value=100 * event["done"] / event["total"])
+                elif kind == "update_ready":
+                    self.update_button.configure(state="normal")
+                    self.cancel_update_button.configure(state="disabled")
+                    self._pending_update = (event["kind"], event["path"])
+                    self._apply_update()
+                elif kind == "update_current":
+                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                    self._update_blocked = False
+                    if self.worker is None or not self.worker.is_alive():
+                        self.start_button.configure(state="normal")
+                    messagebox.showinfo(
+                        "Cập nhật",
+                        f"Bạn đang dùng bản mới nhất (v{event['version']})",
+                        parent=self.root,
+                    )
+                elif kind == "update_blocked":
+                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                    self._update_blocked = True
+                    self.control.stop_event.set()
+                    self.start_button.configure(state="disabled")
+                    messagebox.showerror("GameTool tạm dừng", event["message"], parent=self.root)
+                elif kind == "update_error":
+                    self.update_button.configure(state="normal", text="Thử lại")
+                    self.cancel_update_button.configure(state="disabled")
+                    self.append_log("Cập nhật lỗi", event["message"])
+                    messagebox.showerror("Cập nhật lỗi", event["message"], parent=self.root)
+                elif kind == "assets_applied":
+                    self.append_log("Dữ liệu", f"Đã cập nhật v{event['version']}")
+                elif kind == "assets_rollback":
+                    self.version_var.set(f"GameTool v{__version__} · Dữ liệu v{event['version']}")
+                    self.append_log(
+                        "Dữ liệu lỗi", f"Đã quay về v{event['version']}: {event['message']}"
+                    )
         except queue.Empty:
             pass
-        self.root.after(100, self.poll)
+        self._apply_update()
+        if not getattr(self, "_restarting", False):
+            self.root.after(100, self.poll)
 
     def close(self) -> None:
         self.control.stop_event.set()
@@ -302,6 +497,11 @@ class GameToolWindow:
 
 
 def main() -> None:
+    (data_root() / "logs").mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=data_root() / "logs" / "update.log", level=logging.INFO)
+    state = JsonStateStore(data_root() / "state.json")
+    if getattr(sys, "frozen", False):
+        post_update_guard(state)
     root = tk.Tk()
     if sys.platform == "win32":
         cast(Any, root).iconbitmap(default=str(resource_root() / "assets" / "logo.ico"))
@@ -309,6 +509,7 @@ def main() -> None:
     if root.tk.call("tk", "windowingsystem") == "win32" and "vista" in style.theme_names():
         style.theme_use("vista")
     GameToolWindow(root)
+    root.after(500, lambda: confirm_update(state) if root.winfo_exists() else None)
     root.mainloop()
 
 

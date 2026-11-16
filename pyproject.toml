@@ -7,11 +7,12 @@ name = "gametool"
 version = "2.0.0"
 description = "Template-driven Artifact Adventure assistant for Android emulators"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26,<3", "opencv-python-headless>=4.9,<5", "pydantic>=2.7,<3", "PyYAML>=6,<7"]
+dependencies = ["numpy>=1.26,<3", "opencv-python-headless>=4.9,<5", "pydantic>=2.7,<3", "PyYAML>=6,<7", "cryptography>=44,<47", "packaging>=24,<27"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.8,<1", "mypy>=1.13,<2", "types-PyYAML>=6"]
 windows = ["dxcam>=0.3,<1", "pyinstaller>=6,<7"]
+release = ["boto3>=1.35,<2"]
 
 [project.scripts]
 gametool = "gametool.cli:main"

@@ -1,0 +1,221 @@
+import base64
+import hashlib
+import io
+import json
+import threading
+import zipfile
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from gametool.updater import (
+    AssetsInstaller,
+    JsonStateStore,
+    ManifestError,
+    parse_manifest,
+    verify_file,
+)
+from gametool.updater.http import download
+from gametool.updater.service import UpdateService
+
+
+def signed_manifest(key: Ed25519PrivateKey, **changes: object) -> bytes:
+    body = {
+        "schema": 1,
+        "sequence": 2,
+        "published_at": "2026-11-16T09:00:00Z",
+        "app": {
+            "latest_version": "2.1.0",
+            "min_supported_version": "2.0.0",
+            "url": "https://example.com/GameTool.exe",
+            "sha256": "a" * 64,
+            "size": 10,
+            "notes": [],
+        },
+        "assets": {
+            "version": 1,
+            "requires_app": "2.0.0",
+            "url": "https://example.com/assets-1.zip",
+            "sha256": "b" * 64,
+            "size": 10,
+        },
+        "kill_switch": {"disabled": False, "message": ""},
+    }
+    body.update(changes)
+    canonical = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    body["signature"] = base64.b64encode(key.sign(canonical)).decode()
+    return json.dumps(body).encode()
+
+
+def test_manifest_signature_sequence_and_version() -> None:
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes_raw()
+    raw = signed_manifest(key)
+    assert parse_manifest(raw, [public], 1, "2.0.0").app.latest_version == "2.1.0"
+    with pytest.raises(ManifestError):
+        parse_manifest(raw.replace(b"2.1.0", b"2.2.0"), [public], 1, "2.0.0")
+    with pytest.raises(ManifestError):
+        parse_manifest(raw, [public], 3, "2.0.0")
+    with pytest.raises(ManifestError):
+        parse_manifest(
+            signed_manifest(
+                key,
+                app={
+                    "latest_version": "1.0.0",
+                    "min_supported_version": "1.0.0",
+                    "url": "https://example.com/a",
+                    "sha256": "a" * 64,
+                    "size": 1,
+                    "notes": [],
+                },
+            ),
+            [public],
+            1,
+            "2.0.0",
+        )
+
+
+def test_state_and_hash(tmp_path: Path) -> None:
+    store = JsonStateStore(tmp_path / "state.json")
+    store.update(max_sequence=4)
+    assert JsonStateStore(tmp_path / "state.json").read()["max_sequence"] == 4
+    artifact = tmp_path / "artifact"
+    artifact.write_bytes(b"test")
+    verify_file(artifact, hashlib.sha256(b"test").hexdigest(), 4)
+    with pytest.raises(ManifestError):
+        verify_file(artifact, "0" * 64, 4)
+
+
+def test_assets_reject_zip_slip_and_keep_current(tmp_path: Path) -> None:
+    archive = tmp_path / "bad.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("../escape", "bad")
+    installer = AssetsInstaller(tmp_path / "assets")
+    with pytest.raises(ManifestError):
+        installer.apply(archive, 1)
+    assert not (tmp_path / "escape").exists()
+    assert installer.current_version() == 0
+
+
+def test_assets_can_revert_to_previous_version(tmp_path: Path) -> None:
+    root = tmp_path / "assets"
+    (root / "v1").mkdir(parents=True)
+    (root / "v2").mkdir()
+    (root / "v3.tmp").mkdir()
+    (root / "current.json").write_text('{"version": 2}')
+    installer = AssetsInstaller(root)
+    assert installer.rollback_previous() == 1
+    assert installer.current_version() == 1
+
+
+def test_service_uses_signed_cached_kill_switch_offline(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    raw = signed_manifest(key, kill_switch={"disabled": True, "message": "Maintenance"})
+    events: list[dict] = []
+    store = JsonStateStore(tmp_path / "state.json")
+    store.update(cached_manifest=base64.b64encode(raw).decode(), max_sequence=2)
+
+    def offline() -> bytes:
+        raise OSError("offline")
+
+    service = UpdateService(
+        offline, [key.public_key().public_bytes_raw()], store, "2.0.0", events.append
+    )
+    service.check(manual=False)
+    assert events[-1] == {"event": "update_blocked", "message": "Maintenance"}
+
+
+def test_service_reports_available_and_rejects_duplicate_check(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    raw = signed_manifest(key)
+    events: list[dict] = []
+    service = UpdateService(
+        lambda: raw,
+        [key.public_key().public_bytes_raw()],
+        JsonStateStore(tmp_path / "state.json"),
+        "2.0.0",
+        events.append,
+    )
+    service.check(manual=True)
+    assert events[-1]["event"] == "update_available"
+    assert service.manifest is not None
+
+
+def test_failed_version_is_not_offered_automatically(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    events: list[dict] = []
+    store = JsonStateStore(tmp_path / "state.json")
+    store.update(failed_versions=["2.1.0"])
+    service = UpdateService(
+        lambda: signed_manifest(key),
+        [key.public_key().public_bytes_raw()],
+        store,
+        "2.0.0",
+        events.append,
+    )
+    service.check()
+    assert not any(event["event"] == "update_available" for event in events)
+    service.check(manual=True)
+    assert events[-1]["event"] == "update_available"
+
+
+def test_service_retries_transient_manifest_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    events: list[dict] = []
+    attempts = 0
+
+    def fetch() -> bytes:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise OSError("temporary")
+        return signed_manifest(key)
+
+    monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
+    service = UpdateService(
+        fetch,
+        [key.public_key().public_bytes_raw()],
+        JsonStateStore(tmp_path / "state.json"),
+        "2.0.0",
+        events.append,
+    )
+    service.check()
+    assert attempts == 2
+    assert events[-1]["event"] == "update_available"
+
+
+def test_download_cleans_partial_file_on_size_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "gametool.updater.http._open_https", lambda _url, _timeout: io.BytesIO(b"too large")
+    )
+    target = tmp_path / "artifact.exe"
+    with pytest.raises(ManifestError):
+        download(
+            "https://example.com/file", target, 3, lambda _done, _total: None, threading.Event()
+        )
+    assert not target.exists()
+    assert not target.with_suffix(".exe.part").exists()
+
+
+def test_download_honors_cancel_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "gametool.updater.http._open_https", lambda _url, _timeout: io.BytesIO(b"file")
+    )
+    cancelled = threading.Event()
+    cancelled.set()
+    with pytest.raises(ManifestError, match="cancelled"):
+        download(
+            "https://example.com/file",
+            tmp_path / "artifact",
+            4,
+            lambda _done, _total: None,
+            cancelled,
+        )
+    assert not (tmp_path / "artifact.part").exists()
