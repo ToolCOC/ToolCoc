@@ -8,10 +8,10 @@ Có hai workflow độc lập:
 ## Chuẩn bị một lần
 
 1. Trong repo, chạy `uv run python tools/gen_keys.py`. Nhập mật khẩu mạnh. Private key nằm ở `release-secrets/release-key.pem`, được `.gitignore` bỏ qua; public key được ghi vào `src/gametool/updater/trusted_keys.py` và phải được đưa vào build. Đừng commit private key, kể cả khi nó nằm trong thư mục repo.
-2. Trong GitHub Environment `release`, đặt các secret `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_SIGNING_KEY_PEM_B64`, `RELEASE_KEY_PASSWORD`, `FIREBASE_SERVICE_ACCOUNT_JSON_B64`. Hai secret `*_B64` là nội dung file private key PEM và service account JSON đã mã hóa base64 để chuyển vào runner. Job ký tự động phải có bản sao private key trong GitHub Secrets; file local trong `release-secrets/` không được checkout lên runner.
+2. Trong GitHub Repository secrets, đặt `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_SIGNING_KEY_PEM_B64`, `RELEASE_KEY_PASSWORD`, `FIREBASE_SERVICE_ACCOUNT_JSON_B64`. Hai secret `*_B64` là nội dung file private key PEM và service account JSON đã mã hóa base64 để chuyển vào runner. Job ký tự động phải có bản sao private key trong GitHub Secrets; file local trong `release-secrets/` không được checkout lên runner.
 3. Trong Cloudflare, cấp R2 token Object Read & Write riêng cho bucket `toolcoc`; bật public access tại `https://pub-732846c85342468eb151e46b6250460e.r2.dev`. Endpoint `r2.cloudflarestorage.com` chỉ dùng để upload. URL `r2.dev` có giới hạn lưu lượng; dùng custom domain trước khi phát hành rộng.
 4. Trong Google Cloud project `toolcoc`, tạo service account có quyền deploy Firebase Hosting và JSON key. Lưu file JSON local ở `release-secrets/firebase-service-account.json` nếu muốn; thư mục này được Git bỏ qua.
-5. Có thể đặt GitHub Environment variable `MIN_SUPPORTED_VERSION` (mặc định `2.0.0`). Giá trị này là bản thấp nhất được phép tiếp tục chạy khi manifest mới được publish.
+5. Có thể đặt GitHub Repository variable `MIN_SUPPORTED_VERSION` (mặc định `2.0.0`). Giá trị này là bản thấp nhất được phép tiếp tục chạy khi manifest mới được publish.
 
 ## Mỗi lần phát hành
 

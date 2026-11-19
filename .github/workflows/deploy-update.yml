@@ -17,7 +17,6 @@ permissions:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: release
     steps:
       - name: Checkout version tag
         uses: actions/checkout@v4
@@ -61,8 +60,14 @@ jobs:
           R2_SIGNING_KEY_PEM_B64: ${{ secrets.R2_SIGNING_KEY_PEM_B64 }}
           FIREBASE_SERVICE_ACCOUNT_JSON_B64: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON_B64 }}
         run: |
-          test -n "$R2_SIGNING_KEY_PEM_B64"
-          test -n "$FIREBASE_SERVICE_ACCOUNT_JSON_B64"
+          if [ -z "$R2_SIGNING_KEY_PEM_B64" ]; then
+            echo '::error::Missing R2_SIGNING_KEY_PEM_B64 repository secret'
+            exit 1
+          fi
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON_B64" ]; then
+            echo '::error::Missing FIREBASE_SERVICE_ACCOUNT_JSON_B64 repository secret'
+            exit 1
+          fi
           mkdir -p release-secrets
           printf '%s' "$R2_SIGNING_KEY_PEM_B64" | base64 --decode > release-secrets/release-key.pem
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON_B64" | base64 --decode > release-secrets/firebase-service-account.json
