@@ -8,13 +8,18 @@ from threading import Event
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+from gametool import __version__
+
 from .manifest import ManifestError
 
 
 def _open_https(url: str, timeout: float) -> Any:
     if urlsplit(url).scheme != "https":
         raise ManifestError("HTTPS required")
-    response = urllib.request.urlopen(url, timeout=timeout, context=ssl.create_default_context())
+    request = urllib.request.Request(url, headers={"User-Agent": f"GameTool/{__version__}"})
+    response = urllib.request.urlopen(
+        request, timeout=timeout, context=ssl.create_default_context()
+    )
     if urlsplit(response.url).scheme != "https":
         response.close()
         raise ManifestError("Insecure redirect")

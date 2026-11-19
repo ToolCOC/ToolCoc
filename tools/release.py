@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives import serialization
 from packaging.version import Version
 
 from gametool import __version__
+from gametool.updater.http import _open_https
 
 
 def digest(path: Path) -> tuple[str, int]:
@@ -137,7 +138,7 @@ def main() -> None:
         url = f"{public}/{name}"
         for attempt in range(5):
             try:
-                with urllib.request.urlopen(url, timeout=10) as response:
+                with _open_https(url, 10) as response:
                     if hashlib.sha256(response.read()).hexdigest() == digest(path)[0]:
                         break
             except OSError:

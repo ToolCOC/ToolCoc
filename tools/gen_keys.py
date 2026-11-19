@@ -12,7 +12,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("private_key", type=Path, nargs="?", default=Path("release-secrets/release-key.pem"))
+    parser.add_argument(
+        "private_key", type=Path, nargs="?", default=Path("release-secrets/release-key.pem")
+    )
     args = parser.parse_args()
     if args.private_key.exists():
         raise SystemExit("Private key already exists")
@@ -33,7 +35,7 @@ def main() -> None:
     target = Path("src/gametool/updater/trusted_keys.py")
     target.write_text(
         '"""Trusted release public keys. Private keys are never stored here."""\n\n'
-        f"PUBLIC_KEYS: list[bytes] = [bytes.fromhex('{public}')]\n",
+        f'PUBLIC_KEYS: list[bytes] = [\n    bytes.fromhex("{public}")\n]\n',
         encoding="utf-8",
     )
     print(f"Private key: {args.private_key}\nPublic key embedded: {target}")

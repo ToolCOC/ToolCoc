@@ -1,7 +1,7 @@
 [Setup]
 AppId=GameTool.ArtifactAdventure
 AppName=GameTool
-AppVersion=2.0.1
+AppVersion=2.0.2
 DefaultDirName={localappdata}\Programs\GameTool
 DefaultGroupName=GameTool
 PrivilegesRequired=lowest

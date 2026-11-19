@@ -16,7 +16,7 @@ from gametool.updater import (
     parse_manifest,
     verify_file,
 )
-from gametool.updater.http import download
+from gametool.updater.http import _open_https, download
 from gametool.updater.service import UpdateService
 
 
@@ -219,3 +219,16 @@ def test_download_honors_cancel_before_writing(
             cancelled,
         )
     assert not (tmp_path / "artifact.part").exists()
+
+
+def test_https_download_identifies_gametool_to_r2(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Response(io.BytesIO):
+        url = "https://example.com/file"
+
+    def open_request(request: object, **_kwargs: object) -> Response:
+        assert request.get_header("User-agent").startswith("GameTool/")
+        return Response(b"ok")
+
+    monkeypatch.setattr("gametool.updater.http.urllib.request.urlopen", open_request)
+    with _open_https("https://example.com/file", 8) as response:
+        assert response.read() == b"ok"
