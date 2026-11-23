@@ -1,6 +1,7 @@
 import time
 from pathlib import Path
 from queue import Queue
+from types import SimpleNamespace
 
 import cv2
 import pytest
@@ -60,6 +61,7 @@ def test_fishing_start_clicks_both_buttons_when_rod_changes(
     )
     monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.sys", SimpleNamespace(platform="darwin"))
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
     window.fishing_control = DesktopControl()
@@ -425,6 +427,7 @@ def test_fishing_worker_repeats_without_progress_bar(tmp_path: Path, monkeypatch
     )
     monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.sys", SimpleNamespace(platform="darwin"))
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
     window.fishing_control = DesktopControl(session_interval_ms=0, run_count=2)

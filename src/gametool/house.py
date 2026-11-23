@@ -18,9 +18,9 @@ def make_house_arrival_detector(asset_root: Path) -> TemplateDetector:
         TemplateMatcher.from_file(
             asset_root / "common/btn_like.png",
             [0.9375],
-            0.88,
+            0.80,
             mask_path=asset_root / "common/btn_like_mask.png",
-            roi=Rect(430, 800, 105, 115),
+            roi=Rect(430, 760, 105, 155),
         )
     )
 
