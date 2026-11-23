@@ -1,3 +1,5 @@
 """Template-driven Android emulator automation."""
 
-__version__ = "2.0.2"
+from importlib.metadata import version
+
+__version__ = version("gametool")

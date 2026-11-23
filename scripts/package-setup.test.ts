@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { findIscc, innoArgs } from "./package-setup";
 
 test("installer compiler uses the repository setup script", () => {
-  const args = innoArgs("C:\\project", "C:\\Inno Setup 6\\ISCC.exe");
+  const args = innoArgs("C:\\project", "C:\\Inno Setup 6\\ISCC.exe", "9.8.7");
   expect(args[0]).toBe("C:\\Inno Setup 6\\ISCC.exe");
-  expect(args[1]).toContain("game-tool.iss");
+  expect(args[1]).toBe("-dAppVersion=9.8.7");
+  expect(args[2]).toContain("game-tool.iss");
 });
 
 test("installer compiler can be supplied through ISCC_PATH", () => {

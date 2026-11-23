@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gametool"
-version = "2.0.2"
+dynamic = ["version"]
 description = "Template-driven Artifact Adventure assistant for Android emulators"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<3", "opencv-python-headless>=4.9,<5", "pydantic>=2.7,<3", "PyYAML>=6,<7", "cryptography>=44,<47", "packaging>=24,<27"]
@@ -20,6 +20,13 @@ gametool = "gametool.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gametool"]
+
+[tool.hatch.version]
+path = "package.json"
+pattern = '"version"\s*:\s*"(?P<version>[^"]+)"'
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "package.json" }, { dir = "src" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

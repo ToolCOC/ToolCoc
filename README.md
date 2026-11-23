@@ -227,6 +227,9 @@ chỉ tạo wheel/sdist Python, không tạo được file Windows `.exe`.
 
 ## Tạo một file setup khi chỉ có Mac
 
+Khi phát hành phiên bản mới, chỉ sửa `version` trong `package.json`. Python package,
+file setup Windows và các script tạo tag/release đều đọc phiên bản từ đó.
+
 Repo có workflow [Build Windows Setup](.github/workflows/build-windows-setup.yml). Mỗi lần push
 lên `main`, GitHub Actions dùng Windows runner để chạy test, build `GameTool.exe`, biên dịch
 installer bằng Inno Setup và tạo Release kèm `GameToolSetup.exe`. Vào mục **Releases** của

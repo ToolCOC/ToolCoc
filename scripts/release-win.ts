@@ -1,8 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { packageVersion } from "./version";
 
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
-const PROJECT_VERSION_PATTERN = /^version\s*=\s*"([^"]+)"/m;
 
 export function releaseTag(version: string, sha: string): string {
   if (!SHA_PATTERN.test(sha)) throw new Error("GITHUB_SHA must be a full commit SHA");
@@ -30,9 +30,7 @@ if (import.meta.main) {
       throw new Error(`${file} is missing; run bun run package:setup first`);
     }
   }
-  const project = readFileSync(join(root, "pyproject.toml"), "utf8");
-  const version = project.match(PROJECT_VERSION_PATTERN)?.[1];
-  if (!version) throw new Error("Project version is missing from pyproject.toml");
+  const version = packageVersion(root);
   const tag = releaseTag(version, sha);
   const existing = Bun.spawnSync(["gh", "release", "view", tag], {
     cwd: root,

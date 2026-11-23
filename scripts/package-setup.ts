@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { packageVersion } from "./version";
 
 export function findIscc(): string {
   const candidates = [
@@ -13,8 +14,8 @@ export function findIscc(): string {
   return compiler;
 }
 
-export function innoArgs(root: string, compiler: string): string[] {
-  return [compiler, join(root, "scripts", "game-tool.iss")];
+export function innoArgs(root: string, compiler: string, version: string): string[] {
+  return [compiler, `-dAppVersion=${version}`, join(root, "scripts", "game-tool.iss")];
 }
 
 if (import.meta.main) {
@@ -26,7 +27,7 @@ if (import.meta.main) {
   if (!existsSync(join(root, "dist", "GameTool.exe"))) {
     throw new Error("GameTool.exe is missing; run bun run package:win first");
   }
-  const result = Bun.spawnSync(innoArgs(root, findIscc()), {
+  const result = Bun.spawnSync(innoArgs(root, findIscc(), packageVersion(root)), {
     cwd: root,
     stdout: "inherit",
     stderr: "inherit",

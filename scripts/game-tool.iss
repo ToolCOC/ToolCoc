@@ -1,7 +1,11 @@
+#ifndef AppVersion
+  #error Pass AppVersion from package.json when compiling the installer
+#endif
+
 [Setup]
 AppId=GameTool.ArtifactAdventure
 AppName=GameTool
-AppVersion=2.0.2
+AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\GameTool
 DefaultGroupName=GameTool
 PrivilegesRequired=lowest

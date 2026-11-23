@@ -11,7 +11,6 @@ import os
 import subprocess
 import sys
 import time
-import tomllib
 import urllib.request
 import zipfile
 from datetime import UTC, datetime
@@ -68,14 +67,9 @@ def main() -> None:
         raise SystemExit("Invalid release versions or sequence")
     if args.version != __version__:
         raise SystemExit("--version must match gametool.__version__ embedded in the Windows build")
-    project_version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
-    setup_version = next(
-        line.split("=", 1)[1].strip()
-        for line in Path("scripts/game-tool.iss").read_text().splitlines()
-        if line.startswith("AppVersion=")
-    )
-    if args.version != project_version or args.version != setup_version:
-        raise SystemExit("App, package and setup versions must match")
+    package_version = json.loads(Path("package.json").read_text())["version"]
+    if args.version != package_version:
+        raise SystemExit("Release version must match package.json")
     try:
         with urllib.request.urlopen(
             "https://toolcoc.firebaseapp.com/version.json", timeout=8

@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { releaseTag } from "./release-win";
-
-const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
-const PROJECT_VERSION_PATTERN = /^version\s*=\s*"([^"]+)"/m;
+import { packageVersion, VERSION_PATTERN } from "./version";
 
 export function versionTag(version: string): string {
   if (!VERSION_PATTERN.test(version)) throw new Error("Release version must be X.Y.Z");
@@ -21,9 +18,7 @@ if (import.meta.main) {
   if (!process.env.GH_TOKEN || !sha || !repo) {
     throw new Error("GH_TOKEN, GITHUB_SHA and GITHUB_REPOSITORY are required");
   }
-  const project = readFileSync(resolve(root, "pyproject.toml"), "utf8");
-  const version = project.match(PROJECT_VERSION_PATTERN)?.[1];
-  if (!version) throw new Error("Project version is missing");
+  const version = packageVersion(root);
   const tag = versionTag(version);
   const expectedRelease = releaseTag(version, sha);
 

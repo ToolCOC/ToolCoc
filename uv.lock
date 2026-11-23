@@ -247,7 +247,6 @@ wheels = [
 
 [[package]]
 name = "gametool"
-version = "2.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
@@ -294,7 +293,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8,<1" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6" },
 ]
-provides-extras = ["dev", "windows", "macos", "release"]
+provides-extras = ["dev", "macos", "release", "windows"]
 
 [[package]]
 name = "iniconfig"
