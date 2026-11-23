@@ -9,6 +9,7 @@ export function pyinstallerArgs(root: string, adb: string): string[] {
     "uv", "run", "--extra", "windows", "pyinstaller",
     "--noconfirm", "--clean", "--onefile", "--windowed",
     "--name", "GameTool", "--paths", "src", "--collect-all", "cv2",
+    "--collect-all", "windows_capture",
     "--copy-metadata", "gametool",
     "--icon", join(root, "assets", "logo.ico"),
     "--add-data", `${join(root, "assets")};assets`,
@@ -38,10 +39,10 @@ if (import.meta.main) {
   const root = resolve(import.meta.dir, "..");
   const adb = findAdb(root);
   const preflight = Bun.spawnSync(
-    ["uv", "run", "--extra", "windows", "python", "-c", "import tkinter, cv2"],
+    ["uv", "run", "--extra", "windows", "python", "-c", "import tkinter, cv2, windows_capture"],
     { cwd: root, stdout: "inherit", stderr: "inherit" },
   );
-  if (preflight.exitCode !== 0) throw new Error("Windows Python must provide tkinter and OpenCV");
+  if (preflight.exitCode !== 0) throw new Error("Windows Python must provide tkinter, OpenCV and windows-capture");
   const result = Bun.spawnSync(pyinstallerArgs(root, adb), {
     cwd: root,
     stdout: "inherit",

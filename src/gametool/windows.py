@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import re
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -115,6 +116,36 @@ def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
     return select_viewport(candidates)
 
 
+def _dxcam_output_for(
+    viewport: Viewport, outputs: Any
+) -> tuple[int, int, tuple[int, int, int, int]]:
+    left, top, right, bottom = viewport.region
+    for device_idx, device_outputs in enumerate(outputs):
+        for output_idx, output in enumerate(device_outputs):
+            output.update_desc()
+            if not output.attached_to_desktop:
+                continue
+            bounds = output.desc.DesktopCoordinates
+            if (
+                bounds.left <= left < right <= bounds.right
+                and bounds.top <= top < bottom <= bounds.bottom
+            ):
+                return (
+                    device_idx,
+                    output_idx,
+                    (
+                        left - bounds.left,
+                        top - bounds.top,
+                        right - bounds.left,
+                        bottom - bounds.top,
+                    ),
+                )
+    raise ValueError(
+        f"LDPlayer viewport {viewport.region} must be fully inside one display; "
+        "move the emulator window onto one monitor"
+    )
+
+
 class DxcamSource:
     def __init__(
         self,
@@ -124,12 +155,16 @@ class DxcamSource:
     ):
         self.viewport = viewport
         self.locator = locator
+        self.capture_region = viewport.region
         if camera is None:
             if sys.platform != "win32":
                 raise RuntimeError("dxcam is available only on Windows")
             import dxcam  # type: ignore[import-not-found]
 
-            camera = dxcam.create(output_color="BGR")
+            device_idx, output_idx, self.capture_region = _dxcam_output_for(
+                viewport, getattr(dxcam, "__factory").outputs
+            )
+            camera = dxcam.create(device_idx=device_idx, output_idx=output_idx, output_color="BGR")
         self.camera = camera
         self.normalizer = FrameNormalizer()
         self.raw_width = viewport.w
@@ -141,7 +176,7 @@ class DxcamSource:
 
     def start(self) -> None:
         if self.streaming:
-            self.camera.start(region=self.viewport.region, target_fps=60)
+            self.camera.start(region=self.capture_region, target_fps=60)
         self.running = True
 
     def latest(self) -> Frame | None:
@@ -157,7 +192,7 @@ class DxcamSource:
         image = (
             self.camera.get_latest_frame()
             if self.streaming
-            else self.camera.grab(region=self.viewport.region, new_frame_only=False)
+            else self.camera.grab(region=self.capture_region, new_frame_only=False)
         )
         if image is None:
             raise RuntimeError("dxcam could not capture the emulator window")
@@ -168,6 +203,164 @@ class DxcamSource:
         self.running = False
         if self.streaming:
             self.camera.stop()
+
+
+@dataclass(frozen=True)
+class WindowCaptureGeometry:
+    hwnd: int
+    frame_bounds: tuple[int, int, int, int]
+    window_bounds: tuple[int, int, int, int]
+
+
+def _window_capture_geometry(viewport: Viewport) -> WindowCaptureGeometry:
+    if sys.platform != "win32":
+        raise RuntimeError("Window capture is available only on Windows")
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowRect.restype = wintypes.BOOL
+    hwnd = user32.GetAncestor(viewport.hwnd, 2)
+    if not hwnd:
+        raise RuntimeError("Could not locate LDPlayer top-level window")
+    window_rect = wintypes.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(window_rect)):
+        raise OSError(ctypes.get_last_error(), "GetWindowRect failed")
+    window_bounds = (
+        window_rect.left,
+        window_rect.top,
+        window_rect.right,
+        window_rect.bottom,
+    )
+    frame_rect = wintypes.RECT()
+    dwm = ctypes.WinDLL("dwmapi", use_last_error=True).DwmGetWindowAttribute
+    dwm.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+    dwm.restype = ctypes.c_long
+    if dwm(hwnd, 9, ctypes.byref(frame_rect), ctypes.sizeof(frame_rect)) == 0:
+        frame_bounds = (frame_rect.left, frame_rect.top, frame_rect.right, frame_rect.bottom)
+    else:
+        frame_bounds = window_bounds
+    return WindowCaptureGeometry(int(hwnd), frame_bounds, window_bounds)
+
+
+def _crop_wgc_game(
+    image: np.ndarray, viewport: Viewport, geometry: WindowCaptureGeometry
+) -> np.ndarray:
+    if image.ndim != 3 or image.shape[2] != 4:
+        raise RuntimeError("WGC expected a BGRA window frame")
+    height, width = image.shape[:2]
+    for left, top, right, bottom in (geometry.frame_bounds, geometry.window_bounds):
+        if (width, height) != (right - left, bottom - top):
+            continue
+        x0, y0 = viewport.x - left, viewport.y - top
+        x1, y1 = x0 + viewport.w, y0 + viewport.h
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
+            raise RuntimeError("LDPlayer game viewport moved outside window capture")
+        return np.ascontiguousarray(image[y0:y1, x0:x1, :3])
+    raise RuntimeError(
+        f"WGC capture size {width}x{height} does not match LDPlayer window bounds "
+        f"{geometry.frame_bounds} or {geometry.window_bounds}"
+    )
+
+
+class WgcSource:
+    def __init__(self, viewport: Viewport, locator: Callable[[], Viewport] | None = None) -> None:
+        self.viewport = viewport
+        self.locator = locator
+        self.normalizer = FrameNormalizer()
+        self.raw_width = viewport.w
+        self.raw_height = viewport.h
+        self.index = 0
+        self.running = False
+        self.last_viewport_check_at: float | None = None
+        self.condition = threading.Condition()
+        self.pending: tuple[np.ndarray, float] | None = None
+        self.error: Exception | None = None
+        self.closed = False
+        self.capture: Any | None = None
+        self.capture_control: Any | None = None
+
+    def start(self) -> None:
+        from windows_capture import WindowsCapture  # type: ignore[import-not-found]
+
+        geometry = _window_capture_geometry(self.viewport)
+        capture = WindowsCapture(
+            window_hwnd=geometry.hwnd,
+            cursor_capture=False,
+        )
+        with self.condition:
+            self.pending = None
+            self.error = None
+            self.closed = False
+            self.running = True
+
+        def on_frame_arrived(frame: Any, _control: Any) -> None:
+            captured_at = time.monotonic()
+            try:
+                image = _crop_wgc_game(frame.frame_buffer, self.viewport, geometry)
+            except Exception as error:  # noqa: BLE001 - report capture failure to worker
+                with self.condition:
+                    self.error = error
+                    self.condition.notify_all()
+                return
+            with self.condition:
+                self.pending = image, captured_at
+                self.condition.notify_all()
+
+        def on_closed() -> None:
+            with self.condition:
+                self.closed = True
+                self.condition.notify_all()
+
+        capture.event(on_frame_arrived)
+        capture.event(on_closed)
+        try:
+            self.capture = capture
+            self.capture_control = capture.start_free_threaded()
+        except Exception:
+            self.running = False
+            self.capture = None
+            raise
+
+    def latest(self) -> Frame | None:
+        if not self.running:
+            return None
+        now = time.monotonic()
+        if self.locator is not None and (
+            self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
+        ):
+            if self.locator() != self.viewport:
+                raise RuntimeError("Emulator viewport changed during capture")
+            self.last_viewport_check_at = now
+        deadline = now + 1
+        with self.condition:
+            while self.pending is None and self.error is None and not self.closed:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("LDPlayer window capture did not return a new frame")
+                self.condition.wait(remaining)
+            if self.error is not None:
+                raise RuntimeError(str(self.error)) from self.error
+            if self.closed:
+                raise RuntimeError("LDPlayer window capture closed")
+            assert self.pending is not None
+            image, timestamp = self.pending
+            self.pending = None
+        self.index += 1
+        return Frame(self.normalizer.normalize(image), timestamp, self.index)
+
+    def stop(self) -> None:
+        control = self.capture_control
+        self.capture_control = None
+        if control is not None:
+            control.stop()
+            control.wait()
+        self.capture = None
+        with self.condition:
+            self.running = False
+            self.condition.notify_all()
 
 
 def _post_message(hwnd: int, message: int, wparam: int, lparam: int) -> None:

@@ -25,7 +25,13 @@ from gametool.desktop import (
 )
 from gametool.engine import ClickGate, GatedInput, RealClock
 from gametool.vision import FrameNormalizer
-from gametool.windows import DxcamSource, PostMessageInput, SendInputInput, locate_viewport
+from gametool.windows import (
+    DxcamSource,
+    PostMessageInput,
+    SendInputInput,
+    WgcSource,
+    locate_viewport,
+)
 
 PAUSE_FILENAME_FORMAT = "paused_%Y%m%d_%H%M%S.png"
 ERROR_FILENAME_FORMAT = "error_%Y%m%d_%H%M%S.png"
@@ -163,7 +169,7 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--assets", type=Path, default=argparse.SUPPRESS)
         sub.add_argument("--adb")
         sub.add_argument("--serial")
-        sub.add_argument("--backend", choices=("adb", "dxcam", "mac"), default="adb")
+        sub.add_argument("--backend", choices=("adb", "dxcam", "wgc", "mac"), default="adb")
         sub.add_argument("--input", choices=("postmessage", "sendinput"), default="postmessage")
         sub.add_argument("--window-title", default="LDPlayer")
         if name == "run":
@@ -236,7 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "run" and args.forever and flow.module != "fishing":
             raise ValueError("Continuous terminal runs are available for fishing")
         controller: InputController
-        source: AdbFrameSource | DxcamSource
+        source: AdbFrameSource | DxcamSource | WgcSource
         if flow.module == "cozy_farm" and args.backend != "adb":
             raise ValueError("CozyFarm terminal run requires ADB")
         if args.backend in ("adb", "mac"):
@@ -250,7 +256,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             controller = AdbInput(adb, source, zoom_out=adb.zoom_out)
         else:
             viewport = locate_viewport(args.window_title)
-            source = DxcamSource(viewport, locator=lambda: locate_viewport(args.window_title))
+            locator = lambda: locate_viewport(args.window_title)
+            source = (
+                WgcSource(viewport, locator=locator)
+                if args.backend == "wgc"
+                else DxcamSource(viewport, locator=locator)
+            )
             controller = (
                 PostMessageInput(viewport, delay_s=0.01)
                 if args.input == "postmessage"

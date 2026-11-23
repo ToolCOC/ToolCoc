@@ -109,7 +109,7 @@ def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path,
     )
     monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
     monkeypatch.setattr("gametool.gui.locate_viewport", lambda: viewport)
-    monkeypatch.setattr("gametool.gui.DxcamSource", FakeSource)
+    monkeypatch.setattr("gametool.gui.WgcSource", FakeSource, raising=False)
     monkeypatch.setattr("gametool.gui.PostMessageInput", FakeInput)
     monkeypatch.setattr("gametool.gui.run_session", fake_run_session)
     monkeypatch.setattr(

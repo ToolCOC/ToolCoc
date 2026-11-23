@@ -56,7 +56,7 @@ from gametool.updater.http import fetch_manifest
 from gametool.updater.service import UpdateService
 from gametool.updater.trusted_keys import PUBLIC_KEYS
 from gametool.updater.windows_exe import WindowsExeInstaller, confirm_update, post_update_guard
-from gametool.windows import DxcamSource, LdPlayerZoom, PostMessageInput, locate_viewport
+from gametool.windows import LdPlayerZoom, PostMessageInput, WgcSource, locate_viewport
 
 
 class GameToolWindow:
@@ -657,7 +657,7 @@ class GameToolWindow:
         flow_path: Path,
         template_root: Path,
         adb: AdbClient,
-        source: AdbFrameSource | DxcamSource,
+        source: AdbFrameSource | WgcSource,
         control: DesktopControl,
         text_value: str | None = None,
         zoom_out: Callable[[], None] | None = None,
@@ -813,11 +813,11 @@ class GameToolWindow:
             adb = AdbClient(str(adb_path), serial)
             density = adb.display_density()
             fast_capture = sys.platform == "win32"
-            source: AdbFrameSource | DxcamSource
+            source: AdbFrameSource | WgcSource
             controller: InputController
             if fast_capture:
                 viewport = locate_viewport()
-                source = DxcamSource(viewport, locator=locate_viewport)
+                source = WgcSource(viewport, locator=locate_viewport)
                 controller = PostMessageInput(viewport, delay_s=0.01)
             else:
                 source = AdbFrameSource(adb)

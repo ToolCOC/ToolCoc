@@ -2,8 +2,9 @@
 
 Python 3.11+ nhận diện trực tiếp các crop trong `assets/` trên màn hình Android đã chuẩn hóa
 540×960. Không cần ảnh full frame để làm template. ADB là backend mặc định trên Android
-Studio emulator (macOS) và LDPlayer (Windows). Trên Windows có thêm dxcam + PostMessage,
-và SendInput khi LDPlayer không nhận PostMessage.
+Studio emulator (macOS) và LDPlayer (Windows). Trên Windows, tab Câu Cá chụp riêng cửa sổ
+LDPlayer bằng Windows Graphics Capture và gửi thao tác bằng PostMessage; có thể dùng
+SendInput khi LDPlayer không nhận PostMessage.
 
 ## Chuẩn bị
 
@@ -157,8 +158,9 @@ bun run test:fishing:ldplayer
 Lệnh này cũng chạy vô hạn. Dùng `bun run test:fishing:ldplayer:once` để chạy một lượt.
 
 Để mở GUI từ mã nguồn trên Windows, dùng `bun run gui:windows`. Bản `GameTool.exe`
-đã đóng gói thư viện chụp cửa sổ. DXcam lấy các khung hình mới ở tối đa 60 fps; tool
-kiểm tra vị trí cửa sổ mỗi nửa giây để giảm thời gian xử lý mỗi khung hình. Sự kiện
+đã đóng gói thư viện chụp cửa sổ. Windows Graphics Capture giữ luồng hình của LDPlayer
+khi cửa sổ khác che lên; không thu nhỏ LDPlayer vì game có thể ngừng vẽ khung hình.
+Tool kiểm tra vị trí cửa sổ mỗi nửa giây và dừng nếu vùng game thay đổi. Sự kiện
 terminal nằm trong `output/fishing_ldplayer_e2e/`.
 
 ## An toàn và hiệu chỉnh
