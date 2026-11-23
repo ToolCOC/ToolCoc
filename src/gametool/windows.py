@@ -292,6 +292,7 @@ class WgcSource:
         self.fallback_running = False
         self.window_valid = True
         self.last_backend: Literal["wgc", "adb"] = "wgc"
+        self.last_input_backend: Literal["window", "adb"] = "window"
         self.normalizer = FrameNormalizer()
         self.raw_width = viewport.w
         self.raw_height = viewport.h
@@ -374,7 +375,7 @@ class WgcSource:
                 self.window_valid = False
                 return self._fallback_latest()
             self.last_viewport_check_at = now
-        deadline = now + (0.03 if self.fallback_running else 1)
+        deadline = now + (0.03 if self.fallback_running else 0.15)
         with self.condition:
             while self.pending is None and self.error is None and not self.closed:
                 remaining = deadline - time.monotonic()
@@ -433,7 +434,8 @@ class WindowOrAdbInput:
         self.adb_input = adb_input
 
     def _active(self) -> InputController:
-        return self.adb_input if self.source.last_backend == "adb" else self.window_input
+        self.source.last_input_backend = "window" if self.source.window_valid else "adb"
+        return self.window_input if self.source.window_valid else self.adb_input
 
     def tap(self, point: Point) -> None:
         self._active().tap(point)

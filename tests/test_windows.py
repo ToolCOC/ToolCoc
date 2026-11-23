@@ -335,8 +335,11 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     source = windows.WgcSource(Viewport(2, "", 0, 0, 540, 960), fallback=fallback)
     source.start()
 
+    started_at = windows.time.monotonic()
     first = source.latest()
+    elapsed = windows.time.monotonic() - started_at
     assert first is not None and first.image[100, 100, 0] == 42
+    assert elapsed < 0.5
     assert source.last_backend == "adb"
     assert fallback.started
 
@@ -430,8 +433,8 @@ def test_wgc_switches_to_adb_if_viewport_moves_during_capture(monkeypatch):
     source.stop()
 
 
-def test_window_input_uses_adb_for_adb_frames():
-    source = SimpleNamespace(last_backend="wgc")
+def test_window_input_uses_fast_click_for_adb_frames_when_viewport_is_valid():
+    source = SimpleNamespace(last_backend="wgc", window_valid=True, last_input_backend="window")
     taps = []
 
     class Input:
@@ -448,8 +451,12 @@ def test_window_input_uses_adb_for_adb_frames():
     control.tap(Point(270, 500))
     source.last_backend = "adb"
     control.tap(Point(270, 500))
+    assert source.last_input_backend == "window"
+    source.window_valid = False
+    control.tap(Point(270, 500))
 
-    assert taps == ["window", "adb"]
+    assert taps == ["window", "window", "adb"]
+    assert source.last_input_backend == "adb"
 
 
 def test_wgc_allows_window_title_to_change_without_moving_game(monkeypatch):

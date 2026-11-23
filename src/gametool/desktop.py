@@ -444,6 +444,9 @@ def run_session(
                 event = runner.events.pop(0)
                 if event["event"] == "pause":
                     continue
+                if event.get("screen") == "timing" and hasattr(source, "last_backend"):
+                    event["capture_backend"] = source.last_backend
+                    event["input_backend"] = getattr(source, "last_input_backend", None)
                 write_log_event(output, event)
                 emit(event)
             if runner.paused_reason:
