@@ -12,6 +12,7 @@ dependencies = ["numpy>=1.26,<3", "opencv-python-headless>=4.9,<5", "pydantic>=2
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.8,<1", "mypy>=1.13,<2", "types-PyYAML>=6"]
 windows = ["dxcam>=0.3,<1", "pyinstaller>=6,<7"]
+macos = ["mss>=10,<11"]
 release = ["boto3>=1.35,<2"]
 
 [project.scripts]

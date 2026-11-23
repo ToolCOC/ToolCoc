@@ -15,7 +15,7 @@ from typing import Any, Literal, Protocol, cast
 
 import cv2
 
-from gametool.core import Frame, InputController, Point
+from gametool.core import Frame, InputController, Point, TextInputController, ZoomInputController
 from gametool.engine import Runner
 
 
@@ -47,6 +47,20 @@ class StopAwareInput:
         if self.stopped.is_set():
             raise StopRequested("Stop requested before tap")
         self.inner.tap(point)
+
+    def replace_text(self, point: Point, value: str) -> None:
+        if self.stopped.is_set():
+            raise StopRequested("Stop requested before text input")
+        if not isinstance(self.inner, TextInputController):
+            raise TypeError("Text input is unavailable")
+        self.inner.replace_text(point, value)
+
+    def zoom_out(self) -> None:
+        if self.stopped.is_set():
+            raise StopRequested("Stop requested before zoom")
+        if not isinstance(self.inner, ZoomInputController):
+            raise TypeError("Zoom input is unavailable")
+        self.inner.zoom_out()
 
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
         if self.stopped.is_set():
@@ -166,6 +180,17 @@ def data_root() -> Path:
 def clear_output(output: Path) -> None:
     if output.exists():
         shutil.rmtree(output)
+
+
+def write_log_event(output: Path, event: dict[str, Any]) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    filename = (
+        "errors.jsonl"
+        if event["event"] in ("error", "pause", "retry", "retry_exhausted", "assets_rollback")
+        else "events.jsonl"
+    )
+    with (output / filename).open("a", encoding="utf-8") as log:
+        log.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 
 def find_adb() -> Path:
@@ -340,7 +365,7 @@ class DesktopControl:
             self._runner = None
 
 
-def load_settings(path: Path) -> DesktopSettings:
+def load_settings(path: Path, default_interval_ms: int = 5000) -> DesktopSettings:
     try:
         values = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(values, dict):
@@ -348,13 +373,13 @@ def load_settings(path: Path) -> DesktopSettings:
         control = DesktopControl()
         return control.apply_options(
             str(values.get("click_timeout_ms", 5000)),
-            str(values.get("session_interval_ms", 5000)),
+            str(values.get("session_interval_ms", default_interval_ms)),
             str(values.get("run_count", 1)),
             values.get("run_forever", False),
             values.get("retreat_at", "red"),
         )
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
-        return DesktopSettings()
+        return DesktopSettings(session_interval_ms=default_interval_ms)
 
 
 def save_settings(path: Path, settings: DesktopSettings) -> None:
@@ -382,6 +407,7 @@ def run_session(
     emit: Callable[[dict[str, Any]], None],
     output: Path,
     density: int,
+    verify_resolution: bool = True,
 ) -> str:
     source.start()
     try:
@@ -391,46 +417,48 @@ def run_session(
             return "stopped"
         if frame is None:
             raise RuntimeError("LDPlayer did not return a frame")
-        check_resolution(source.raw_width, source.raw_height)
+        if verify_resolution:
+            check_resolution(source.raw_width, source.raw_height)
         check_density(density)
         runner = make_runner()
         control.attach(runner)
         emit(
             {
                 "event": "ready",
-                "resolution": "1080x1920",
+                "resolution": f"{source.raw_width}x{source.raw_height}",
                 "density": density,
                 "timeout_ms": control.timeout_ms,
             }
         )
         output.mkdir(parents=True, exist_ok=True)
-        with (output / "events.jsonl").open("a", encoding="utf-8") as log:
-            while not control.stop_event.is_set():
-                try:
-                    runner.process(frame)
-                except StopRequested:
-                    emit({"event": "stopped"})
-                    return "stopped"
-                while runner.events:
-                    event = runner.events.pop(0)
-                    log.write(json.dumps(event, ensure_ascii=False) + "\n")
-                    log.flush()
-                    emit(event)
-                if runner.paused_reason:
-                    screenshot = output / time.strftime("paused_%Y%m%d_%H%M%S.png")
-                    cv2.imwrite(str(screenshot), frame.image)
-                    emit(
-                        {"event": "pause", "reason": runner.paused_reason, "frame": str(screenshot)}
-                    )
-                    return "paused"
-                if runner.finished:
-                    emit({"event": "session_end", "reason": runner.finished_reason})
-                    return "finished"
-                frame = source.latest()
-                if control.stop_event.is_set():
-                    break
-                if frame is None:
-                    raise RuntimeError("LDPlayer frame capture stopped")
+        while not control.stop_event.is_set():
+            try:
+                runner.process(frame)
+            except StopRequested:
+                emit({"event": "stopped"})
+                return "stopped"
+            while runner.events:
+                event = runner.events.pop(0)
+                if event["event"] == "pause":
+                    continue
+                write_log_event(output, event)
+                emit(event)
+            if runner.paused_reason:
+                screenshot = output / time.strftime("paused_%Y%m%d_%H%M%S.png")
+                cv2.imwrite(str(screenshot), frame.image)
+                event = {"event": "pause", "reason": runner.paused_reason, "frame": str(screenshot)}
+                write_log_event(output, event)
+                emit(event)
+                return "paused"
+            if runner.finished:
+                emit({"event": "session_end", "reason": runner.finished_reason})
+                return "finished"
+            frame = source.latest()
+            if control.stop_event.is_set():
+                break
+            if frame is None:
+                raise RuntimeError("LDPlayer frame capture stopped")
+            if verify_resolution:
                 check_resolution(source.raw_width, source.raw_height)
         emit({"event": "stopped"})
         return "stopped"
@@ -440,7 +468,10 @@ def run_session(
 
 
 def wait_for_start(
-    source: DesktopSource, make_runner: Callable[[], Runner], control: DesktopControl
+    source: DesktopSource,
+    make_runner: Callable[[], Runner],
+    control: DesktopControl,
+    verify_resolution: bool = True,
 ) -> bool:
     source.start()
     try:
@@ -450,11 +481,12 @@ def wait_for_start(
             frame = source.latest()
             if frame is None:
                 raise RuntimeError("LDPlayer frame capture stopped")
-            check_resolution(source.raw_width, source.raw_height)
+            if verify_resolution:
+                check_resolution(source.raw_width, source.raw_height)
             if detector.detect(frame) is not None:
                 return True
             if time.monotonic() >= deadline:
-                raise RuntimeError("LDPlayer did not return to adventure start")
+                raise RuntimeError("LDPlayer did not return to module start")
         return False
     finally:
         source.stop()
@@ -511,7 +543,9 @@ def run_repeated_sessions(
         if not settings.run_forever and completed >= settings.run_count:
             return "finished"
         emit({"event": "interval", "interval_ms": settings.session_interval_ms})
-        if control.stop_event.wait(settings.session_interval_ms / 1000):
+        if settings.session_interval_ms and control.stop_event.wait(
+            settings.session_interval_ms / 1000
+        ):
             emit({"event": "stopped"})
             return "stopped"
         while not control.stop_event.is_set():

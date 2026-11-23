@@ -1,7 +1,17 @@
+import json
+import tkinter as tk
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from queue import Queue
 from threading import Event
+from types import SimpleNamespace
 
+import cv2
+import numpy as np
+import pytest
+
+from gametool.core import Frame
+from gametool.cozy_farm import load_last_utc_slot
 from gametool.desktop import DesktopControl, DesktopSettings, load_settings
 from gametool.gui import GameToolWindow
 
@@ -39,6 +49,55 @@ def test_clear_logs_button_clears_visible_rows_and_saved_capture(tmp_path: Path,
     assert window.log.rows == []
     assert not output.exists()
     assert window.status_var.value == "Đã xóa log và ảnh chụp"
+
+
+@pytest.mark.parametrize(
+    ("worker", "directory"),
+    [
+        ("run_worker", "output"),
+        ("run_cozy_worker", "cozy_farm/output"),
+        ("run_fishing_worker", "fishing/output"),
+    ],
+)
+def test_module_worker_error_is_saved_separately(
+    tmp_path: Path, monkeypatch, worker: str, directory: str
+):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    def fail_discovery():
+        raise RuntimeError("LDPlayer discovery failed")
+
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", fail_discovery)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+
+    getattr(window, worker)()
+
+    output = tmp_path / directory
+    errors = [json.loads(line) for line in (output / "errors.jsonl").read_text().splitlines()]
+    assert errors == [{"event": "error", "reason": "LDPlayer discovery failed"}]
+    assert not (output / "events.jsonl").exists()
+
+
+def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    opened = []
+    monkeypatch.setattr("gametool.gui.subprocess.Popen", lambda args: opened.append(args))
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        for index, directory in enumerate(("output", "cozy_farm/output", "fishing/output")):
+            window.notebook.select(window.notebook.tabs()[index])
+            window.open_logs_button.invoke()
+            assert (tmp_path / directory).is_dir()
+            assert opened[-1][-1] == str(tmp_path / directory)
+    finally:
+        root.destroy()
 
 
 def test_clear_logs_waits_for_running_session_to_close_files(tmp_path: Path, monkeypatch):
@@ -82,7 +141,7 @@ def test_clear_logs_waits_for_running_session_to_close_files(tmp_path: Path, mon
     window.root = Root()
     window.messages = Queue()
     window._clear_after_stop = False
-    window.append_log = lambda event, details: None
+    window.append_log = lambda event, details, **kwargs: None
 
     window.clear_logs()
 
@@ -116,7 +175,7 @@ def test_apply_saves_session_interval_and_run_mode(tmp_path: Path, monkeypatch):
     window.run_count_var = Value("3")
     window.forever_var = Value(True)
     window.retreat_var = Value("Khô máu")
-    window.append_log = lambda event, details: None
+    window.append_log = lambda event, details, **kwargs: None
 
     assert window.apply() is True
     assert window.control.settings() == DesktopSettings(2500, 7500, 3, True, "never")
@@ -154,3 +213,782 @@ def test_retry_events_show_delay_and_exhaustion_in_gui():
     window.poll()
     assert "5" in window.status_var.value
     assert logs[-1][0] == "Hết lượt thử"
+
+
+def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        root.deiconify()
+        root.update()
+        assert window.update_button.winfo_ismapped()
+        assert window.cancel_update_button.winfo_ismapped()
+        assert window.update_progress.winfo_ismapped()
+        assert window.update_button.winfo_width() > 1
+        assert window.update_progress.winfo_height() > 1
+        labels = [window.notebook.tab(tab, "text") for tab in window.notebook.tabs()]
+        assert labels == ["Phiêu Lưu Cổ Vật", "CozyFarm", "Câu Cá"]
+        assert window.standard_label.cget("text") == "LDPlayer · 1080 × 1920 · 480 DPI"
+        assert window.cozy_start_button.cget("text") == "Start"
+        assert window.cozy_save_button.cget("text") == "Lưu cấu hình"
+        assert window.cozy_stop_button.instate(["disabled"])
+        assert window.cozy_uid_text.get("1.0", "end").strip() == "33212285,30623618,12200354"
+        assert window.cozy_growth_var.get() == "220"
+        assert window.cozy_schedule_var.get() is False
+        assert window.cozy_times_var.get() == "00:00, 07:00"
+        window.notebook.select(window.notebook.tabs()[1])
+        root.update()
+        assert window.cozy_schedule_entry.winfo_ismapped()
+        assert window.cozy_schedule_entry.winfo_width() > 1
+        assert window.update_button.winfo_ismapped()
+
+        window.active_module = "cozy_farm"
+        window.messages.put({"event": "session_end", "reason": "all_uids_processed"})
+        window.poll()
+
+        assert "Hoàn tất" in window.cozy_status_var.get()
+        assert len(window.cozy_log.get_children()) == 1
+        assert len(window.log.get_children()) == 0
+
+        window.messages.put({"event": "session_end", "reason": "returned_to_start"})
+        window.poll()
+        assert window.cozy_status_var.get().startswith("Chưa bấm Tìm kiếm")
+        assert (
+            "Đã quay về danh sách Hỗ Trợ"
+            not in window.cozy_log.item(window.cozy_log.get_children()[-1], "values")[-1]
+        )
+
+        window.notebook.select(window.notebook.tabs()[0])
+        assert window.apply() is True
+        assert len(window.log.get_children()) == 1
+        assert len(window.cozy_log.get_children()) == 2
+    finally:
+        root.destroy()
+
+
+def test_cozy_worker_rejects_nonstandard_frame_before_creating_runner(tmp_path: Path, monkeypatch):
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    class Source:
+        raw_width = 1080
+        raw_height = 2400
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.zeros((1200, 540, 3), np.uint8), 0.0, 1)
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb, normalizer=None: Source())
+    monkeypatch.setattr("gametool.gui.find_ldplayer_windows", lambda: [SimpleNamespace(hwnd=1)])
+    monkeypatch.setattr(
+        "gametool.gui.LdPlayerZoom", lambda hwnd: SimpleNamespace(zoom_out=lambda: None)
+    )
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.cozy_control = DesktopControl()
+    window.cozy_uids = ("33212285",)
+    window.cozy_min_growth_percent = 220
+    window._compile_runner = lambda *args: pytest.fail("runner created before resolution check")
+
+    window.run_cozy_worker()
+
+    events = list(window.messages.queue)
+    assert events[-2] == {
+        "event": "error",
+        "reason": "LDPlayer must be 1080x1920; actual framebuffer is 1080x2400",
+    }
+
+
+def test_cozy_worker_searches_on_real_standard_avd_frames(tmp_path: Path, monkeypatch):
+    fixtures = Path(__file__).parent / "fixtures"
+    home = (fixtures / "cozy_farm_avd_home.png").read_bytes()
+    support_list = (fixtures / "cozy_farm_avd_step2.png").read_bytes()
+    search_dialog = (fixtures / "cozy_farm_avd_step3.png").read_bytes()
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.cozy_control = DesktopControl()
+    window.cozy_uids = ("33212285",)
+    window.cozy_min_growth_percent = 220
+    adbs = []
+
+    class FakeAdb:
+        def __init__(self, path, serial):
+            self.taps = []
+            self.replacements = []
+            self.captures = 0
+            adbs.append(self)
+
+        def display_density(self):
+            return 480
+
+        def device_state(self):
+            return "device"
+
+        def screencap(self):
+            self.captures += 1
+            if self.captures > 250:
+                window.cozy_control.stop_event.set()
+            if len(self.taps) == 0:
+                return home
+            if len(self.taps) == 1:
+                return support_list
+            return search_dialog
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+            if len(self.taps) == 3:
+                window.cozy_control.stop_event.set()
+
+        def replace_text(self, x, y, value):
+            self.replacements.append((x, y, value))
+
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.gui.find_ldplayer_windows", lambda: [SimpleNamespace(hwnd=1)])
+    monkeypatch.setattr(
+        "gametool.gui.LdPlayerZoom", lambda hwnd: SimpleNamespace(zoom_out=lambda: None)
+    )
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    window.run_cozy_worker()
+
+    assert len(adbs[0].taps) == 3, list(window.messages.queue)
+    assert adbs[0].replacements[0][2] == "33212285"
+    assert (tmp_path / "cozy_farm/output/events.jsonl").exists()
+
+
+def test_cozy_save_button_applies_uids_and_reloads_them(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.cozy_uid_text.delete("1.0", "end")
+        window.cozy_uid_text.insert("1.0", "30623618,\n12200354")
+        window.cozy_growth_var.set("300")
+        window.cozy_schedule_var.set(True)
+        window.cozy_times_var.set("01:30, 07:00")
+
+        window.cozy_save_button.invoke()
+
+        assert window.cozy_uids == ("30623618", "12200354")
+        assert window.cozy_min_growth_percent == 300
+        assert window.cozy_schedule_enabled is True
+        assert window.cozy_schedule_times == ("01:30", "07:00")
+        assert "Đã lưu" in window.cozy_status_var.get()
+        assert json.loads((tmp_path / "cozy_farm/settings.json").read_text()) == {
+            "uids": ["30623618", "12200354"],
+            "min_growth_percent": 300,
+            "schedule_enabled": True,
+            "schedule_times_utc": ["01:30", "07:00"],
+        }
+    finally:
+        root.destroy()
+
+    reopened = tk.Tk()
+    reopened.withdraw()
+    try:
+        window = GameToolWindow(reopened)
+        assert window.cozy_uid_text.get("1.0", "end").strip() == "30623618,12200354"
+        assert window.cozy_growth_var.get() == "300"
+        assert window.cozy_schedule_var.get() is True
+        assert window.cozy_times_var.get() == "01:30, 07:00"
+    finally:
+        reopened.destroy()
+
+
+def test_cozy_save_rejects_invalid_edit_without_changing_applied_uids(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    errors = []
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.showerror",
+        lambda title, message, parent: errors.append((title, message)),
+    )
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.cozy_uid_text.delete("1.0", "end")
+        window.cozy_uid_text.insert("1.0", "30623618,invalid")
+
+        window.cozy_save_button.invoke()
+
+        assert window.cozy_uids == ("33212285", "30623618", "12200354")
+        assert errors and errors[0][0] == "Cấu hình CozyFarm không hợp lệ"
+        assert not (tmp_path / "cozy_farm/settings.json").exists()
+    finally:
+        root.destroy()
+
+
+def test_cozy_start_requires_saving_edited_uid_list(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    errors = []
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.showerror",
+        lambda title, message, parent: errors.append((title, message)),
+    )
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.cozy_uid_text.delete("1.0", "end")
+        window.cozy_uid_text.insert("1.0", "12200354")
+
+        window.start_cozy()
+
+        assert window.worker is None
+        assert errors and "Lưu cấu hình" in errors[0][1]
+        assert not (tmp_path / "cozy_farm/settings.json").exists()
+    finally:
+        root.destroy()
+
+
+def test_cozy_start_requires_saving_edited_growth_threshold(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    errors = []
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.showerror",
+        lambda title, message, parent: errors.append((title, message)),
+    )
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.cozy_growth_var.set("300")
+
+        window.start_cozy()
+
+        assert window.worker is None
+        assert errors and "Lưu" in errors[0][1]
+    finally:
+        root.destroy()
+
+
+def test_cozy_start_requires_saving_edited_utc_schedule(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    errors = []
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.showerror",
+        lambda title, message, parent: errors.append((title, message)),
+    )
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.cozy_schedule_var.set(True)
+
+        window.start_cozy()
+
+        assert window.worker is None
+        assert errors and "Lưu cấu hình" in errors[0][1]
+    finally:
+        root.destroy()
+
+
+def test_cozy_utc_scheduler_runs_once_per_saved_slot_across_restarts(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    launched = []
+    logs = []
+
+    def window():
+        instance = GameToolWindow.__new__(GameToolWindow)
+        instance.cozy_schedule_enabled = True
+        instance.cozy_schedule_times = ("00:00", "07:00")
+        instance._last_cozy_schedule_slot = load_last_utc_slot(
+            tmp_path / "cozy_farm/schedule_state.json"
+        )
+        instance.worker = None
+        instance._update_blocked = False
+        instance.append_log = lambda event, details, **kwargs: logs.append((event, details))
+        instance.start_cozy = lambda scheduled=False: launched.append(scheduled)
+        return instance
+
+    first = window()
+    local_0700 = datetime(2026, 11, 20, 7, 0, tzinfo=timezone(timedelta(hours=7)))
+    first._tick_cozy_schedule(local_0700)
+    first._tick_cozy_schedule(local_0700.replace(second=30))
+    assert launched == [True]
+
+    restarted = window()
+    restarted._tick_cozy_schedule(local_0700.replace(second=45))
+    restarted._tick_cozy_schedule(datetime(2026, 11, 20, 7, 0, tzinfo=UTC))
+    assert launched == [True, True]
+    assert load_last_utc_slot(tmp_path / "cozy_farm/schedule_state.json") == ("2026-11-20T07:00Z")
+
+    restarted._tick_cozy_schedule(datetime(2026, 11, 21, 0, 0, tzinfo=UTC))
+    assert launched == [True, True, True]
+    assert load_last_utc_slot(tmp_path / "cozy_farm/schedule_state.json") == ("2026-11-21T00:00Z")
+
+
+def test_cozy_utc_scheduler_skips_busy_slot_and_disabled_schedule(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+
+    class Worker:
+        running = True
+
+        def is_alive(self):
+            return self.running
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.cozy_schedule_enabled = False
+    window.cozy_schedule_times = ("00:00", "07:00")
+    window._last_cozy_schedule_slot = None
+    window.worker = Worker()
+    window._update_blocked = False
+    logs = []
+    launched = []
+    window.append_log = lambda event, details, **kwargs: logs.append((event, details))
+    window.start_cozy = lambda scheduled=False: launched.append(scheduled)
+    slot = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
+
+    window._tick_cozy_schedule(slot)
+    assert load_last_utc_slot(tmp_path / "cozy_farm/schedule_state.json") is None
+
+    window.cozy_schedule_enabled = True
+    window._tick_cozy_schedule(slot)
+    window.worker.running = False
+    window._tick_cozy_schedule(slot.replace(second=30))
+
+    assert launched == []
+    assert load_last_utc_slot(tmp_path / "cozy_farm/schedule_state.json") == ("2026-11-20T00:00Z")
+    assert any("bỏ qua" in detail.lower() for _, detail in logs)
+
+
+def test_cozy_utc_scheduler_rejects_same_slot_in_second_app_window(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    starts = []
+
+    def window():
+        instance = GameToolWindow.__new__(GameToolWindow)
+        instance.cozy_schedule_enabled = True
+        instance.cozy_schedule_times = ("00:00", "07:00")
+        instance._last_cozy_schedule_slot = None
+        instance.worker = None
+        instance._update_blocked = False
+        instance.append_log = lambda event, details, **kwargs: None
+        instance.start_cozy = lambda scheduled=False: starts.append(scheduled)
+        return instance
+
+    first, second = window(), window()
+    slot = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
+    first._tick_cozy_schedule(slot)
+    second._tick_cozy_schedule(slot)
+
+    assert starts == [True]
+
+
+def test_cozy_utc_scheduler_does_not_repeat_earlier_slot_after_clock_rollback(
+    tmp_path: Path, monkeypatch
+):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.cozy_schedule_enabled = True
+    window.cozy_schedule_times = ("00:00", "07:00")
+    window._last_cozy_schedule_slot = None
+    window.worker = None
+    window._update_blocked = False
+    window.append_log = lambda event, details, **kwargs: None
+    starts = []
+    window.start_cozy = lambda scheduled=False: starts.append(scheduled)
+
+    window._tick_cozy_schedule(datetime(2026, 11, 20, 0, 0, tzinfo=UTC))
+    window._tick_cozy_schedule(datetime(2026, 11, 20, 7, 0, tzinfo=UTC))
+    window._tick_cozy_schedule(datetime(2026, 11, 20, 0, 0, tzinfo=UTC))
+
+    assert starts == [True, True]
+
+
+def test_scheduled_cozy_start_uses_saved_settings_while_fields_are_edited(
+    tmp_path: Path, monkeypatch
+):
+    class Button:
+        def configure(self, **kwargs):
+            pass
+
+    class Status:
+        def set(self, value):
+            pass
+
+    class Thread:
+        def __init__(self, **kwargs):
+            self.target = kwargs["target"]
+            self.started = False
+
+        def start(self):
+            self.started = True
+
+        def is_alive(self):
+            return self.started
+
+    monkeypatch.setattr("gametool.gui.threading.Thread", Thread)
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.worker = None
+    window._update_blocked = False
+    window.control = DesktopControl()
+    window.cozy_control = DesktopControl()
+    window.start_button = Button()
+    window.cozy_start_button = Button()
+    window.cozy_save_button = Button()
+    window.cozy_stop_button = Button()
+    window.cozy_status_var = Status()
+    window.cozy_uids = ("33212285",)
+    window.cozy_uid_text = type("Text", (), {"get": lambda self, start, end: "invalid"})()
+    window.cozy_growth_var = type("Value", (), {"get": lambda self: "invalid"})()
+    logs = []
+    window.append_log = lambda event, details: logs.append((event, details))
+
+    window.start_cozy(scheduled=True)
+
+    assert window.worker.started
+    assert window.active_module == "cozy_farm"
+    assert logs[0][0] == "Lịch"
+
+
+def test_cozy_rejects_invalid_uid_list_before_starting(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    errors = []
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.showerror",
+        lambda title, message, parent: errors.append((title, message)),
+    )
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.cozy_uid_text.delete("1.0", "end")
+        window.cozy_uid_text.insert("1.0", "33212285,invalid")
+
+        window.start_cozy()
+
+        assert window.worker is None
+        assert errors and errors[0][0] == "Cấu hình CozyFarm không hợp lệ"
+        assert not (tmp_path / "cozy_farm/settings.json").exists()
+    finally:
+        root.destroy()
+
+
+def test_adventure_clear_logs_keeps_running_cozy_and_its_log(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        (tmp_path / "output").mkdir()
+        (tmp_path / "output/events.jsonl").write_text("adventure", encoding="utf-8")
+        (tmp_path / "cozy_farm/output").mkdir(parents=True)
+        (tmp_path / "cozy_farm/output/events.jsonl").write_text("cozy", encoding="utf-8")
+        window.log.insert("", "end", values=("12:00", "Adventure", "old"))
+        window.cozy_log.insert("", "end", values=("12:00", "Cozy", "keep"))
+        window.active_module = "cozy_farm"
+        window.worker = type("Worker", (), {"is_alive": lambda self: True})()
+
+        window.clear_logs()
+
+        assert not window.cozy_control.stop_event.is_set()
+        assert not (tmp_path / "output").exists()
+        assert (tmp_path / "cozy_farm/output/events.jsonl").read_text() == "cozy"
+        assert len(window.log.get_children()) == 0
+        assert len(window.cozy_log.get_children()) == 1
+    finally:
+        root.destroy()
+
+
+def test_cozy_start_does_not_replace_active_adventure_worker():
+    class Worker:
+        def is_alive(self):
+            return True
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.worker = Worker()
+    window.active_module = "artifact_adventure"
+
+    window.start_cozy()
+
+    assert window.active_module == "artifact_adventure"
+
+
+def test_cozy_start_launches_one_worker_and_disables_both_start_buttons(
+    tmp_path: Path, monkeypatch
+):
+    class Button:
+        def __init__(self):
+            self.state = "normal"
+
+        def configure(self, **kwargs):
+            self.state = kwargs["state"]
+
+    class Status:
+        def set(self, value):
+            pass
+
+    class Thread:
+        started = False
+
+        def __init__(self, **kwargs):
+            self.target = kwargs["target"]
+
+        def start(self):
+            self.started = True
+
+        def is_alive(self):
+            return self.started
+
+    monkeypatch.setattr("gametool.gui.threading.Thread", Thread)
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.worker = None
+    window._update_blocked = False
+    window.control = DesktopControl()
+    window.cozy_control = DesktopControl()
+    window.start_button = Button()
+    window.cozy_start_button = Button()
+    window.cozy_save_button = Button()
+    window.cozy_stop_button = Button()
+    window.cozy_status_var = Status()
+    window.cozy_uids = ("33212285", "30623618")
+    window.cozy_min_growth_percent = 220
+    window.cozy_growth_var = type("Value", (), {"get": lambda self: "220"})()
+    window.cozy_schedule_enabled = False
+    window.cozy_schedule_times = ("00:00", "07:00")
+    window.cozy_schedule_var = type("Value", (), {"get": lambda self: False})()
+    window.cozy_times_var = type("Value", (), {"get": lambda self: "00:00, 07:00"})()
+    window.cozy_uid_text = type(
+        "Text", (), {"get": lambda self, start, end: "33212285, 30623618"}
+    )()
+    window.append_log = lambda event, details: None
+
+    window.start_cozy()
+
+    assert window.active_module == "cozy_farm"
+    assert window.worker.started
+    assert window.start_button.state == "disabled"
+    assert window.cozy_start_button.state == "disabled"
+    assert window.cozy_save_button.state == "disabled"
+    assert window.cozy_stop_button.state == "normal"
+    assert window.cozy_uids == ("33212285", "30623618")
+    assert not (tmp_path / "cozy_farm/settings.json").exists()
+
+
+def test_cozy_stop_only_sets_its_control_event():
+    class Button:
+        def configure(self, **kwargs):
+            pass
+
+    class Status:
+        def set(self, value):
+            pass
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.active_module = "cozy_farm"
+    window.control = DesktopControl()
+    window.cozy_control = DesktopControl()
+    window.cozy_stop_button = Button()
+    window.cozy_status_var = Status()
+    window.append_log = lambda event, details: None
+
+    window.stop()
+
+    assert window.cozy_control.stop_event.is_set()
+    assert not window.control.stop_event.is_set()
+
+
+def test_cozy_worker_confirms_support_and_exits_after_scanning_house(tmp_path: Path, monkeypatch):
+    from gametool.adapters import AdbFrameSource
+    from gametool.vision import FrameNormalizer
+
+    def capture(image):
+        return cv2.imencode(".png", cv2.resize(image, (1080, 1920)))[1].tobytes()
+
+    home = cv2.imread(
+        str(Path(__file__).resolve().parents[1] / "tests/fixtures/cozy_farm_home.jpg")
+    )
+    assert home is not None
+    home_screenshot = capture(home)
+    support_panel = cv2.imread(
+        str(Path(__file__).resolve().parents[1] / "tests/fixtures/cozy_farm_step2.jpg")
+    )
+    assert support_panel is not None
+    panel_screenshot = capture(support_panel)
+    dialog = cv2.imread(
+        str(Path(__file__).resolve().parents[1] / "tests/fixtures/cozy_farm_step3.jpg")
+    )
+    assert dialog is not None
+    dialog_screenshot = capture(dialog)
+    house = cv2.imread(
+        str(Path(__file__).resolve().parents[1] / "tests/fixtures/cozy_farm_house.jpg")
+    )
+    assert house is not None
+    house = cv2.resize(house, (1080, 2400))
+    house_screenshot = capture(house)
+    zoomed_house = cv2.warpAffine(
+        house, cv2.getRotationMatrix2D((540, 1200), 0, 0.88), (1080, 2400)
+    )
+    zoomed_screenshot = capture(zoomed_house)
+    cleared_house = house.copy()
+    cleared_house[1020:1150, 270:380] = 0
+    cleared_house[1180:1310, 700:820] = 0
+    cleared_house[2160:2280, 650:770] = 0
+    cleared_screenshot = capture(cleared_house)
+    growth_panel = cv2.imread(
+        str(Path(__file__).resolve().parents[1] / "tests/fixtures/cozy_farm_step5.jpg")
+    )
+    assert growth_panel is not None
+    growth_screenshot = capture(growth_panel)
+    supported_panel = cv2.imread(
+        str(Path(__file__).resolve().parents[1] / "tests/fixtures/cozy_farm_step6.jpg")
+    )
+    assert supported_panel is not None
+    supported_screenshot = capture(supported_panel)
+    adbs = []
+    zoomers = []
+
+    class FakeZoom:
+        def __init__(self, hwnd):
+            self.count = 0
+            zoomers.append(self)
+
+        def zoom_out(self):
+            self.count += 1
+
+    class FakeAdb:
+        def __init__(self, executable, serial):
+            self.taps = []
+            self.replacements = []
+            self.swipes = []
+            adbs.append(self)
+
+        def display_density(self):
+            return 480
+
+        def device_state(self):
+            return "device"
+
+        def screencap(self):
+            if not self.taps:
+                return home_screenshot
+            if len(self.taps) == 1:
+                return panel_screenshot
+            if len(self.taps) < 4:
+                return dialog_screenshot
+            if len(self.taps) == 5:
+                return growth_screenshot
+            if len(self.taps) == 6:
+                return supported_screenshot
+            if len(self.taps) == 7:
+                return cleared_screenshot
+            if len(self.taps) >= 8:
+                return panel_screenshot
+            return zoomed_screenshot if zoomers[0].count else house_screenshot
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+
+        def replace_text(self, x, y, value):
+            self.replacements.append((x, y, value))
+
+        def swipe(self, x1, y1, x2, y2, duration_ms):
+            self.swipes.append((x1, y1, x2, y2))
+
+    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
+    monkeypatch.setattr(
+        "gametool.gui.AdbFrameSource",
+        lambda adb: AdbFrameSource(adb, FrameNormalizer(height=1200, stretch_to_target=True)),
+    )
+    monkeypatch.setattr("gametool.gui.LdPlayerZoom", FakeZoom)
+    monkeypatch.setattr(
+        "gametool.gui.find_ldplayer_windows",
+        lambda: [type("Window", (), {"hwnd": 42})()],
+    )
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (Path("adb"), "serial", "LD"))
+    monkeypatch.setattr("gametool.gui.resource_root", lambda: Path(__file__).resolve().parents[1])
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.cozy_control = DesktopControl()
+    window.cozy_uids = ("30623618",)
+    window.cozy_min_growth_percent = 57
+
+    window.run_cozy_worker()
+
+    assert len(adbs) == 1
+    assert len(adbs[0].taps) == 8
+    assert zoomers[0].count == 3
+    assert len(adbs[0].swipes) == 4
+    assert len(adbs[0].replacements) == 1
+    assert adbs[0].replacements[0][2] == "30623618"
+    support_x, support_y = adbs[0].taps[0]
+    search_x, search_y = adbs[0].taps[1]
+    assert 880 <= support_x <= 1050
+    assert 1616 <= support_y <= 1808
+    assert 900 <= search_x <= 1080
+    assert 624 <= search_y <= 784
+    events = []
+    while not window.messages.empty():
+        events.append(window.messages.get_nowait())
+    kinds = [event["event"] for event in events]
+    assert "growth_support_confirmed" in kinds
+    assert "house_scan_complete" in kinds
+    assert "house_closed" in kinds
+    assert "uid_list_complete" in kinds
+    assert kinds[-2:] == ["session_end", "worker_done"]
+    assert [event["screen"] for event in events if event["event"] == "click"] == [
+        "init",
+        "support_search",
+        "uid_entry",
+        "uid_search",
+        "profile_support",
+        "house_target",
+    ]
+    assert events[-2]["reason"] == "all_uids_processed"

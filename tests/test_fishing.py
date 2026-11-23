@@ -1,0 +1,436 @@
+import time
+from pathlib import Path
+from queue import Queue
+
+import cv2
+import pytest
+
+from gametool.config import compile_flow, load_flow
+from gametool.core import Frame
+from gametool.desktop import DesktopControl, load_settings
+from gametool.engine import ClickGate, GatedInput
+from gametool.gui import GameToolWindow
+from gametool.vision import FrameNormalizer
+from gametool.windows import Viewport
+
+
+@pytest.mark.parametrize("changed_rod", [False, True])
+def test_fishing_start_clicks_both_buttons_when_rod_changes(
+    tmp_path: Path, monkeypatch, changed_rod: bool
+):
+    image = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_home.jpg"))
+    assert image is not None
+    if changed_rod:
+        cv2.circle(image, (288, 1087), 45, (20, 120, 225), -1)
+    ldplayer_frame = cv2.resize(image[180:1204], (1080, 1920))
+    home_screenshot = cv2.imencode(".png", ldplayer_frame)[1].tobytes()
+    bite = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_bite.jpg"))
+    assert bite is not None
+    bite_screenshot = cv2.imencode(".png", cv2.resize(bite[180:1204], (1080, 1920)))[1].tobytes()
+    adbs = []
+
+    class FakeAdb:
+        def __init__(self, path, serial):
+            self.taps = []
+            self.captures = 0
+            adbs.append(self)
+
+        def display_density(self):
+            return 480
+
+        def device_state(self):
+            return "device"
+
+        def screencap(self):
+            self.captures += 1
+            if self.captures > 50:
+                raise AssertionError("Fishing step 2 was not found")
+            if self.taps:
+                time.sleep(0.1)
+                return bite_screenshot
+            return home_screenshot
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+            if len(self.taps) == 2:
+                window.fishing_control.stop_event.set()
+
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.fishing_control = DesktopControl()
+
+    window.run_fishing_worker()
+
+    assert len(adbs[0].taps) == 2, list(window.messages.queue)
+    for x, y in adbs[0].taps:
+        assert 450 <= x <= 630
+        assert 1550 <= y <= 1850
+    assert any(event.get("event") == "stopped" for event in window.messages.queue)
+    assert (tmp_path / "fishing/output/events.jsonl").exists()
+
+
+def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path, monkeypatch):
+    class FakeAdb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    class FakeSource:
+        def __init__(self, viewport, locator):
+            self.viewport = viewport
+            self.locator = locator
+
+    class FakeInput:
+        def __init__(self, viewport, delay_s):
+            self.viewport = viewport
+            self.delay_s = delay_s
+
+    viewport = Viewport(2, "", 103, 35, 336, 594)
+    observed = {}
+
+    def fake_run_session(source, make_runner, control, emit, output, density, **kwargs):
+        observed["source"] = source
+        observed["input"] = make_runner().input.inner.inner
+        observed["verify_resolution"] = kwargs.get("verify_resolution")
+        return "finished"
+
+    monkeypatch.setattr("gametool.gui.sys.platform", "win32")
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.gui.locate_viewport", lambda: viewport)
+    monkeypatch.setattr("gametool.gui.DxcamSource", FakeSource)
+    monkeypatch.setattr("gametool.gui.PostMessageInput", FakeInput)
+    monkeypatch.setattr("gametool.gui.run_session", fake_run_session)
+    monkeypatch.setattr(
+        "gametool.gui.run_repeated_sessions",
+        lambda run_once, wait_until_ready, control, emit: run_once(),
+    )
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.fishing_control = DesktopControl()
+
+    window.run_fishing_worker()
+
+    assert isinstance(observed["source"], FakeSource), list(window.messages.queue)
+    assert isinstance(observed["input"], FakeInput)
+    assert observed["source"].viewport == viewport
+    assert observed["input"].delay_s <= 0.02
+    assert observed["verify_resolution"] is False
+
+
+def test_fishing_terminal_forever_restarts_after_reward(tmp_path: Path, monkeypatch):
+    from gametool.cli import main
+
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    reward = cv2.imread(str(root / "tests/fixtures/fishing_reward.png"))
+    assert home is not None and reward is not None
+    taps = []
+
+    class FakeClock:
+        value = 0
+
+        def now(self):
+            self.value += 2
+            return float(self.value)
+
+    class FakeAdb:
+        def __init__(self, executable, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+        def tap(self, x, y):
+            taps.append((x, y))
+
+        def zoom_out(self):
+            pass
+
+    class FakeSource:
+        def __init__(self, adb):
+            self.index = 0
+            self.raw_width = 1080
+            self.raw_height = 1920
+
+        def start(self):
+            pass
+
+        def stop(self):
+            pass
+
+        def latest(self):
+            self.index += 1
+            images = (home, reward, home, home, reward, home)
+            return Frame(images[self.index - 1], float(self.index), self.index)
+
+    class FakeInput:
+        def tap(self, point):
+            taps.append((point.x, point.y))
+
+    monkeypatch.setattr("gametool.cli.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.cli.AdbFrameSource", FakeSource)
+    monkeypatch.setattr("gametool.cli.AdbInput", lambda adb, source, zoom_out: FakeInput())
+    monkeypatch.setattr("gametool.cli.RealClock", FakeClock)
+
+    result = main(
+        [
+            "run",
+            "--config",
+            str(root / "config/fishing.yaml"),
+            "--assets",
+            str(root / "assets"),
+            "--output",
+            str(tmp_path),
+            "--forever",
+            "--max-frames",
+            "6",
+        ]
+    )
+
+    assert result == 0
+    assert len(taps) == 4
+
+
+def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
+    import tkinter as tk
+
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        assert [window.notebook.tab(tab, "text") for tab in window.notebook.tabs()] == [
+            "Phiêu Lưu Cổ Vật",
+            "CozyFarm",
+            "Câu Cá",
+        ]
+        assert window.fishing_start_button.cget("text") == "Start"
+        assert window.fishing_stop_button.instate(["disabled"])
+        assert window.fishing_counts_var.get() == "Thành công: 0 · Thất bại: 0"
+        assert window.fishing_run_count_var.get() == "1"
+        assert window.fishing_forever_var.get() is False
+        assert window.fishing_interval_var.get() == "150"
+        window.fishing_interval_var.set("0")
+        window.run_fishing_worker = lambda: None
+        window.fishing_start_button.invoke()
+        assert window.active_module == "fishing"
+        assert window.fishing_control.settings().session_interval_ms == 0
+        assert load_settings(tmp_path / "fishing/settings.json").session_interval_ms == 0
+        assert window.fishing_stop_button.instate(["!disabled"])
+        window.fishing_stop_button.invoke()
+        assert window.fishing_control.stop_event.is_set()
+    finally:
+        root.destroy()
+
+
+@pytest.mark.parametrize("result_screen", ["reward", "result"])
+def test_fishing_gui_counts_catches_and_completed_failures_once(
+    tmp_path: Path, monkeypatch, result_screen: str
+):
+    import tkinter as tk
+
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.active_module = "fishing"
+        for event in (
+            {"event": "click", "screen": "init", "score": 1.0},
+            {
+                "event": "click",
+                "screen": "timing",
+                "score": 1.0,
+                "marker": [1, 2],
+                "yellow": [1, 2],
+            },
+            {"event": "click", "screen": result_screen, "score": 1.0},
+            {"event": "click", "screen": result_screen, "score": 1.0},
+            {"event": "session_end", "reason": "returned_to_home"},
+        ):
+            window.messages.put(event)
+        window.poll()
+
+        assert window.fishing_counts_var.get() == "Thành công: 1 · Thất bại: 0"
+
+        for event in (
+            {"event": "click", "screen": "init", "score": 1.0},
+            {
+                "event": "click",
+                "screen": "timing",
+                "score": 1.0,
+                "marker": [1, 2],
+                "yellow": [1, 2],
+            },
+            {"event": "session_end", "reason": "timing_complete"},
+            {"event": "session_end", "reason": "timing_complete"},
+        ):
+            window.messages.put(event)
+        window.poll()
+
+        assert window.fishing_counts_var.get() == "Thành công: 1 · Thất bại: 1"
+
+        window.messages.put({"event": "pause", "reason": "capture failed", "frame": "frame.png"})
+        window.poll()
+        assert window.fishing_counts_var.get() == "Thành công: 1 · Thất bại: 1"
+    finally:
+        root.destroy()
+
+
+def test_fishing_flow_waits_for_bite_then_clicks_purple_button():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    waiting = cv2.imread(str(root / "tests/fixtures/fishing_waiting_avd.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    assert image is not None
+    assert waiting is not None
+    assert bite is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+
+    runner.process(Frame(image, clock.now(), 1))
+
+    assert len(taps) == 1
+    assert not runner.finished
+    assert 245 <= taps[0].x <= 295
+    assert 755 <= taps[0].y <= 805
+
+    clock.value = 6
+    runner.process(Frame(image, clock.now(), 2))
+    assert len(taps) == 2
+    assert not runner.finished
+
+    clock.value = 8
+    runner.process(Frame(waiting, clock.now(), 3))
+    assert len(taps) == 2
+    assert not runner.finished
+
+    clock.value = 10
+    runner.process(Frame(FrameNormalizer().normalize(bite), clock.now(), 4))
+    assert len(taps) == 3
+    assert 245 <= taps[2].x <= 295
+    assert 985 <= taps[2].y <= 1070
+    assert not runner.finished
+
+    clock.value = 12
+    runner.process(Frame(image, clock.now(), 5))
+    assert runner.finished_reason == "returned_to_home"
+    assert len(taps) == 3
+
+
+def test_fishing_run_options_are_saved_separately(tmp_path: Path, monkeypatch):
+    import tkinter as tk
+
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        window.fishing_run_count_var.set("3")
+        window.fishing_forever_var.set(True)
+        window._toggle_fishing_run_count()
+        assert window.fishing_run_count_entry.instate(["disabled"])
+        window.run_fishing_worker = lambda: None
+        window.fishing_start_button.invoke()
+        assert window.fishing_control.run_count == 3
+        assert window.fishing_control.run_forever is True
+        assert (tmp_path / "fishing/settings.json").exists()
+        assert not (tmp_path / "settings.json").exists()
+    finally:
+        root.destroy()
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        restored = GameToolWindow(root)
+        assert restored.fishing_run_count_var.get() == "3"
+        assert restored.fishing_forever_var.get() is True
+    finally:
+        root.destroy()
+
+
+def test_fishing_worker_repeats_without_progress_bar(tmp_path: Path, monkeypatch):
+    home = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_bite.jpg"))
+    assert home is not None
+    assert bite is not None
+    home_screenshot = cv2.imencode(".png", cv2.resize(home, (1080, 1920)))[1].tobytes()
+    bite_screenshot = cv2.imencode(".png", cv2.resize(bite[180:1204], (1080, 1920)))[1].tobytes()
+    adbs = []
+
+    class FakeAdb:
+        def __init__(self, path, serial):
+            self.taps = []
+            self.captures = 0
+            adbs.append(self)
+
+        def display_density(self):
+            return 480
+
+        def device_state(self):
+            return "device"
+
+        def screencap(self):
+            self.captures += 1
+            if self.captures > 150:
+                raise AssertionError("Fishing did not complete both sessions")
+            if len(self.taps) % 2:
+                time.sleep(0.05)
+                return bite_screenshot
+            return home_screenshot
+
+        def tap(self, x, y):
+            self.taps.append((x, y))
+
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.fishing_control = DesktopControl(session_interval_ms=0, run_count=2)
+
+    window.run_fishing_worker()
+
+    assert len(adbs[0].taps) == 4, list(window.messages.queue)
+    progress = [event for event in window.messages.queue if event["event"] == "run_progress"]
+    assert [(event["completed"], event["total"]) for event in progress] == [(1, 2), (2, 2)]

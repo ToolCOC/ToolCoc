@@ -11,8 +11,15 @@ from gametool.core import DetectionResult, Frame, Match, Rect
 
 
 class FrameNormalizer:
-    def __init__(self, width: int = 540, height: int = 960, tolerance: float = 0.015):
+    def __init__(
+        self,
+        width: int = 540,
+        height: int = 960,
+        tolerance: float = 0.015,
+        stretch_to_target: bool = False,
+    ):
         self.width, self.height, self.tolerance = width, height, tolerance
+        self.stretch_to_target = stretch_to_target
 
     def normalize(self, image: np.ndarray) -> np.ndarray:
         return self.normalize_with_viewport(image)[0]
@@ -25,7 +32,10 @@ class FrameNormalizer:
         height, width = image.shape[:2]
         if viewport is None:
             viewport = Rect(0, 0, width, height)
-            if abs(width / height - self.width / self.height) > self.tolerance:
+            if (
+                not self.stretch_to_target
+                and abs(width / height - self.width / self.height) > self.tolerance
+            ):
                 gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
                 _, _, stats, _ = cv2.connectedComponentsWithStats(
                     (gray > 15).astype(np.uint8), connectivity=8
@@ -48,7 +58,7 @@ class FrameNormalizer:
         ):
             raise ValueError("Game viewport moved outside capture")
         ratio = viewport.w / viewport.h
-        if abs(ratio - self.width / self.height) <= self.tolerance:
+        if self.stretch_to_target or abs(ratio - self.width / self.height) <= self.tolerance:
             normalized_height = self.height
         elif 0.42 <= ratio <= 0.6:
             normalized_height = round(viewport.h * self.width / viewport.w)

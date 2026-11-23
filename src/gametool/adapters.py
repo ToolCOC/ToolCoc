@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import cv2
@@ -58,8 +58,19 @@ class AdbClient:
     def tap(self, x: int, y: int) -> None:
         self._run(["shell", "input", "tap", str(x), str(y)])
 
+    def replace_text(self, x: int, y: int, value: str) -> None:
+        if not value or not value.isascii() or not value.isdigit() or len(value) > 32:
+            raise ValueError("UID must contain 1-32 ASCII digits")
+        self.tap(x, y)
+        self._run(["shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * 32)])
+        self._run(["shell", "input", "text", value])
+        self._run(["shell", "input", "keyevent", "KEYCODE_ENTER"])
+
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int) -> None:
         self._run(["shell", "input", "swipe", str(x1), str(y1), str(x2), str(y2), str(duration_ms)])
+
+    def zoom_out(self) -> None:
+        self._run(["shell", "input", "keyevent", "KEYCODE_ZOOM_OUT"])
 
 
 class AdbFrameSource:
@@ -81,6 +92,7 @@ class AdbFrameSource:
     def latest(self) -> Frame | None:
         if not self.running:
             return None
+        capture_started_at = time.monotonic()
         payload = np.frombuffer(self.adb.screencap(), np.uint8)
         image = cv2.imdecode(payload, cv2.IMREAD_COLOR)
         if image is None:
@@ -92,15 +104,18 @@ class AdbFrameSource:
         normalized, self.viewport = self.normalizer.normalize_with_viewport(image, self.viewport)
         self.normalized_height = normalized.shape[0]
         self.index += 1
-        return Frame(normalized, time.monotonic(), self.index)
+        return Frame(normalized, capture_started_at, self.index)
 
     def stop(self) -> None:
         self.running = False
 
 
 class AdbInput:
-    def __init__(self, adb: AdbClient, source: AdbFrameSource):
+    def __init__(
+        self, adb: AdbClient, source: AdbFrameSource, zoom_out: Callable[[], None] | None = None
+    ):
         self.adb, self.source = adb, source
+        self._zoom_out = zoom_out
 
     def _map(self, point: Point) -> Point:
         if self.source.viewport is None:
@@ -114,6 +129,15 @@ class AdbInput:
     def tap(self, point: Point) -> None:
         mapped = self._map(point)
         self.adb.tap(mapped.x, mapped.y)
+
+    def replace_text(self, point: Point, value: str) -> None:
+        mapped = self._map(point)
+        self.adb.replace_text(mapped.x, mapped.y, value)
+
+    def zoom_out(self) -> None:
+        if self._zoom_out is None:
+            raise RuntimeError("LDPlayer zoom control is unavailable")
+        self._zoom_out()
 
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
         a, b = self._map(start), self._map(end)

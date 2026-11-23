@@ -1,0 +1,31 @@
+module: fishing
+standard_resolution: [540, 960]
+safety:
+  unknown_screen_timeout_s: 120
+screens:
+  init:
+    detect:
+      template: fishing/btn_cast.png
+      mask: fishing/btn_cast_mask.png
+      scales: [0.9375, 0.94, 1.0]
+      threshold: 0.82
+      roi: [160, 640, 220, 320]
+      fill_color_distance: 30
+      fill_rect: [55, 15, 50, 20]
+    action: {type: click}
+    once: true
+    next: [bite]
+  bite:
+    requires_previous: init
+    detect_all:
+      - template: fishing/btn_reel.png
+        mask: fishing/btn_reel_mask.png
+        scales: [0.9375, 0.94, 1.0]
+        threshold: 0.82
+        roi: [150, 600, 240, 360]
+      - template: fishing/bite_prompt.png
+        scales: [0.9375, 0.94, 1.0]
+        threshold: 0.82
+        roi: [100, 490, 360, 350]
+    action: {type: click}
+    once: true

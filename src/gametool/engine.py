@@ -6,7 +6,16 @@ import time
 from collections import deque
 from typing import Any, Literal
 
-from gametool.core import Clock, Frame, InputController, Match, Point, Rect
+from gametool.core import (
+    Clock,
+    Frame,
+    InputController,
+    Match,
+    Point,
+    Rect,
+    TextInputController,
+    ZoomInputController,
+)
 from gametool.glyph import UnknownGlyph
 
 
@@ -52,6 +61,24 @@ class GatedInput:
             self.inner.tap(point)
             self.gate.commit()
 
+    def replace_text(self, point: Point, value: str) -> None:
+        with self._lock:
+            if not self.gate.ready():
+                raise ClickTooSoon(self.gate.wait_time())
+            if not isinstance(self.inner, TextInputController):
+                raise TypeError("Text input is unavailable")
+            self.inner.replace_text(point, value)
+            self.gate.commit()
+
+    def zoom_out(self) -> None:
+        with self._lock:
+            if not self.gate.ready():
+                raise ClickTooSoon(self.gate.wait_time())
+            if not isinstance(self.inner, ZoomInputController):
+                raise TypeError("Zoom input is unavailable")
+            self.inner.zoom_out()
+            self.gate.commit()
+
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
         with self._lock:
             if not self.gate.ready():
@@ -72,6 +99,7 @@ class Runner:
         max_clicks_per_minute: int = 40,
         unknown_screen_timeout_s: float = 30,
         retreat_at: Literal["yellow", "red", "never"] = "red",
+        text_value: str | None = None,
     ):
         self.screens = screens
         self.interrupts = interrupts
@@ -82,6 +110,7 @@ class Runner:
         self.max_clicks_per_minute = max_clicks_per_minute
         self.unknown_screen_timeout_s = unknown_screen_timeout_s
         self.retreat_at = retreat_at
+        self.text_value = text_value
         self.last_index = -1
         self.waiting_screen: str | None = None
         self.wait_since = 0.0
@@ -91,6 +120,8 @@ class Runner:
         self.cooldowns: dict[str, float] = {}
         self.click_times: deque[float] = deque()
         self.preferred_screen: str | None = "init" if "init" in screens else None
+        self.last_clicked_screen: str | None = None
+        self.clicked_screens: set[str] = set()
         self.left_start = False
         self.paused_reason: str | None = None
         self.finished = False
@@ -122,15 +153,24 @@ class Runner:
             if preferred is None or preferred in tried or preferred not in self.screens:
                 continue
             tried.add(preferred)
-            matches = self._matches(self.screens[preferred], frame)
+            screen = self.screens[preferred]
+            if (
+                screen.get("once")
+                and preferred in self.clicked_screens
+                and preferred != self.waiting_screen
+            ):
+                continue
+            matches = self._matches(screen, frame)
             if matches is not None:
-                recognized = [(preferred, self.screens[preferred], matches)]
+                recognized = [(preferred, screen, matches)]
                 break
         if not recognized:
             recognized = [
                 (name, screen, matches)
                 for name, screen in self.screens.items()
-                if name not in tried and (matches := self._matches(screen, frame)) is not None
+                if name not in tried
+                and (not screen.get("once") or name not in self.clicked_screens)
+                and (matches := self._matches(screen, frame)) is not None
             ]
         if len(recognized) > 1:
             self._pause("ambiguous screen", frame)
@@ -224,14 +264,20 @@ class Runner:
         if action is None or not self._act(action, selected, frame):
             return
         self.events.append({"event": "click", "screen": name, "at": now, "score": selected.score})
+        self.last_clicked_screen = name
+        self.clicked_screens.add(name)
         self.preferred_screen = next(iter(screen.get("next", [])), name)
         if screen.get("session_end"):
             self.finished = True
             self.finished_reason = name
         else:
-            self.waiting_screen, self.wait_since = name, now
+            self.waiting_screen = name if screen.get("expect_change", True) else None
+            self.wait_since = now
 
     def _matches(self, entry: dict[str, Any], frame: Frame) -> list[Match] | None:
+        required = entry.get("requires_previous")
+        if required is not None and required != self.last_clicked_screen:
+            return None
         if entry.get("match_mode") == "any":
             for detector in entry["detectors"]:
                 match = detector.detect(frame)
@@ -249,7 +295,7 @@ class Runner:
             self._pause("max clicks per minute", frame)
             return False
         kind = action["type"]
-        if kind == "click":
+        if kind in ("click", "replace_text"):
             offset = action.get("offset", [0, 0])
             center = match.rect.center
             point = Point(center.x + offset[0], center.y + offset[1])
@@ -264,9 +310,11 @@ class Runner:
                 self._pause("click outside game frame", frame)
                 return False
             self.input.swipe(start, end, action["duration_ms"])
+        elif kind == "zoom_out":
+            self.input.zoom_out()
         else:
             raise ValueError(f"Unsupported action: {kind}")
-        if kind in ("click", "click_anywhere"):
+        if kind in ("click", "click_anywhere", "replace_text"):
             jitter = action.get("jitter_px", 0)
             point = Point(
                 point.x + random.randint(-jitter, jitter), point.y + random.randint(-jitter, jitter)
@@ -274,7 +322,12 @@ class Runner:
             if not self._inside(point, frame):
                 self._pause("click outside game frame", frame)
                 return False
-            self.input.tap(point)
+            if kind == "replace_text":
+                if self.text_value is None:
+                    raise ValueError("Text action requires a value")
+                self.input.replace_text(point, self.text_value)
+            else:
+                self.input.tap(point)
         self.click_times.append(now)
         return True
 

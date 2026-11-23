@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 import numpy as np
 
@@ -59,6 +59,16 @@ class InputController(Protocol):
     def tap(self, point: Point) -> None: ...
 
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None: ...
+
+
+@runtime_checkable
+class TextInputController(Protocol):
+    def replace_text(self, point: Point, value: str) -> None: ...
+
+
+@runtime_checkable
+class ZoomInputController(Protocol):
+    def zoom_out(self) -> None: ...
 
 
 class FrameSource(Protocol):

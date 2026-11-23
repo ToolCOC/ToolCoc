@@ -7,7 +7,7 @@ import sys
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import cv2
 import numpy as np
@@ -15,11 +15,36 @@ import numpy as np
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.config import FlowConfig, compile_flow, load_flow
 from gametool.core import Frame, InputController, Point
+from gametool.cozy_farm import load_growth_threshold, load_uids
+from gametool.desktop import (
+    DesktopControl,
+    check_density,
+    check_resolution,
+    data_root,
+    write_log_event,
+)
 from gametool.engine import ClickGate, GatedInput, RealClock
 from gametool.vision import FrameNormalizer
 from gametool.windows import DxcamSource, PostMessageInput, SendInputInput, locate_viewport
 
 PAUSE_FILENAME_FORMAT = "paused_%Y%m%d_%H%M%S.png"
+ERROR_FILENAME_FORMAT = "error_%Y%m%d_%H%M%S.png"
+
+
+def _record_failure(
+    output: Path, kind: Literal["pause", "error"], reason: str, frame: Frame | None
+) -> dict[str, Any]:
+    output.mkdir(parents=True, exist_ok=True)
+    event: dict[str, Any] = {"event": kind, "reason": reason}
+    if frame is not None:
+        image_path = output / time.strftime(
+            PAUSE_FILENAME_FORMAT if kind == "pause" else ERROR_FILENAME_FORMAT
+        )
+        if not cv2.imwrite(str(image_path), frame.image):
+            raise OSError(f"Could not save screenshot: {image_path}")
+        event["frame"] = str(image_path)
+    write_log_event(output, event)
+    return event
 
 
 class _NoInput:
@@ -40,7 +65,17 @@ class _NoopInput:
 
 def diagnose_frame(image: np.ndarray, flow: FlowConfig, asset_root: Path) -> dict[str, Any]:
     clock = RealClock()
-    runner = compile_flow(flow, asset_root, GatedInput(_NoInput(), ClickGate(clock)), clock)
+    runner = compile_flow(
+        flow,
+        asset_root,
+        GatedInput(_NoInput(), ClickGate(clock)),
+        clock,
+        text_value=(
+            load_uids(data_root() / "cozy_farm/settings.json")[0]
+            if flow.module == "cozy_farm"
+            else None
+        ),
+    )
     frame = Frame(image, clock.now(), 1)
     report: dict[str, Any] = {"screens": {}, "interrupts": {}}
     for name, entry in runner.screens.items():
@@ -128,12 +163,13 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--assets", type=Path, default=argparse.SUPPRESS)
         sub.add_argument("--adb")
         sub.add_argument("--serial")
-        sub.add_argument("--backend", choices=("adb", "dxcam"), default="adb")
+        sub.add_argument("--backend", choices=("adb", "dxcam", "mac"), default="adb")
         sub.add_argument("--input", choices=("postmessage", "sendinput"), default="postmessage")
         sub.add_argument("--window-title", default="LDPlayer")
         if name == "run":
             sub.add_argument("--output", type=Path, default=Path("output"))
             sub.add_argument("--max-frames", type=int)
+            sub.add_argument("--forever", action="store_true")
         else:
             sub.add_argument("--output", type=Path, required=True)
     for name in ("diagnose", "bench"):
@@ -148,6 +184,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    last_frame: Frame | None = None
     try:
         flow = load_flow(args.config, args.assets)
         if args.command == "diagnose":
@@ -196,17 +233,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
             return 0
+        if args.command == "run" and args.forever and flow.module != "fishing":
+            raise ValueError("Continuous terminal runs are available for fishing")
         controller: InputController
         source: AdbFrameSource | DxcamSource
-        if args.backend == "adb":
+        if flow.module == "cozy_farm" and args.backend != "adb":
+            raise ValueError("CozyFarm terminal run requires ADB")
+        if args.backend in ("adb", "mac"):
             adb = AdbClient(args.adb, args.serial)
-            source = AdbFrameSource(adb)
-            controller = AdbInput(adb, source)
+            if args.backend == "mac":
+                from gametool.macos import MacFrameSource
+
+                source = MacFrameSource(adb)
+            else:
+                source = AdbFrameSource(adb)
+            controller = AdbInput(adb, source, zoom_out=adb.zoom_out)
         else:
             viewport = locate_viewport(args.window_title)
             source = DxcamSource(viewport, locator=lambda: locate_viewport(args.window_title))
             controller = (
-                PostMessageInput(viewport, delay_s=0.02)
+                PostMessageInput(viewport, delay_s=0.01)
                 if args.input == "postmessage"
                 else SendInputInput(viewport)
             )
@@ -226,30 +272,56 @@ def main(argv: Sequence[str] | None = None) -> int:
                 safety.min_click_interval_ms / 1000,
                 (safety.click_jitter_ms[0] / 1000, safety.click_jitter_ms[1] / 1000),
             )
-            runner = compile_flow(flow, args.assets, GatedInput(controller, gate), clock)
+            if flow.module == "cozy_farm":
+                from gametool.gui import GameToolWindow
+
+                assert isinstance(source, AdbFrameSource)
+                settings_path = data_root() / "cozy_farm/settings.json"
+                uids = load_uids(settings_path)
+                runner = GameToolWindow._compile_runner(
+                    args.config,
+                    args.assets,
+                    adb,
+                    source,
+                    DesktopControl(),
+                    uids[0],
+                    adb.zoom_out,
+                    load_growth_threshold(settings_path),
+                    uids,
+                )
+            else:
+                runner = compile_flow(flow, args.assets, GatedInput(controller, gate), clock)
             args.output.mkdir(parents=True, exist_ok=True)
-            log_path = args.output / "events.jsonl"
             durations = []
-            last_frame = None
-            with log_path.open("a", encoding="utf-8") as log:
-                while not runner.paused_reason and not runner.finished:
-                    if args.max_frames is not None and runner.last_index >= args.max_frames:
-                        break
-                    last_frame = source.latest()
-                    if last_frame is None:
+            checked_display = False
+            frame_count = 0
+            while not runner.paused_reason and (args.forever or not runner.finished):
+                if args.max_frames is not None and frame_count >= args.max_frames:
+                    break
+                last_frame = source.latest()
+                if last_frame is None:
+                    continue
+                frame_count += 1
+                if runner.finished:
+                    if runner.screens["init"]["detectors"][0].detect(last_frame) is None:
                         continue
-                    started = time.perf_counter()
-                    runner.process(last_frame)
-                    durations.append((time.perf_counter() - started) * 1000)
-                    while runner.events:
-                        event = runner.events.pop(0)
-                        log.write(json.dumps(event, ensure_ascii=False) + "\n")
-                        log.flush()
-                        print(json.dumps(event, ensure_ascii=False))
+                    runner = compile_flow(flow, args.assets, GatedInput(controller, gate), clock)
+                if isinstance(source, AdbFrameSource) and not checked_display:
+                    check_resolution(source.raw_width, source.raw_height)
+                    check_density(adb.display_density())
+                    checked_display = True
+                started = time.perf_counter()
+                runner.process(last_frame)
+                durations.append((time.perf_counter() - started) * 1000)
+                while runner.events:
+                    event = runner.events.pop(0)
+                    if event["event"] == "pause":
+                        continue
+                    write_log_event(args.output, event)
+                    print(json.dumps(event, ensure_ascii=False))
             if runner.paused_reason and last_frame is not None:
-                image_path = args.output / time.strftime(PAUSE_FILENAME_FORMAT)
-                cv2.imwrite(str(image_path), last_frame.image)
-                print(f"Paused: {runner.paused_reason}; frame: {image_path}")
+                event = _record_failure(args.output, "pause", runner.paused_reason, last_frame)
+                print(f"Paused: {runner.paused_reason}; frame: {event['frame']}")
             if durations:
                 print(
                     f"Detection mean={statistics.mean(durations):.2f}ms max={max(durations):.2f}ms"
@@ -257,7 +329,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2 if runner.paused_reason else 0
         finally:
             source.stop()
-    except (FileNotFoundError, RuntimeError, ValueError) as error:
+    except Exception as error:  # noqa: BLE001 - persist terminal run failures with the last frame
+        if args.command == "run":
+            _record_failure(args.output, "error", str(error), last_frame)
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

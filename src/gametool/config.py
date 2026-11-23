@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from gametool.core import Clock, Rect
 from gametool.engine import GatedInput, Runner
+from gametool.fishing import FishingProgressDetector, FishingRunner
 from gametool.glyph import GlyphNumberReader
 from gametool.vision import ColorClassifier, TemplateDetector, TemplateMatcher
 
@@ -71,7 +72,7 @@ class FallbackDigitsConfig(BaseModel):
 
 
 class ActionConfig(BaseModel):
-    type: Literal["click", "click_anywhere", "swipe"]
+    type: Literal["click", "click_anywhere", "swipe", "replace_text"]
     offset: tuple[int, int] = (0, 0)
     point: tuple[float, float] = (0.5, 0.5)
     jitter_px: int = Field(default=0, ge=0)
@@ -97,7 +98,10 @@ class ScreenConfig(BaseModel):
     action: ActionConfig | None = None
     decide: DecisionConfig | None = None
     session_end: bool = False
+    expect_change: bool = True
+    once: bool = False
     next: list[str] = Field(default_factory=list)
+    requires_previous: str | None = None
 
     @model_validator(mode="after")
     def valid_detector(self) -> ScreenConfig:
@@ -191,7 +195,7 @@ def load_flow(path: Path, asset_root: Path) -> FlowConfig:
             or spec.fill_rect[3] <= 0
         ):
             raise ValueError("Invalid fill region")
-    for screen in flow.screens.values():
+    for name, screen in flow.screens.items():
         if screen.decide and screen.decide.classifier.relative_to is None:
             _validate_rect(screen.decide.classifier.rect, flow.standard_resolution)
         if screen.decide and screen.decide.type != "by_color":
@@ -200,14 +204,28 @@ def load_flow(path: Path, asset_root: Path) -> FlowConfig:
             fallback = screen.decide.fallback_digits
             for glyph_path in fallback.glyph_templates.values():
                 _asset_path(asset_root, glyph_path)
-        if any(name not in flow.screens for name in screen.next):
+        if any(target not in flow.screens for target in screen.next):
             raise ValueError("Unknown next screen")
+        if screen.requires_previous is not None and (
+            screen.requires_previous not in flow.screens or screen.requires_previous == name
+        ):
+            raise ValueError("Unknown previous screen")
     return flow
 
 
 def compile_flow(
-    flow: FlowConfig, asset_root: Path, input_control: GatedInput, clock: Clock
+    flow: FlowConfig,
+    asset_root: Path,
+    input_control: GatedInput,
+    clock: Clock,
+    text_value: str | None = None,
 ) -> Runner:
+    if text_value is None and any(
+        screen.action is not None and screen.action.type == "replace_text"
+        for screen in flow.screens.values()
+    ):
+        raise ValueError("Text action requires a value")
+
     def detector(spec: MatchConfig) -> TemplateDetector:
         matcher = TemplateMatcher.from_file(
             _asset_path(asset_root, spec.template),
@@ -232,7 +250,10 @@ def compile_flow(
             "detectors": [detector(item) for item in match_specs],
             "action": spec.action.model_dump(exclude_none=True) if spec.action else None,
             "session_end": spec.session_end,
+            "expect_change": spec.expect_change,
+            "once": spec.once,
             "next": spec.next,
+            "requires_previous": spec.requires_previous,
         }
         if spec.detect_any is not None:
             entry["match_mode"] = "any"
@@ -287,6 +308,19 @@ def compile_flow(
         for item in sorted(flow.interrupts, key=lambda item: item.priority, reverse=True)
     ]
     safety = flow.safety
+    if flow.module == "fishing":
+        return FishingRunner(
+            screens,
+            interrupts,
+            input_control,
+            clock,
+            FishingProgressDetector(asset_root),
+            safety.change_timeout_s,
+            safety.max_retries_per_screen,
+            safety.max_clicks_per_minute,
+            safety.unknown_screen_timeout_s,
+            text_value=text_value,
+        )
     return Runner(
         screens,
         interrupts,
@@ -296,4 +330,5 @@ def compile_flow(
         safety.max_retries_per_screen,
         safety.max_clicks_per_minute,
         safety.unknown_screen_timeout_s,
+        text_value=text_value,
     )

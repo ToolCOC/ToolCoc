@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from threading import Event
 
@@ -149,6 +150,37 @@ def test_repeated_sessions_obey_count_and_interval():
         "interval",
         "run_progress",
     ]
+
+
+def test_repeated_sessions_start_next_run_without_delay_when_interval_is_zero():
+    class RecordingEvent(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = []
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            return False
+
+    stopped = RecordingEvent()
+    control = DesktopControl(stop_event=stopped)
+    control.apply_options("5000", "0", "2", False)
+    runs = []
+
+    result = run_repeated_sessions(
+        lambda: runs.append(True) or "finished", lambda: True, control, lambda event: None
+    )
+
+    assert result == "finished"
+    assert len(runs) == 2
+    assert stopped.waits == []
+
+
+def test_fishing_settings_can_default_to_150_ms_without_changing_other_modules(tmp_path):
+    assert (
+        load_settings(tmp_path / "fishing.json", default_interval_ms=150).session_interval_ms == 150
+    )
+    assert load_settings(tmp_path / "adventure.json").session_interval_ms == 5000
 
 
 def test_infinite_sessions_stop_during_interval():
@@ -432,6 +464,23 @@ def test_stop_during_matching_blocks_new_input():
     assert taps == []
 
 
+def test_stop_blocks_uid_replacement_before_text_is_sent():
+    stopped = Event()
+    replacements = []
+
+    class Input:
+        def replace_text(self, point: Point, value: str):
+            replacements.append((point, value))
+
+    guarded = StopAwareInput(Input(), stopped)
+    stopped.set()
+
+    with pytest.raises(StopRequested):
+        guarded.replace_text(Point(230, 510), "33212285")
+
+    assert replacements == []
+
+
 def test_stop_during_process_reports_stopped_instead_of_error(tmp_path: Path):
     stopped = Event()
 
@@ -513,6 +562,45 @@ def test_finished_session_emits_log_and_stops_source(tmp_path: Path):
     assert emitted[-1]["reason"] == "accept"
     assert emitted[0]["density"] == 480
     assert '"screen": "accept"' in (tmp_path / "events.jsonl").read_text(encoding="utf-8")
+
+
+def test_paused_session_saves_failure_only_in_errors_log(tmp_path: Path):
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, 1)
+
+        def stop(self):
+            pass
+
+    class Runner:
+        def __init__(self):
+            self.events = []
+            self.paused_reason = None
+            self.finished = False
+            self.change_timeout_s = 5.0
+            self.retreat_at = "red"
+
+        def process(self, frame):
+            self.events.append({"event": "pause", "reason": "stuck", "frame": frame.index})
+            self.paused_reason = "stuck"
+
+    emitted = []
+
+    result = run_session(Source(), Runner, DesktopControl(), emitted.append, tmp_path, 480)
+
+    assert result == "paused"
+    errors = [json.loads(line) for line in (tmp_path / "errors.jsonl").read_text().splitlines()]
+    assert len(errors) == 1
+    assert errors[0]["event"] == "pause"
+    assert errors[0]["reason"] == "stuck"
+    assert Path(errors[0]["frame"]).exists()
+    assert not (tmp_path / "events.jsonl").exists()
 
 
 def test_clear_output_removes_logs_and_captures_but_keeps_settings(tmp_path: Path):

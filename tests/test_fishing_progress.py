@@ -1,0 +1,402 @@
+from pathlib import Path
+
+import cv2
+import pytest
+
+from gametool.config import compile_flow, load_flow
+from gametool.core import Frame
+from gametool.engine import ClickGate, GatedInput
+from gametool.fishing import (
+    FishingProgressDetector,
+    FishingResultDetector,
+    FishingTimingPredictor,
+    ProgressObservation,
+)
+from gametool.vision import FrameNormalizer
+
+
+def progress_with_yellow(left: int, right: int):
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/fishing_progress_avd.png"))
+    assert image is not None
+    cv2.rectangle(image, (157, 637), (407, 652), (115, 80, 50), -1)
+    cv2.rectangle(image, (left, 637), (right, 652), (0, 220, 255), -1)
+    return image
+
+
+@pytest.mark.parametrize(
+    ("fixture", "yellow", "marker"),
+    [
+        ("fishing_progress.jpg", (160, 290), (380, 420)),
+        ("fishing_progress_avd.png", (260, 390), (195, 235)),
+    ],
+)
+def test_progress_detector_finds_moving_marker_and_yellow_on_real_frames(fixture, yellow, marker):
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures" / fixture))
+    assert image is not None
+    if image.shape[1] != 540:
+        image = FrameNormalizer().normalize(image)
+
+    observation = FishingProgressDetector(root / "assets").observe(image)
+
+    assert observation is not None
+    assert yellow[0] <= observation.yellow_left <= observation.yellow_right <= yellow[1]
+    assert marker[0] <= observation.marker_left <= observation.marker_right <= marker[1]
+    assert not observation.ready
+
+
+@pytest.mark.parametrize(
+    ("yellow", "ready"),
+    [((350, 365), False), ((225, 245), False), ((205, 229), True)],
+)
+def test_progress_detector_uses_yellow_at_any_position_and_length(yellow, ready):
+    root = Path(__file__).resolve().parents[1]
+    observation = FishingProgressDetector(root / "assets").observe(progress_with_yellow(*yellow))
+
+    assert observation is not None
+    assert observation.ready is ready
+
+
+def test_timing_predictor_uses_velocity_and_input_delay():
+    predictor = FishingTimingPredictor()
+    assert predictor.predict(ProgressObservation(240, 280, 195, 205, 170, 400), 0.0, 0.0) is None
+    position = predictor.predict(ProgressObservation(240, 280, 212, 222, 170, 400), 0.1, 0.26)
+    assert position is not None and 245 <= position <= 250
+
+
+def test_timing_predictor_is_ready_after_two_frames_without_learning_a_lap():
+    predictor = FishingTimingPredictor()
+    predictor.predict(ProgressObservation(240, 280, 195, 205, 170, 400), 0.0, 0.0)
+    position = predictor.predict(ProgressObservation(240, 280, 212, 222, 170, 400), 0.1, 0.23)
+    assert position is not None
+    assert 240 <= position <= 280
+
+
+def test_timing_predictor_schedules_narrow_zone_before_marker_enters_it():
+    predictor = FishingTimingPredictor()
+    predictor.predict(ProgressObservation(250, 262, 195, 205, 170, 400), 0.0, 0.0)
+    predictor.predict(ProgressObservation(250, 262, 212, 222, 170, 400), 0.1, 0.1)
+    delay = predictor.next_center_delay(ProgressObservation(250, 262, 212, 222, 170, 400), 0.1)
+    assert delay is not None and 0.15 <= delay <= 0.25
+
+
+def test_timing_predictor_uses_recorded_178_pixels_per_second():
+    predictor = FishingTimingPredictor()
+    predictor.predict(ProgressObservation(360, 390, 195, 205, 170, 400), 0.0, 0.0)
+    position = predictor.predict(ProgressObservation(360, 390, 284, 294, 170, 400), 0.5, 1.0)
+    assert position is not None and 379 <= position <= 381
+
+
+def test_timing_predictor_reflects_marker_at_bar_end():
+    predictor = FishingTimingPredictor()
+    predictor.predict(ProgressObservation(370, 395, 375, 385, 170, 400), 0.0, 0.0)
+    position = predictor.predict(ProgressObservation(370, 395, 391, 399, 170, 400), 0.1, 0.18)
+    assert position is not None and 385 <= position <= 395
+
+
+def test_timing_predictor_keeps_speed_when_marker_reverses_at_limit():
+    predictor = FishingTimingPredictor()
+    predictor.predict(ProgressObservation(200, 280, 370, 390, 170, 400), 0.0, 0.0)
+    predictor.predict(ProgressObservation(200, 280, 390, 410, 170, 400), 0.1, 0.1)
+    forecast = predictor.predict(ProgressObservation(200, 280, 382, 402, 170, 400), 0.2, 0.25)
+    assert forecast is not None and 379 <= forecast <= 382
+
+
+def test_timing_predictor_expands_uncertainty_after_unexpected_motion():
+    predictor = FishingTimingPredictor()
+    predictor.predict(ProgressObservation(200, 280, 190, 210, 170, 400), 0.0, 0.0)
+    predictor.predict(ProgressObservation(200, 280, 210, 230, 170, 400), 0.1, 0.1)
+    predictor.predict(ProgressObservation(200, 280, 240, 260, 170, 400), 0.2, 0.2)
+    assert predictor.uncertainty >= 10
+
+
+def test_timing_predictor_fits_bouncing_motion_from_sparse_frames():
+    predictor = FishingTimingPredictor()
+
+    def position(time_s):
+        travel = (200 + 170 * time_s - 170) % 460
+        return 170 + min(travel, 460 - travel)
+
+    for time_s in (0.0, 0.8, 1.6, 2.4):
+        center = round(position(time_s))
+        predictor.predict(
+            ProgressObservation(240, 300, center - 10, center + 10, 170, 400),
+            time_s,
+            time_s + 0.6,
+        )
+    center = round(position(3.2))
+    forecast = predictor.predict(
+        ProgressObservation(240, 300, center - 10, center + 10, 170, 400),
+        3.2,
+        3.8,
+    )
+    assert forecast is not None
+    assert abs(forecast - position(3.8)) < 15
+
+
+def test_fishing_runner_clicks_timing_button_immediately_when_marker_touches_yellow():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    assert home is not None
+    assert bite is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+
+    class Predictor:
+        uncertainty = 1.0
+
+        def __init__(self):
+            self.positions = iter((None, 216, 216, 216, 216, 216))
+
+        def predict(self, observation, observed_at, now):
+            return next(self.positions)
+
+        def reset(self):
+            pass
+
+    runner.predictor = Predictor()
+
+    runner.process(Frame(home, clock.now(), 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), clock.now(), 2))
+    assert len(taps) == 2
+    assert not runner.finished
+
+    clock.value = 2.05
+    runner.process(Frame(progress_with_yellow(350, 365), clock.now(), 3))
+    assert len(taps) == 2
+
+    clock.value = 2.1
+    runner.process(Frame(progress_with_yellow(205, 229), clock.now(), 4))
+    assert len(taps) == 3
+    assert runner.events[-1]["frame_age_ms"] == 0
+    assert 240 <= taps[2].x <= 300
+    assert 700 <= taps[2].y <= 850
+    assert not runner.finished
+
+    clock.value = 2.15
+    runner.process(Frame(progress_with_yellow(205, 229), clock.now(), 5))
+    assert len(taps) == 3
+
+    clock.value = 2.2
+    runner.process(Frame(progress_with_yellow(350, 365), clock.now(), 6))
+    clock.value = 2.25
+    runner.process(Frame(progress_with_yellow(205, 229), clock.now(), 7))
+    assert len(taps) == 4
+
+    clock.value = 3.5
+    runner.process(Frame(FrameNormalizer().normalize(bite), clock.now(), 8))
+    clock.value = 3.55
+    runner.process(Frame(progress_with_yellow(205, 229), clock.now(), 9))
+    assert len(taps) == 5
+
+    clock.value = 13.6
+    runner.process(Frame(FrameNormalizer().normalize(bite), clock.now(), 10))
+    assert runner.finished_reason == "timing_complete"
+
+
+def test_fishing_runner_waits_when_narrow_yellow_is_less_certain_than_prediction():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    assert home is not None and bite is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    class Predictor:
+        uncertainty = 8.0
+
+        def predict(self, observation, observed_at, now):
+            return 208.0
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.predictor = Predictor()
+    runner.process(Frame(home, 0, 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), 2, 2))
+    runner.process(Frame(progress_with_yellow(201, 216), 1, 3))
+    assert len(taps) == 2
+
+    runner.predictor.uncertainty = 2.0
+    runner.process(Frame(progress_with_yellow(201, 216), 2.1, 4))
+    assert len(taps) == 3
+
+
+@pytest.mark.parametrize("yellow_right", [262, 334])
+def test_fishing_runner_schedules_click_before_arrival(monkeypatch, yellow_right):
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    assert home is not None and bite is not None
+    taps = []
+    waits = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    class Predictor:
+        uncertainty = 3.0
+
+        def predict(self, observation, observed_at, now):
+            return 216.0
+
+        def next_center_delay(self, observation, now):
+            return 0.07
+
+    monkeypatch.setattr("gametool.fishing.time.sleep", waits.append)
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.predictor = Predictor()
+    runner.process(Frame(home, 0, 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), 2, 2))
+    runner.process(Frame(progress_with_yellow(250, yellow_right), 2, 3))
+
+    assert len(taps) == 3
+    assert waits == [0.07]
+    assert runner.events[-1]["screen"] == "timing"
+
+
+def test_fishing_runner_dismisses_dynamic_result_in_dark_area():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    result = cv2.imread(str(root / "tests/fixtures/fishing_result_avd.png"))
+    assert home is not None
+    assert bite is not None
+    assert result is not None
+    result[380:520, 200:340] = (20, 120, 240)
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+
+    runner.process(Frame(home, clock.now(), 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), clock.now(), 2))
+    clock.value = 3.1
+    runner.process(Frame(result, clock.now(), 3))
+
+    assert len(taps) == 3
+    assert 50 <= taps[2].x <= 110
+    assert 750 <= taps[2].y <= 860
+    assert not runner.finished
+
+    clock.value = 3.2
+    runner.process(Frame(result, clock.now(), 4))
+    assert len(taps) == 3
+
+    clock.value = 4
+    runner.process(Frame(home, clock.now(), 5))
+    assert runner.finished_reason == "returned_to_home"
+
+
+def test_fishing_runner_claims_reward_before_dismissing_overlay():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    reward = cv2.imread(str(root / "tests/fixtures/fishing_reward.png"))
+    assert home is not None and bite is not None and reward is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.process(Frame(home, 0, 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), 2, 2))
+    clock.value = 3.1
+    runner.process(Frame(reward, 3.1, 3))
+    assert len(taps) == 3
+    assert 230 <= taps[-1].x <= 310
+    assert 805 <= taps[-1].y <= 875
+    assert runner.events[-1]["screen"] == "reward"
+
+    clock.value = 3.2
+    runner.process(Frame(reward, 3.2, 4))
+    assert len(taps) == 3
+
+    clock.value = 4.2
+    runner.process(Frame(home, 4.2, 5))
+    assert runner.finished_reason == "returned_to_home"
+
+
+def test_reward_button_detection_ignores_dynamic_fish_and_normal_home():
+    root = Path(__file__).resolve().parents[1]
+    reward = cv2.imread(str(root / "tests/fixtures/fishing_reward.png"))
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    result = cv2.imread(str(root / "tests/fixtures/fishing_result_avd.png"))
+    assert reward is not None and home is not None and result is not None
+    reward[300:620, 130:410] = (120, 50, 200)
+    detector = FishingResultDetector()
+
+    point = detector.claim_point(reward)
+
+    assert point is not None and 230 <= point.x <= 310 and 805 <= point.y <= 875
+    assert detector.claim_point(home) is None
+    assert detector.claim_point(result) is None

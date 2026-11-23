@@ -41,6 +41,19 @@ def test_normalizer_preserves_full_9_by_20_game_without_stretching():
     assert viewport == Rect(0, 0, 1080, 2400)
 
 
+def test_normalizer_maps_standard_ldplayer_frame_to_tall_module_coordinates():
+    image = np.zeros((1920, 1080, 3), np.uint8)
+    image[1600:1760, 400:600] = (30, 150, 220)
+
+    normalized, viewport = FrameNormalizer(
+        height=1200, stretch_to_target=True
+    ).normalize_with_viewport(image)
+
+    assert normalized.shape == (1200, 540, 3)
+    assert viewport == Rect(0, 0, 1080, 1920)
+    assert tuple(normalized[1050, 250]) == (30, 150, 220)
+
+
 def test_matcher_finds_scaled_crop_and_rejects_unrelated_frame():
     rng = np.random.default_rng(3)
     template = rng.integers(0, 256, (50, 90, 3), dtype=np.uint8)

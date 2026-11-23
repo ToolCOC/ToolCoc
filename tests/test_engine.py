@@ -21,9 +21,13 @@ class FakeClock:
 class FakeInput:
     def __init__(self):
         self.taps = []
+        self.replacements = []
 
     def tap(self, point):
         self.taps.append(point)
+
+    def replace_text(self, point, value):
+        self.replacements.append((point, value))
 
 
 @pytest.mark.parametrize(
@@ -87,6 +91,54 @@ def test_gate_allows_first_click_then_enforces_one_second_for_all_actions():
     assert inner.taps == [Point(1, 2), Point(3, 4)]
 
 
+def test_gate_counts_uid_replacement_as_one_controlled_click():
+    clock = FakeClock()
+    inner = FakeInput()
+    input_control = GatedInput(inner, ClickGate(clock, jitter=(0, 0)))
+
+    input_control.replace_text(Point(230, 510), "33212285")
+    clock.value = 0.5
+    with pytest.raises(ClickTooSoon):
+        input_control.tap(Point(480, 510))
+
+    assert inner.replacements == [(Point(230, 510), "33212285")]
+    assert inner.taps == []
+
+
+def test_runner_replaces_uid_then_clicks_search_on_same_dialog():
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "uid_entry": {
+                "detectors": [StubDetector(Rect(200, 400, 100, 40))],
+                "action": {"type": "replace_text", "offset": [-20, 80]},
+                "expect_change": False,
+                "next": ["uid_search"],
+            },
+            "uid_search": {
+                "detectors": [StubDetector(Rect(460, 480, 60, 60))],
+                "action": {"type": "click"},
+                "requires_previous": "uid_entry",
+                "session_end": True,
+            },
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        text_value="33212285",
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+
+    runner.process(Frame(image, 0.0, 1))
+    clock.value = 1.0
+    runner.process(Frame(image, 1.0, 2))
+
+    assert inner.replacements == [(Point(230, 500), "33212285")]
+    assert inner.taps == [Point(490, 510)]
+    assert runner.finished_reason == "uid_search"
+
+
 @dataclass
 class StubDetector:
     rect: Rect
@@ -147,6 +199,38 @@ def test_runner_pauses_after_bounded_retries():
         runner.process(Frame(image, tick, index))
     assert len(inner.taps) == 3
     assert runner.paused_reason == "advance did not change after 2 retries"
+
+
+def test_runner_retries_once_screen_when_click_did_not_change_it():
+    clock = FakeClock()
+    inner = FakeInput()
+    runner = Runner(
+        screens={
+            "init": {
+                "detectors": [StubDetector(Rect(100, 200, 40, 20))],
+                "action": {"type": "click"},
+                "once": True,
+                "next": ["bite"],
+            },
+            "bite": {
+                "detectors": [StubDetector(Rect(300, 400, 40, 20), False)],
+                "action": {"type": "click"},
+            },
+        },
+        interrupts=[],
+        input_control=GatedInput(inner, ClickGate(clock, jitter=(0, 0))),
+        clock=clock,
+        change_timeout_s=2,
+        max_retries=2,
+    )
+    image = np.zeros((960, 540, 3), np.uint8)
+
+    for index, tick in enumerate([0, 2.1, 4.2, 6.3], 1):
+        clock.value = tick
+        runner.process(Frame(image, tick, index))
+
+    assert inner.taps == [Point(120, 210)] * 3
+    assert runner.paused_reason == "init did not change after 2 retries"
 
 
 def test_temporary_unknown_frame_does_not_reset_change_wait():

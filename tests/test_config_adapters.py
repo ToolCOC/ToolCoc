@@ -68,6 +68,67 @@ def test_adb_input_maps_full_ldplayer_1080_by_1920_frame():
     assert adb.taps == [(540, 960)]
 
 
+def test_adb_client_replaces_numeric_uid_after_clearing_existing_text():
+    client = AdbClient("adb", "serial")
+    commands = []
+    client._run = lambda args: commands.append(args) or b""
+
+    client.replace_text(460, 1020, "33212285")
+
+    assert commands == [
+        ["shell", "input", "tap", "460", "1020"],
+        ["shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * 32)],
+        ["shell", "input", "text", "33212285"],
+        ["shell", "input", "keyevent", "KEYCODE_ENTER"],
+    ]
+
+
+def test_adb_client_clears_old_uid_before_every_new_uid():
+    client = AdbClient("adb", "serial")
+    commands = []
+    client._run = lambda args: commands.append(args) or b""
+
+    client.replace_text(460, 1020, "33212285")
+    client.replace_text(460, 1020, "30623618")
+
+    assert commands[4:8] == [
+        ["shell", "input", "tap", "460", "1020"],
+        ["shell", "input", "keyevent", "KEYCODE_MOVE_END", *(["KEYCODE_DEL"] * 32)],
+        ["shell", "input", "text", "30623618"],
+        ["shell", "input", "keyevent", "KEYCODE_ENTER"],
+    ]
+
+
+def test_adb_client_rejects_nonnumeric_uid_before_sending_input():
+    client = AdbClient("adb", "serial")
+    commands = []
+    client._run = lambda args: commands.append(args) or b""
+
+    with pytest.raises(ValueError, match="UID"):
+        client.replace_text(460, 1020, "12;34")
+
+    assert commands == []
+
+
+def test_adb_input_maps_uid_field_tap_to_device_pixels():
+    class FakeTextAdb(FakeAdb):
+        def __init__(self, image):
+            super().__init__(image)
+            self.replaced = []
+
+        def replace_text(self, x, y, value):
+            self.replaced.append((x, y, value))
+
+    adb = FakeTextAdb(np.zeros((2400, 1080, 3), np.uint8))
+    source = AdbFrameSource(adb)
+    source.start()
+    assert source.latest() is not None
+
+    AdbInput(adb, source).replace_text(Point(230, 510), "33212285")
+
+    assert adb.replaced == [(460, 1020, "33212285")]
+
+
 @pytest.mark.parametrize(
     ("output", "expected"),
     [
@@ -96,6 +157,16 @@ def test_adb_display_density_rejects_unknown_output():
 
     with pytest.raises(ValueError, match="density"):
         client.display_density()
+
+
+def test_adb_zoom_out_sends_android_zoom_key() -> None:
+    client = AdbClient("adb", "emulator-5554")
+    commands = []
+    client._run = lambda args: commands.append(args) or b""
+
+    client.zoom_out()
+
+    assert commands == [["shell", "input", "keyevent", "KEYCODE_ZOOM_OUT"]]
 
 
 def test_file_source_replays_images_once(tmp_path: Path):
@@ -155,6 +226,25 @@ screens:
         load_flow(path, tmp_path)
     path.write_text(path.read_text().replace("-1.0", "1.0"))
     with pytest.raises(ValueError, match="next screen"):
+        load_flow(path, tmp_path)
+
+
+def test_flow_rejects_unknown_previous_screen(tmp_path: Path):
+    cv2.imwrite(str(tmp_path / "button.png"), np.zeros((30, 30, 3), np.uint8))
+    path = tmp_path / "flow.yaml"
+    path.write_text("""
+module: demo
+screens:
+  init:
+    detect: {template: button.png, scales: [1.0], threshold: 0.9}
+    action: {type: click}
+  followup:
+    detect: {template: button.png, scales: [1.0], threshold: 0.9}
+    action: {type: click}
+    requires_previous: missing
+""")
+
+    with pytest.raises(ValueError, match="previous screen"):
         load_flow(path, tmp_path)
 
 

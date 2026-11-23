@@ -1,0 +1,59 @@
+module: cozy_farm
+standard_resolution: [540, 960]
+screens:
+  init:
+    detect:
+      template: cozy_farm/btn_support.png
+      scales: [0.5, 0.52]
+      threshold: 0.85
+      roi: [420, 730, 120, 200]
+      sharpness_ratio_min: 0.6
+      brightness_tolerance: 0.15
+    action: {type: click}
+    next: [support_search]
+  support_search:
+    requires_previous: init
+    detect:
+      template: cozy_farm/btn_search.png
+      scales: [0.914]
+      threshold: 0.88
+      roi: [440, 300, 100, 160]
+      sharpness_ratio_min: 0.6
+      brightness_tolerance: 0.15
+    action: {type: click}
+    next: [uid_entry]
+  uid_entry:
+    requires_previous: support_search
+    detect:
+      template: cozy_farm/title_search_dialog.png
+      scales: [0.914]
+      threshold: 0.88
+      roi: [160, 280, 240, 115]
+      sharpness_ratio_min: 0.6
+      brightness_tolerance: 0.15
+    action: {type: replace_text, offset: [-35, 90]}
+    expect_change: false
+    next: [uid_search]
+  uid_search:
+    requires_previous: uid_entry
+    detect:
+      template: cozy_farm/btn_uid_search.png
+      scales: [0.914]
+      threshold: 0.88
+      roi: [430, 350, 110, 125]
+      sharpness_ratio_min: 0.6
+      brightness_tolerance: 0.15
+    action: {type: click}
+    expect_change: false
+    next: [profile_support]
+  profile_support:
+    requires_previous: uid_search
+    detect:
+      template: cozy_farm/btn_profile_support.png
+      scales: [0.914]
+      threshold: 0.88
+      roi: [355, 448, 175, 75]
+      sharpness_ratio_min: 0.6
+      brightness_tolerance: 0.15
+    action: {type: click}
+    session_end: true

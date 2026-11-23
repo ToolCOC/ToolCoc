@@ -39,7 +39,7 @@ def select_viewport(candidates: list[Viewport]) -> Viewport:
     portrait = [
         item
         for item in candidates
-        if item.w >= 400 and item.h >= 700 and abs(item.w / item.h - 540 / 960) <= 0.03
+        if item.w >= 300 and item.h >= 500 and abs(item.w / item.h - 540 / 960) <= 0.03
     ]
     if not portrait:
         raise ValueError("No 9:16 game viewport found in emulator window")
@@ -132,18 +132,33 @@ class DxcamSource:
             camera = dxcam.create(output_color="BGR")
         self.camera = camera
         self.normalizer = FrameNormalizer()
+        self.raw_width = viewport.w
+        self.raw_height = viewport.h
         self.index = 0
         self.running = False
+        self.streaming = hasattr(camera, "get_latest_frame")
+        self.last_viewport_check_at: float | None = None
 
     def start(self) -> None:
+        if self.streaming:
+            self.camera.start(region=self.viewport.region, target_fps=60)
         self.running = True
 
     def latest(self) -> Frame | None:
         if not self.running:
             return None
-        if self.locator is not None and self.locator() != self.viewport:
-            raise RuntimeError("Emulator viewport changed during capture")
-        image = self.camera.grab(region=self.viewport.region, new_frame_only=False)
+        now = time.monotonic()
+        if self.locator is not None and (
+            self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
+        ):
+            if self.locator() != self.viewport:
+                raise RuntimeError("Emulator viewport changed during capture")
+            self.last_viewport_check_at = now
+        image = (
+            self.camera.get_latest_frame()
+            if self.streaming
+            else self.camera.grab(region=self.viewport.region, new_frame_only=False)
+        )
         if image is None:
             raise RuntimeError("dxcam could not capture the emulator window")
         self.index += 1
@@ -151,6 +166,8 @@ class DxcamSource:
 
     def stop(self) -> None:
         self.running = False
+        if self.streaming:
+            self.camera.stop()
 
 
 def _post_message(hwnd: int, message: int, wparam: int, lparam: int) -> None:
@@ -207,12 +224,54 @@ class _MouseInput(ctypes.Structure):
     ]
 
 
+class _KeyboardInput(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_ushort),
+        ("wScan", ctypes.c_ushort),
+        ("dwFlags", ctypes.c_ulong),
+        ("time", ctypes.c_ulong),
+        ("dwExtraInfo", ctypes.c_void_p),
+    ]
+
+
 class _InputUnion(ctypes.Union):
-    _fields_ = [("mouse", _MouseInput)]
+    _fields_ = [("mouse", _MouseInput), ("keyboard", _KeyboardInput)]
 
 
 class _Input(ctypes.Structure):
     _fields_ = [("type", ctypes.c_ulong), ("data", _InputUnion)]
+
+
+class LdPlayerZoom:
+    def __init__(self, hwnd: int, user32: Any | None = None):
+        if user32 is None and sys.platform != "win32":
+            raise RuntimeError("LDPlayer zoom is available only on Windows")
+        self.user32 = user32 or cast(Any, ctypes).WinDLL("user32", use_last_error=True)
+        if user32 is None:
+            from ctypes import wintypes
+
+            self.user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+            self.user32.GetAncestor.restype = wintypes.HWND
+            self.user32.GetForegroundWindow.restype = wintypes.HWND
+            self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            self.user32.SetForegroundWindow.restype = wintypes.BOOL
+            self.user32.SendInput.argtypes = [ctypes.c_uint, ctypes.c_void_p, ctypes.c_int]
+            self.user32.SendInput.restype = ctypes.c_uint
+        self.hwnd = self.user32.GetAncestor(hwnd, 2)
+        if not self.hwnd:
+            raise RuntimeError("Could not locate LDPlayer top-level window")
+
+    def zoom_out(self) -> None:
+        if self.user32.GetForegroundWindow() != self.hwnd:
+            self.user32.SetForegroundWindow(self.hwnd)
+        if self.user32.GetForegroundWindow() != self.hwnd:
+            raise RuntimeError("Could not focus LDPlayer for zoom")
+        events = (_Input * 2)(
+            _Input(1, _InputUnion(keyboard=_KeyboardInput(0x74, 0, 0, 0, None))),
+            _Input(1, _InputUnion(keyboard=_KeyboardInput(0x74, 0, 0x0002, 0, None))),
+        )
+        if self.user32.SendInput(2, events, ctypes.sizeof(_Input)) != 2:
+            raise OSError(getattr(ctypes, "get_last_error", lambda: 0)(), "SendInput F5 failed")
 
 
 class SendInputInput:
