@@ -439,12 +439,8 @@ def test_fishing_run_options_are_saved_separately(tmp_path: Path, monkeypatch):
         assert window.fishing_control.run_forever is True
         assert (tmp_path / "fishing/settings.json").exists()
         assert not (tmp_path / "settings.json").exists()
-    finally:
-        root.destroy()
-
-    root = tk.Tk()
-    root.withdraw()
-    try:
+        for child in root.winfo_children():
+            child.destroy()
         restored = GameToolWindow(root)
         assert restored.fishing_run_count_var.get() == "3"
         assert restored.fishing_forever_var.get() is True
