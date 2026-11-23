@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 import time
 from collections.abc import Callable
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -63,9 +64,8 @@ class MacFrameSource(AdbFrameSource):
     ):
         super().__init__(adb)
         if capture is None:
-            import mss
-
-            capture = mss.MSS()
+            mss_module: Any = import_module("mss")
+            capture = mss_module.MSS()
         self.capture = capture
         self.window_locator = window_locator
         self.screen_rect: Rect | None = None
