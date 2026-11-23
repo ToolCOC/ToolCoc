@@ -32,6 +32,22 @@ def test_window_locator_selects_small_portrait_game_child():
     assert select_viewport(windows).hwnd == 2
 
 
+def test_window_locator_ignores_portrait_ldplayer_chrome():
+    windows = [
+        Viewport(1, "LDPlayer", 0, 0, 540, 931),
+        Viewport(2, "", 0, 36, 503, 895),
+    ]
+
+    assert select_viewport(windows).hwnd == 2
+
+
+def test_window_locator_requires_game_child_when_root_looks_portrait():
+    windows = [Viewport(1, "LDPlayer", 0, 0, 540, 931)]
+
+    with pytest.raises(ValueError, match="game viewport"):
+        select_viewport(windows)
+
+
 def test_dxcam_selects_monitor_containing_ldplayer_and_uses_local_coordinates(monkeypatch):
     class Output:
         attached_to_desktop = True

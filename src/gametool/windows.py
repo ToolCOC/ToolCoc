@@ -37,9 +37,10 @@ class Viewport:
 
 
 def select_viewport(candidates: list[Viewport]) -> Viewport:
+    # The first candidate is the LDPlayer window, including its title bar and toolbar.
     portrait = [
         item
-        for item in candidates
+        for item in candidates[1:]
         if item.w >= 300 and item.h >= 500 and abs(item.w / item.h - 540 / 960) <= 0.03
     ]
     if not portrait:
