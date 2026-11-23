@@ -219,7 +219,7 @@ trong `errors.jsonl`. Thư mục GUI của ba module lần lượt là `output`,
 thư mục `output/` trong source như chỉ định bởi lệnh chạy.
 **Rút lui khi tỷ lệ** mặc định **Đỏ**: xanh/vàng đánh, đỏ rút. Chọn **Vàng** để rút ở
 vàng hoặc đỏ; chọn **Khô máu** để đánh ở cả ba màu. Màu không nhận diện được vẫn tạm dừng.
-Khi một session tạm dừng hoặc phát sinh lỗi trong lúc chạy, app chờ 5 giây rồi thử lại
+Khi một session tạm dừng hoặc phát sinh lỗi trong lúc chạy, app chờ 3 giây rồi thử lại
 từ màn hình hiện tại, tối đa 5 lần. Lỗi lúc chờ màn bắt đầu cũng được thử lại. Sau khi
 session chạy xong, bộ đếm retry về 0. Hết 5 lần mà vẫn lỗi, app dừng và giữ log cùng
 ảnh chụp để kiểm tra.

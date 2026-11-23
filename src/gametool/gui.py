@@ -858,6 +858,8 @@ class GameToolWindow:
                     make_runner,
                     self.fishing_control,
                     verify_resolution=not fast_capture,
+                    output=output,
+                    emit=emit,
                 ),
                 self.fishing_control,
                 emit,

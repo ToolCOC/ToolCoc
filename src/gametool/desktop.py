@@ -17,6 +17,7 @@ import cv2
 
 from gametool.core import Frame, InputController, Point, TextInputController, ZoomInputController
 from gametool.engine import Runner
+from gametool.fishing import FishingRunner
 
 
 @dataclass(frozen=True)
@@ -476,10 +477,13 @@ def wait_for_start(
     make_runner: Callable[[], Runner],
     control: DesktopControl,
     verify_resolution: bool = True,
+    output: Path | None = None,
+    emit: Callable[[dict[str, Any]], None] | None = None,
 ) -> bool:
     source.start()
     try:
-        detector = make_runner().screens["init"]["detectors"][0]
+        runner = make_runner()
+        detector = runner.screens["init"]["detectors"][0]
         deadline = time.monotonic() + 30
         while not control.stop_event.is_set():
             frame = source.latest()
@@ -491,7 +495,26 @@ def wait_for_start(
                 check_resolution(source.raw_width, source.raw_height)
             if detector.detect(frame) is not None:
                 return True
+            if isinstance(runner, FishingRunner) and (
+                runner.result.claim_point(frame.image) is not None
+                or runner.result.dismiss_point(frame.image) is not None
+            ):
+                runner.process(frame)
+                while runner.events:
+                    event = runner.events.pop(0)
+                    if output is not None:
+                        write_log_event(output, event)
+                    if emit is not None:
+                        emit(event)
             if time.monotonic() >= deadline:
+                if output is not None:
+                    output.mkdir(parents=True, exist_ok=True)
+                    screenshot = output / time.strftime("start_timeout_%Y%m%d_%H%M%S.png")
+                    if not cv2.imwrite(str(screenshot), frame.image):
+                        raise OSError(f"Could not save screenshot: {screenshot}")
+                    raise RuntimeError(
+                        f"LDPlayer did not return to module start; start timeout frame: {screenshot}"
+                    )
                 raise RuntimeError("LDPlayer did not return to module start")
         return False
     finally:
@@ -516,8 +539,8 @@ def run_repeated_sessions(
             emit({"event": "retry_exhausted", "reason": reason, "attempts": retries})
             return False
         retries += 1
-        emit({"event": "retry", "reason": reason, "attempt": retries, "max": 5, "delay_ms": 5000})
-        if control.stop_event.wait(5):
+        emit({"event": "retry", "reason": reason, "attempt": retries, "max": 5, "delay_ms": 3000})
+        if control.stop_event.wait(3):
             emit({"event": "stopped"})
             return False
         return True

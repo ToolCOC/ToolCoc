@@ -9,8 +9,8 @@ import pytest
 from gametool.adapters import AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.core import Frame
-from gametool.desktop import DesktopControl, load_settings
-from gametool.engine import ClickGate, GatedInput
+from gametool.desktop import DesktopControl, load_settings, wait_for_start
+from gametool.engine import ClickGate, GatedInput, RealClock
 from gametool.gui import GameToolWindow
 from gametool.vision import FrameNormalizer
 from gametool.windows import Viewport, WindowOrAdbInput
@@ -133,6 +133,64 @@ def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path,
     assert observed["source"].viewport == viewport
     assert observed["input"].window_input.delay_s <= 0.02
     assert observed["verify_resolution"] is False
+
+
+@pytest.mark.parametrize("popup", ["reward", "result"])
+def test_fishing_wait_for_start_closes_leftover_popup(tmp_path: Path, popup: str):
+    root = Path(__file__).resolve().parents[1]
+    assets = root / "assets"
+    popup_path = "fishing_reward.png" if popup == "reward" else "fishing_result_avd.png"
+    popup_image = cv2.imread(str(root / "tests/fixtures" / popup_path))
+    home_image = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    assert popup_image is not None and home_image is not None
+    clicks = []
+    emitted = []
+
+    class Input:
+        def tap(self, point):
+            clicks.append(point)
+
+        def swipe(self, start, end, duration_ms):
+            raise AssertionError("unexpected swipe")
+
+    class Source:
+        raw_width = 540
+        raw_height = 960
+
+        def __init__(self):
+            self.index = 0
+
+        def start(self):
+            pass
+
+        def latest(self):
+            self.index += 1
+            if self.index > 4:
+                raise AssertionError("popup was not closed")
+            image = popup_image if not clicks else home_image
+            return Frame(image, time.monotonic(), self.index)
+
+        def stop(self):
+            pass
+
+    flow = load_flow(root / "config/fishing.yaml", assets)
+
+    def make_runner():
+        clock = RealClock()
+        return compile_flow(flow, assets, GatedInput(Input(), ClickGate(clock, 1, (0, 0))), clock)
+
+    ready = wait_for_start(
+        Source(),
+        make_runner,
+        DesktopControl(),
+        verify_resolution=False,
+        output=tmp_path,
+        emit=emitted.append,
+    )
+
+    assert ready
+    assert len(clicks) == 1
+    assert any(event.get("screen") == popup for event in emitted)
 
 
 def test_fishing_terminal_forever_restarts_after_reward(tmp_path: Path, monkeypatch):

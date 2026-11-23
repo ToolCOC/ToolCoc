@@ -203,11 +203,11 @@ def test_retry_events_show_delay_and_exhaustion_in_gui():
     window.append_log = lambda event, details: logs.append((event, details))
 
     window.messages.put(
-        {"event": "retry", "reason": "session paused", "attempt": 2, "max": 5, "delay_ms": 5000}
+        {"event": "retry", "reason": "session paused", "attempt": 2, "max": 5, "delay_ms": 3000}
     )
     window.poll()
     assert "2/5" in window.status_var.value
-    assert "5000 ms" in window.status_var.value
+    assert "3000 ms" in window.status_var.value
 
     window.messages.put({"event": "retry_exhausted", "reason": "session paused", "attempts": 5})
     window.poll()

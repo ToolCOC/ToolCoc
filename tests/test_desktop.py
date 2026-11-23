@@ -211,7 +211,7 @@ def test_infinite_sessions_stop_during_interval():
     assert events[-1]["event"] == "stopped"
 
 
-def test_paused_session_retries_after_five_seconds_and_resets_after_success():
+def test_paused_session_retries_after_three_seconds_and_resets_after_success():
     class InstantEvent(Event):
         def __init__(self):
             super().__init__()
@@ -230,7 +230,8 @@ def test_paused_session_retries_after_five_seconds_and_resets_after_success():
     result = run_repeated_sessions(lambda: next(outcomes), lambda: True, control, events.append)
 
     assert result == "finished"
-    assert stopped.waits == [5.0, 2.0, 5.0]
+    assert stopped.waits == [3.0, 2.0, 3.0]
+    assert [event["delay_ms"] for event in events if event["event"] == "retry"] == [3000, 3000]
     assert [event["attempt"] for event in events if event["event"] == "retry"] == [1, 1]
     assert [event["completed"] for event in events if event["event"] == "run_progress"] == [
         1,
@@ -259,7 +260,7 @@ def test_paused_session_stops_after_five_retries():
 
     assert result == "paused"
     assert len(runs) == 6
-    assert stopped.waits == [5.0] * 5
+    assert stopped.waits == [3.0] * 5
     assert [event["attempt"] for event in events if event["event"] == "retry"] == [
         1,
         2,
@@ -302,7 +303,7 @@ def test_retry_handles_run_and_ready_exceptions():
     result = run_repeated_sessions(run_once, wait_until_ready, control, events.append)
 
     assert result == "finished"
-    assert stopped.waits == [5.0, 1.0, 5.0]
+    assert stopped.waits == [3.0, 1.0, 3.0]
     assert [event["reason"] for event in events if event["event"] == "error"] == [
         "capture failed",
         "start missing",
@@ -349,6 +350,41 @@ def test_wait_for_start_checks_init_without_clicking():
     )
     assert source.started and source.stopped
     assert detector.calls == 2
+
+
+def test_wait_for_start_saves_frame_when_home_never_appears(tmp_path: Path, monkeypatch):
+    class Source:
+        raw_width = 540
+        raw_height = 960
+
+        def __init__(self):
+            self.index = 0
+
+        def start(self):
+            pass
+
+        def latest(self):
+            self.index += 1
+            return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, self.index)
+
+        def stop(self):
+            pass
+
+    class Detector:
+        def detect(self, frame):
+            return None
+
+    class Runner:
+        def __init__(self):
+            self.screens = {"init": {"detectors": [Detector()]}}
+
+    ticks = iter([0.0, 31.0])
+    monkeypatch.setattr("gametool.desktop.time.monotonic", lambda: next(ticks))
+
+    with pytest.raises(RuntimeError, match="start timeout frame"):
+        wait_for_start(Source(), Runner, DesktopControl(), verify_resolution=False, output=tmp_path)
+
+    assert len(list(tmp_path.glob("start_timeout_*.png"))) == 1
 
 
 def test_run_session_waits_for_fresh_frame_without_replaying_old_one(tmp_path: Path):
