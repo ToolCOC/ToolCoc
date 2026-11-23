@@ -21,6 +21,7 @@ from gametool.desktop import (
     check_density,
     check_resolution,
     data_root,
+    discover_ldplayer,
     write_log_event,
 )
 from gametool.engine import ClickGate, GatedInput, RealClock
@@ -30,6 +31,7 @@ from gametool.windows import (
     PostMessageInput,
     SendInputInput,
     WgcSource,
+    WindowOrAdbInput,
     locate_viewport,
 )
 
@@ -257,21 +259,33 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             viewport = locate_viewport(args.window_title)
             locator = lambda: locate_viewport(args.window_title)
-            source = (
-                WgcSource(viewport, locator=locator)
-                if args.backend == "wgc"
-                else DxcamSource(viewport, locator=locator)
-            )
-            controller = (
+            window_controller = (
                 PostMessageInput(viewport, delay_s=0.01)
                 if args.input == "postmessage"
                 else SendInputInput(viewport)
             )
+            if args.backend == "wgc":
+                if args.adb is None or args.serial is None:
+                    adb_path, serial, _ = discover_ldplayer()
+                    adb = AdbClient(args.adb or str(adb_path), args.serial or serial)
+                else:
+                    adb = AdbClient(args.adb, args.serial)
+                fallback = AdbFrameSource(adb)
+                source = WgcSource(viewport, locator=locator, fallback=fallback)
+                controller = WindowOrAdbInput(source, window_controller, AdbInput(adb, fallback))
+            else:
+                source = DxcamSource(viewport, locator=locator)
+                controller = window_controller
         source.start()
         try:
             if args.command == "capture":
                 captured = source.latest()
-                assert captured is not None
+                deadline = time.monotonic() + 5
+                while captured is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    captured = source.latest()
+                if captured is None:
+                    raise RuntimeError("LDPlayer window capture did not return a frame")
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 cv2.imwrite(str(args.output), captured.image)
                 print(args.output.resolve())

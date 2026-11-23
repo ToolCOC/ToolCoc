@@ -56,7 +56,13 @@ from gametool.updater.http import fetch_manifest
 from gametool.updater.service import UpdateService
 from gametool.updater.trusted_keys import PUBLIC_KEYS
 from gametool.updater.windows_exe import WindowsExeInstaller, confirm_update, post_update_guard
-from gametool.windows import LdPlayerZoom, PostMessageInput, WgcSource, locate_viewport
+from gametool.windows import (
+    LdPlayerZoom,
+    PostMessageInput,
+    WgcSource,
+    WindowOrAdbInput,
+    locate_viewport,
+)
 
 
 class GameToolWindow:
@@ -817,8 +823,11 @@ class GameToolWindow:
             controller: InputController
             if fast_capture:
                 viewport = locate_viewport()
-                source = WgcSource(viewport, locator=locate_viewport)
-                controller = PostMessageInput(viewport, delay_s=0.01)
+                fallback = AdbFrameSource(adb)
+                source = WgcSource(viewport, locator=locate_viewport, fallback=fallback)
+                controller = WindowOrAdbInput(
+                    source, PostMessageInput(viewport, delay_s=0.01), AdbInput(adb, fallback)
+                )
             else:
                 source = AdbFrameSource(adb)
                 controller = AdbInput(adb, source)

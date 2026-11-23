@@ -412,11 +412,13 @@ def run_session(
     source.start()
     try:
         frame = source.latest()
+        while frame is None and not control.stop_event.is_set():
+            control.stop_event.wait(0.01)
+            frame = source.latest()
         if control.stop_event.is_set():
             emit({"event": "stopped"})
             return "stopped"
-        if frame is None:
-            raise RuntimeError("LDPlayer did not return a frame")
+        assert frame is not None
         if verify_resolution:
             check_resolution(source.raw_width, source.raw_height)
         check_density(density)
@@ -454,10 +456,12 @@ def run_session(
                 emit({"event": "session_end", "reason": runner.finished_reason})
                 return "finished"
             frame = source.latest()
+            while frame is None and not control.stop_event.is_set():
+                control.stop_event.wait(0.01)
+                frame = source.latest()
             if control.stop_event.is_set():
                 break
-            if frame is None:
-                raise RuntimeError("LDPlayer frame capture stopped")
+            assert frame is not None
             if verify_resolution:
                 check_resolution(source.raw_width, source.raw_height)
         emit({"event": "stopped"})
@@ -480,7 +484,9 @@ def wait_for_start(
         while not control.stop_event.is_set():
             frame = source.latest()
             if frame is None:
-                raise RuntimeError("LDPlayer frame capture stopped")
+                deadline = time.monotonic() + 30
+                control.stop_event.wait(0.01)
+                continue
             if verify_resolution:
                 check_resolution(source.raw_width, source.raw_height)
             if detector.detect(frame) is not None:

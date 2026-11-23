@@ -6,13 +6,14 @@ from types import SimpleNamespace
 import cv2
 import pytest
 
+from gametool.adapters import AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.core import Frame
 from gametool.desktop import DesktopControl, load_settings
 from gametool.engine import ClickGate, GatedInput
 from gametool.gui import GameToolWindow
 from gametool.vision import FrameNormalizer
-from gametool.windows import Viewport
+from gametool.windows import Viewport, WindowOrAdbInput
 
 
 @pytest.mark.parametrize("changed_rod", [False, True])
@@ -85,9 +86,10 @@ def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path,
             return 480
 
     class FakeSource:
-        def __init__(self, viewport, locator):
+        def __init__(self, viewport, locator, fallback):
             self.viewport = viewport
             self.locator = locator
+            self.fallback = fallback
 
     class FakeInput:
         def __init__(self, viewport, delay_s):
@@ -124,9 +126,12 @@ def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path,
     window.run_fishing_worker()
 
     assert isinstance(observed["source"], FakeSource), list(window.messages.queue)
-    assert isinstance(observed["input"], FakeInput)
+    assert isinstance(observed["source"].fallback, AdbFrameSource)
+    assert isinstance(observed["input"], WindowOrAdbInput)
+    assert isinstance(observed["input"].window_input, FakeInput)
+    assert isinstance(observed["input"].adb_input, AdbInput)
     assert observed["source"].viewport == viewport
-    assert observed["input"].delay_s <= 0.02
+    assert observed["input"].window_input.delay_s <= 0.02
     assert observed["verify_resolution"] is False
 
 

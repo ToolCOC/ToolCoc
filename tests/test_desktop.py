@@ -322,6 +322,8 @@ def test_wait_for_start_checks_init_without_clicking():
 
         def latest(self):
             self.index += 1
+            if self.index == 1:
+                return None
             return Frame(np.zeros((960, 540, 3), np.uint8), 0.0, self.index)
 
         def stop(self):
@@ -347,6 +349,54 @@ def test_wait_for_start_checks_init_without_clicking():
     )
     assert source.started and source.stopped
     assert detector.calls == 2
+
+
+def test_run_session_waits_for_fresh_frame_without_replaying_old_one(tmp_path: Path):
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        stopped = False
+
+        def __init__(self):
+            self.frames = iter(
+                [
+                    None,
+                    Frame(np.zeros((960, 540, 3), np.uint8), 1.0, 1),
+                    None,
+                    Frame(np.zeros((960, 540, 3), np.uint8), 2.0, 2),
+                ]
+            )
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return next(self.frames)
+
+        def stop(self):
+            self.stopped = True
+
+    class Runner:
+        def __init__(self):
+            self.events = []
+            self.paused_reason = None
+            self.finished = False
+            self.finished_reason = "captured"
+            self.seen = []
+
+        def process(self, frame):
+            self.seen.append(frame.index)
+            self.finished = len(self.seen) == 2
+
+    source = Source()
+    runner = Runner()
+    emitted = []
+
+    result = run_session(source, lambda: runner, DesktopControl(), emitted.append, tmp_path, 480)
+
+    assert result == "finished"
+    assert runner.seen == [1, 2]
+    assert source.stopped
 
 
 def test_wrong_resolution_stops_before_runner_is_created(tmp_path: Path):

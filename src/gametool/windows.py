@@ -7,11 +7,11 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 import numpy as np
 
-from gametool.core import Frame, Point
+from gametool.core import Frame, FrameSource, InputController, Point
 from gametool.vision import FrameNormalizer
 
 
@@ -117,6 +117,20 @@ def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
     return select_viewport(candidates)
 
 
+def _same_viewport(expected: Viewport, current: Viewport) -> bool:
+    return current.hwnd == expected.hwnd and current.region == expected.region
+
+
+def _verify_viewport(expected: Viewport, locator: Callable[[], Viewport]) -> None:
+    current = locator()
+    if not _same_viewport(expected, current):
+        raise RuntimeError(
+            "Emulator viewport changed during capture: "
+            f"expected hwnd={expected.hwnd} region={expected.region}, "
+            f"got hwnd={current.hwnd} region={current.region}"
+        )
+
+
 def _dxcam_output_for(
     viewport: Viewport, outputs: Any
 ) -> tuple[int, int, tuple[int, int, int, int]]:
@@ -187,8 +201,7 @@ class DxcamSource:
         if self.locator is not None and (
             self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
         ):
-            if self.locator() != self.viewport:
-                raise RuntimeError("Emulator viewport changed during capture")
+            _verify_viewport(self.viewport, self.locator)
             self.last_viewport_check_at = now
         image = (
             self.camera.get_latest_frame()
@@ -267,9 +280,18 @@ def _crop_wgc_game(
 
 
 class WgcSource:
-    def __init__(self, viewport: Viewport, locator: Callable[[], Viewport] | None = None) -> None:
+    def __init__(
+        self,
+        viewport: Viewport,
+        locator: Callable[[], Viewport] | None = None,
+        fallback: FrameSource | None = None,
+    ) -> None:
         self.viewport = viewport
         self.locator = locator
+        self.fallback = fallback
+        self.fallback_running = False
+        self.window_valid = True
+        self.last_backend: Literal["wgc", "adb"] = "wgc"
         self.normalizer = FrameNormalizer()
         self.raw_width = viewport.w
         self.raw_height = viewport.h
@@ -284,18 +306,29 @@ class WgcSource:
         self.capture_control: Any | None = None
 
     def start(self) -> None:
-        from windows_capture import WindowsCapture  # type: ignore[import-not-found]
-
-        geometry = _window_capture_geometry(self.viewport)
-        capture = WindowsCapture(
-            window_hwnd=geometry.hwnd,
-            cursor_capture=False,
+        self.window_valid = (
+            self.locator is None
+            or self.fallback is None
+            or _same_viewport(self.viewport, self.locator())
         )
+        capture: Any | None = None
+        if self.window_valid:
+            from windows_capture import WindowsCapture  # type: ignore[import-not-found]
+
+            geometry = _window_capture_geometry(self.viewport)
+            capture = WindowsCapture(
+                window_hwnd=geometry.hwnd,
+                cursor_capture=False,
+            )
         with self.condition:
             self.pending = None
             self.error = None
             self.closed = False
             self.running = True
+            self.last_backend = "wgc"
+            self.last_viewport_check_at = None
+        if capture is None:
+            return
 
         def on_frame_arrived(frame: Any, _control: Any) -> None:
             captured_at = time.monotonic()
@@ -328,29 +361,52 @@ class WgcSource:
     def latest(self) -> Frame | None:
         if not self.running:
             return None
+        if not self.window_valid:
+            return self._fallback_latest()
         now = time.monotonic()
         if self.locator is not None and (
             self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
         ):
-            if self.locator() != self.viewport:
-                raise RuntimeError("Emulator viewport changed during capture")
+            current = self.locator()
+            if not _same_viewport(self.viewport, current):
+                if self.fallback is None:
+                    _verify_viewport(self.viewport, lambda: current)
+                self.window_valid = False
+                return self._fallback_latest()
             self.last_viewport_check_at = now
-        deadline = now + 1
+        deadline = now + (0.03 if self.fallback_running else 1)
         with self.condition:
             while self.pending is None and self.error is None and not self.closed:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise RuntimeError("LDPlayer window capture did not return a new frame")
+                    break
                 self.condition.wait(remaining)
             if self.error is not None:
                 raise RuntimeError(str(self.error)) from self.error
             if self.closed:
                 raise RuntimeError("LDPlayer window capture closed")
-            assert self.pending is not None
-            image, timestamp = self.pending
+            captured = self.pending
             self.pending = None
+        if captured is None:
+            return self._fallback_latest()
+        image, timestamp = captured
         self.index += 1
+        self.last_backend = "wgc"
         return Frame(self.normalizer.normalize(image), timestamp, self.index)
+
+    def _fallback_latest(self) -> Frame | None:
+        fallback = self.fallback
+        if fallback is None:
+            return None
+        if not self.fallback_running:
+            fallback.start()
+            self.fallback_running = True
+        frame = fallback.latest()
+        if frame is None:
+            return None
+        self.index += 1
+        self.last_backend = "adb"
+        return Frame(frame.image, frame.timestamp, self.index)
 
     def stop(self) -> None:
         control = self.capture_control
@@ -358,10 +414,32 @@ class WgcSource:
         if control is not None:
             control.stop()
             control.wait()
+        if self.fallback_running:
+            assert self.fallback is not None
+            self.fallback.stop()
+            self.fallback_running = False
         self.capture = None
         with self.condition:
             self.running = False
             self.condition.notify_all()
+
+
+class WindowOrAdbInput:
+    def __init__(
+        self, source: WgcSource, window_input: InputController, adb_input: InputController
+    ) -> None:
+        self.source = source
+        self.window_input = window_input
+        self.adb_input = adb_input
+
+    def _active(self) -> InputController:
+        return self.adb_input if self.source.last_backend == "adb" else self.window_input
+
+    def tap(self, point: Point) -> None:
+        self._active().tap(point)
+
+    def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
+        self._active().swipe(start, end, duration_ms)
 
 
 def _post_message(hwnd: int, message: int, wparam: int, lparam: int) -> None:

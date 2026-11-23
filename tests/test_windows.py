@@ -1,11 +1,14 @@
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from gametool import windows
-from gametool.core import Point
+from gametool.adapters import AdbFrameSource
+from gametool.cli import main
+from gametool.core import Frame, Point
 from gametool.windows import (
     DxcamSource,
     PostMessageInput,
@@ -258,6 +261,278 @@ def test_wgc_rejects_frame_whose_geometry_cannot_locate_game(monkeypatch):
     with pytest.raises(RuntimeError, match="capture size"):
         source.latest()
     source.stop()
+
+
+def test_wgc_waits_through_missing_frames_until_window_updates(monkeypatch):
+    class Capture:
+        def __init__(self, **kwargs):
+            self.handlers = {}
+
+        def event(self, handler):
+            self.handlers[handler.__name__] = handler
+
+        def start_free_threaded(self):
+            return SimpleNamespace(stop=lambda: None, wait=lambda: None)
+
+    capture = Capture()
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: windows.WindowCaptureGeometry(1, (0, 0, 540, 960), (0, 0, 540, 960)),
+    )
+    monkeypatch.setitem(
+        sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=lambda **kwargs: capture)
+    )
+    source = windows.WgcSource(Viewport(2, "", 0, 0, 540, 960))
+    source.start()
+
+    assert source.latest() is None
+    assert source.running
+    image = np.full((960, 540, 4), 17, np.uint8)
+    capture.handlers["on_frame_arrived"](SimpleNamespace(frame_buffer=image), None)
+    frame = source.latest()
+
+    assert frame is not None and frame.index == 1
+    assert frame.image[100, 100, 0] == 17
+    source.stop()
+
+
+def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
+    class Capture:
+        def __init__(self, **kwargs):
+            self.handlers = {}
+
+        def event(self, handler):
+            self.handlers[handler.__name__] = handler
+
+        def start_free_threaded(self):
+            return SimpleNamespace(stop=lambda: None, wait=lambda: None)
+
+    class Fallback:
+        def __init__(self):
+            self.started = False
+            self.stopped = False
+
+        def start(self):
+            self.started = True
+
+        def latest(self):
+            return Frame(np.full((960, 540, 3), 42, np.uint8), 1.0, 1)
+
+        def stop(self):
+            self.stopped = True
+
+    capture = Capture()
+    fallback = Fallback()
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: windows.WindowCaptureGeometry(1, (0, 0, 540, 960), (0, 0, 540, 960)),
+    )
+    monkeypatch.setitem(
+        sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=lambda **kwargs: capture)
+    )
+    source = windows.WgcSource(Viewport(2, "", 0, 0, 540, 960), fallback=fallback)
+    source.start()
+
+    first = source.latest()
+    assert first is not None and first.image[100, 100, 0] == 42
+    assert source.last_backend == "adb"
+    assert fallback.started
+
+    capture.handlers["on_frame_arrived"](
+        SimpleNamespace(frame_buffer=np.full((960, 540, 4), 17, np.uint8)), None
+    )
+    second = source.latest()
+    assert second is not None and second.image[100, 100, 0] == 17
+    assert second.index == 2
+    assert source.last_backend == "wgc"
+    source.stop()
+    assert fallback.stopped
+
+
+def test_wgc_uses_adb_when_window_viewport_changes(monkeypatch):
+    class Fallback:
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.full((960, 540, 3), 42, np.uint8), 1.0, 1)
+
+        def stop(self):
+            pass
+
+    monkeypatch.setitem(
+        sys.modules,
+        "windows_capture",
+        SimpleNamespace(WindowsCapture=lambda **kwargs: pytest.fail("stale WGC capture started")),
+    )
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: pytest.fail("stale WGC geometry requested"),
+    )
+    original = Viewport(2, "", 0, 0, 540, 960)
+    moved = Viewport(2, "", 40, 0, 540, 960)
+    source = windows.WgcSource(original, locator=lambda: moved, fallback=Fallback())
+
+    source.start()
+    frame = source.latest()
+
+    assert frame is not None and frame.image[100, 100, 0] == 42
+    assert source.last_backend == "adb"
+    source.stop()
+
+
+def test_wgc_switches_to_adb_if_viewport_moves_during_capture(monkeypatch):
+    class Capture:
+        def __init__(self, **kwargs):
+            self.handlers = {}
+
+        def event(self, handler):
+            self.handlers[handler.__name__] = handler
+
+        def start_free_threaded(self):
+            self.handlers["on_frame_arrived"](
+                SimpleNamespace(frame_buffer=np.zeros((960, 540, 4), np.uint8)), None
+            )
+            return SimpleNamespace(stop=lambda: None, wait=lambda: None)
+
+    class Fallback:
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.full((960, 540, 3), 42, np.uint8), 1.0, 1)
+
+        def stop(self):
+            pass
+
+    original = Viewport(2, "", 0, 0, 540, 960)
+    current = [original]
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: windows.WindowCaptureGeometry(1, (0, 0, 540, 960), (0, 0, 540, 960)),
+    )
+    monkeypatch.setitem(sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=Capture))
+    source = windows.WgcSource(original, locator=lambda: current[0], fallback=Fallback())
+    source.start()
+    assert source.latest() is not None
+    assert source.last_backend == "wgc"
+
+    current[0] = Viewport(2, "", 40, 0, 540, 960)
+    source.last_viewport_check_at = None
+    second = source.latest()
+
+    assert second is not None and second.image[100, 100, 0] == 42
+    assert source.last_backend == "adb"
+    source.stop()
+
+
+def test_window_input_uses_adb_for_adb_frames():
+    source = SimpleNamespace(last_backend="wgc")
+    taps = []
+
+    class Input:
+        def __init__(self, name):
+            self.name = name
+
+        def tap(self, point):
+            taps.append(self.name)
+
+        def swipe(self, start, end, duration_ms):
+            raise AssertionError("unexpected swipe")
+
+    control = windows.WindowOrAdbInput(source, Input("window"), Input("adb"))
+    control.tap(Point(270, 500))
+    source.last_backend = "adb"
+    control.tap(Point(270, 500))
+
+    assert taps == ["window", "adb"]
+
+
+def test_wgc_allows_window_title_to_change_without_moving_game(monkeypatch):
+    class Capture:
+        def __init__(self, **kwargs):
+            self.handlers = {}
+
+        def event(self, handler):
+            self.handlers[handler.__name__] = handler
+
+        def start_free_threaded(self):
+            image = np.zeros((960, 540, 4), np.uint8)
+            self.handlers["on_frame_arrived"](SimpleNamespace(frame_buffer=image), None)
+            return SimpleNamespace(stop=lambda: None, wait=lambda: None)
+
+    viewport = Viewport(2, "Game", 0, 0, 540, 960)
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: windows.WindowCaptureGeometry(1, (0, 0, 540, 960), (0, 0, 540, 960)),
+    )
+    monkeypatch.setitem(sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=Capture))
+    source = windows.WgcSource(
+        viewport, locator=lambda: Viewport(2, "Another title", 0, 0, 540, 960)
+    )
+    source.start()
+
+    assert source.latest() is not None
+    source.stop()
+
+
+def test_cli_window_capture_waits_for_first_frame(tmp_path: Path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    viewport = Viewport(2, "", 0, 0, 540, 960)
+
+    class Source:
+        def __init__(self, selected, locator, fallback):
+            self.frames = iter([None, Frame(np.zeros((960, 540, 3), np.uint8), 1.0, 1)])
+            self.stopped = False
+            self.fallback = fallback
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return next(self.frames)
+
+        def stop(self):
+            self.stopped = True
+
+    sources = []
+
+    def make_source(selected, locator, fallback):
+        source = Source(selected, locator, fallback)
+        sources.append(source)
+        return source
+
+    monkeypatch.setattr(
+        "gametool.cli.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.cli.AdbClient", lambda path, serial: SimpleNamespace())
+    monkeypatch.setattr("gametool.cli.locate_viewport", lambda title: viewport)
+    monkeypatch.setattr("gametool.cli.WgcSource", make_source)
+    output = tmp_path / "capture.png"
+
+    result = main(
+        [
+            "capture",
+            "--config",
+            str(root / "config/fishing.yaml"),
+            "--assets",
+            str(root / "assets"),
+            "--backend",
+            "wgc",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert result == 0
+    assert output.exists()
+    assert sources[0].stopped
+    assert isinstance(sources[0].fallback, AdbFrameSource)
 
 
 def test_postmessage_maps_normalized_tap_to_child_client_coordinates():

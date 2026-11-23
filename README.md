@@ -160,7 +160,10 @@ Lệnh này cũng chạy vô hạn. Dùng `bun run test:fishing:ldplayer:once` �
 Để mở GUI từ mã nguồn trên Windows, dùng `bun run gui:windows`. Bản `GameTool.exe`
 đã đóng gói thư viện chụp cửa sổ. Windows Graphics Capture giữ luồng hình của LDPlayer
 khi cửa sổ khác che lên; không thu nhỏ LDPlayer vì game có thể ngừng vẽ khung hình.
-Tool kiểm tra vị trí cửa sổ mỗi nửa giây và dừng nếu vùng game thay đổi. Sự kiện
+Khi cửa sổ không phát khung hình mới, tool tạm dùng ảnh và thao tác ADB rồi tự quay lại
+luồng chụp nhanh khi có frame. Nếu vùng game đổi vị trí trong lúc chạy, tool giữ ADB
+cho đến khi phiên chụp tiếp theo bắt đầu. ADB có thể chậm hơn khi căn thanh Câu Cá.
+Sự kiện
 terminal nằm trong `output/fishing_ldplayer_e2e/`.
 
 ## An toàn và hiệu chỉnh
