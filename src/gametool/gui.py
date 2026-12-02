@@ -1142,11 +1142,11 @@ class GameToolWindow:
                             slots = runtime.board.rank_slots(frame.image, recommended)
                         candidates = select_recall_candidates(slots, recommended)
                         if not candidates and not memory_used:
-                            retry = source.latest()
-                            if retry is not None and detector.detect(retry.image) is not None:
-                                slots = runtime.board.rank_slots(retry.image, recommended, slots)
+                            retry_frame = source.latest()
+                            if retry_frame is not None and detector.detect(retry_frame.image) is not None:
+                                slots = runtime.board.rank_slots(retry_frame.image, recommended, slots)
                                 candidates = select_recall_candidates(slots, recommended)
-                                frame = retry
+                                frame = retry_frame
                         count_before = runtime.count.read(frame.image)
                         diagnosis_path = (
                             runtime.save_diagnosis(

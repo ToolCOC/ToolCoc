@@ -6,12 +6,16 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
 
 from gametool.core import Frame, FrameSource, Point, Rect
 from gametool.tatari_assets import TatariCatalog, TatariReference
+
+if TYPE_CHECKING:
+    from gametool.campaign_deploy import CampaignCardFeatureMatcher
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,9 +164,9 @@ class CampaignDeploymentCountReader:
             raise ValueError("Campaign deployment count sample is incomplete")
         start, end = intervals[2]
         self.slash = self._normalize(binary[:, start:end])
-        for index, digit in ((0, 1), (1, 5), (3, 1), (4, 5)):
+        for index, template_digit in ((0, 1), (1, 5), (3, 1), (4, 5)):
             start, end = intervals[index]
-            self.templates[digit].append(self._normalize(binary[:, start:end]))
+            self.templates[template_digit].append(self._normalize(binary[:, start:end]))
         for value in (12, 13, 14):
             sample_path = asset_root / f"campaign/deployment_count_{value}.png"
             sample = cv2.imread(str(sample_path))
@@ -171,9 +175,9 @@ class CampaignDeploymentCountReader:
             sample_binary, sample_intervals = self._glyphs(sample)
             if len(sample_intervals) != 5:
                 raise ValueError(f"Campaign deployment count sample is incomplete: {sample_path}")
-            for index, digit in enumerate(str(value)):
+            for index, sample_digit in enumerate(str(value)):
                 start, end = sample_intervals[index]
-                self.templates[int(digit)].append(
+                self.templates[int(sample_digit)].append(
                     self._normalize(sample_binary[:, start:end])
                 )
         eight_path = asset_root / "campaign/deployment_count_8.png"
@@ -346,6 +350,8 @@ class CampaignBoardDetector:
     """Match catalog sprites only inside the 5×5 deployment board."""
 
     def __init__(self, asset_root: Path, catalog: TatariCatalog | None = None):
+        self._assignment_features: dict[str, list[np.ndarray]] = {}
+        self._roster_feature_matcher: CampaignCardFeatureMatcher | None = None
         self.templates: list[
             tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
         ] = []
@@ -358,7 +364,7 @@ class CampaignBoardDetector:
             vivid = (sprite[:, :, 3] > 150) & (hsv[:, :, 1] > 70) & (hsv[:, :, 2] > 80)
             orange = np.count_nonzero(vivid & (hsv[:, :, 0] < 25))
             blue = np.count_nonzero(vivid & (hsv[:, :, 0] >= 80) & (hsv[:, :, 0] < 140))
-            self.color_ratios[tatari.name.casefold()] = orange / max(orange + blue, 1)
+            self.color_ratios[tatari.name.casefold()] = int(orange) / max(int(orange + blue), 1)
             for scale in (0.21, 0.23, 0.25, 0.27, 0.29):
                 size = (round(sprite.shape[1] * scale), round(sprite.shape[0] * scale))
                 resized = cv2.resize(sprite, size, interpolation=cv2.INTER_AREA)

@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from gametool.campaign_board_assignment import assign_families
+from gametool.campaign_board_assignment import CampaignAssignmentDiagnostics, assign_families
 from gametool.campaign_formations import FormationLookup
 from gametool.campaign_recall import (
     CampaignBoardDetector,
@@ -219,16 +219,17 @@ def rank_from_board_memory(
     ):
         retained = {position: family for _, position, family in scored[:count]}
     else:
-        diagnostics: dict = {}
-        retained = assign_families(
+        diagnostics: CampaignAssignmentDiagnostics = {}
+        assigned = assign_families(
             image, runtime.board, set(memory.positions.values()), diagnostics, count=count
         )
         if (
-            retained is None
-            or len(retained) != count
+            assigned is None
+            or len(assigned) != count
             or any(gap < 0.1 for _, gap in diagnostics.get("gaps", ()))
         ):
             return None
+        retained = assigned
     references = {
         family: next(
             (item for item in runtime.catalog.entries if item.family.casefold() == family),
@@ -241,13 +242,13 @@ def rank_from_board_memory(
     slots: list[CampaignSlot] = []
     for row in range(1, 6):
         for column in range(1, 6):
-            family = retained.get((row, column))
-            if family is None:
+            slot_family = retained.get((row, column))
+            if slot_family is None:
                 slots.append(CampaignSlot(row, column, (), 0))
                 continue
             center = new_grid.center(row, column)
             x, y = center.x, center.y
-            reference = references[family]
+            reference = references[slot_family]
             assert reference is not None
             slots.append(
                 CampaignSlot(

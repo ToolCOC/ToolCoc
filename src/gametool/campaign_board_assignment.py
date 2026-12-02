@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 import cv2
 import numpy as np
 
 from gametool.campaign_recall import CampaignBoardDetector, campaign_board_grid
+
+
+class CampaignAssignmentDiagnostics(TypedDict, total=False):
+    assigned: list[tuple[str, tuple[int, int] | None, float]]
+    best_per_family: list[tuple[str, tuple[int, int], float]]
+    gaps: list[tuple[str, float]]
 
 
 def _minimum_assignment(cost: np.ndarray) -> tuple[tuple[int, int], ...]:
@@ -74,7 +82,7 @@ def _strengthen_weak_cells(
     if not weak:
         return
     grid = campaign_board_grid(image)
-    sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)
+    sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)  # type: ignore[attr-defined]
     matcher = cv2.BFMatcher()
     cached = getattr(board, "_assignment_features", None)
     if cached is None:
@@ -138,7 +146,7 @@ def assign_families(
     image: np.ndarray,
     board: CampaignBoardDetector,
     families: set[str],
-    diagnostics: dict | None = None,
+    diagnostics: CampaignAssignmentDiagnostics | None = None,
     *,
     count: int | None = None,
     anchors: dict[tuple[int, int], str] | None = None,
@@ -191,7 +199,7 @@ def assign_families(
         blue = np.count_nonzero(
             vivid & (color_hsv[:, :, 0] >= 80) & (color_hsv[:, :, 0] < 140)
         )
-        orange_ratio = orange / max(orange + blue, 1)
+        orange_ratio = int(orange) / max(int(orange + blue), 1)
         radius = 40 if precise_compact else 60
         portrait = image[
             max(0, center.y - radius) : center.y + radius,

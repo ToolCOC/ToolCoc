@@ -17,7 +17,7 @@ from gametool.tatari_assets import TatariReference
 class CampaignCardCache:
     def __init__(self, root: Path, profile: str):
         self.directory = root / hashlib.sha256(profile.encode()).hexdigest()[:16]
-        self.samples: dict[tuple[str, int, Literal["available", "checked"], str], np.ndarray] = {}
+        self.samples: dict[tuple[str, int, str, str], np.ndarray] = {}
         manifest = self.directory / "index.json"
         if not manifest.is_file():
             return

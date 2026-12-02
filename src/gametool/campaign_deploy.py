@@ -82,7 +82,7 @@ class CampaignCardFeatureMatcher:
 
     def __init__(self, board: CampaignBoardDetector):
         self.board = board
-        self.sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)
+        self.sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)  # type: ignore[attr-defined]
         self.matcher = cv2.BFMatcher()
         self.templates: dict[str, list[tuple[TatariReference, np.ndarray]]] = {}
 
@@ -130,9 +130,9 @@ class CampaignCardFeatureMatcher:
                 ranked[family] = (count, tatari)
         if not ranked:
             return None
-        best, second = (
-            sorted(ranked.values(), reverse=True, key=lambda item: item[0]) + [(0, None)]
-        )[:2]
+        ordered = sorted(ranked.values(), reverse=True, key=lambda item: item[0])
+        best = ordered[0]
+        second = ordered[1] if len(ordered) > 1 else (0, None)
         if best[0] >= 18 and best[0] - second[0] >= 6:
             return best[1]
         if (
@@ -174,9 +174,9 @@ def _identify_roster_card(
             ranked[tatari.family] = (score, tatari)
     if not ranked:
         return None
-    best, second = (
-        sorted(ranked.values(), reverse=True, key=lambda item: item[0]) + [(0.0, None)]
-    )[:2]
+    ordered = sorted(ranked.values(), reverse=True, key=lambda item: item[0])
+    best = ordered[0]
+    second = ordered[1] if len(ordered) > 1 else (0.0, None)
     confident_color = best[0] >= 0.5 and best[0] - second[0] >= 0.08
     if confident_color and best[0] >= 0.6:
         return best[1]
