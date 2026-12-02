@@ -61,6 +61,7 @@ class InputController(Protocol):
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None: ...
 
 
+
 @runtime_checkable
 class TextInputController(Protocol):
     def replace_text(self, point: Point, value: str) -> None: ...

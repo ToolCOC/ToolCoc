@@ -1,0 +1,28 @@
+[
+  {
+    "chapter": 35,
+    "stages": [35, 36, 37, 38, 39],
+    "level": "Lv.768",
+    "source_url": "https://critterformations.com/chapter/35/",
+    "board": [
+      [null, null, null, null, null],
+      [null, null, null, null, null],
+      ["Serrabloom", "Stoodbeak", "Rockwu", "Frostique", "Kitjitsu"],
+      ["Clucky", "Charflutter", "Hyphoria", "Cheerspring", "Silversear"],
+      ["Clangnaga", "Seaswirl", "Tideon", "Waveflutter", "Azurion"]
+    ]
+  },
+  {
+    "chapter": 35,
+    "stages": [40],
+    "level": "Lv.768",
+    "source_url": "https://critterformations.com/chapter/35/#stage-35-40",
+    "board": [
+      [null, null, null, null, null],
+      [null, "Voltverine", "Stoodbeak", null, null],
+      [null, "Zapup", "Capywata", "Rockwu", "Blitzmane"],
+      ["Silversear", "Hyphoria", "Frostique", "Cheerspring", null],
+      ["Azurion", "Waveflutter", "Tideon", "Clangnaga", "Zapantler"]
+    ]
+  }
+]

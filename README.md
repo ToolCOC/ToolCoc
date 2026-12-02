@@ -50,7 +50,7 @@ thời điểm game đổi màu.
 
 ## CozyFarm — quét nhà và danh sách UID
 
-Giao diện desktop có tab **Phiêu Lưu Cổ Vật**, **CozyFarm** và **Câu Cá**. Ở tab CozyFarm, mở trang
+Giao diện desktop có tab **Phiêu Lưu Cổ Vật**, **CozyFarm**, **Câu Cá** và **Chiến dịch**. Ở tab CozyFarm, mở trang
 chủ sự kiện rồi bấm **Start**: tool tìm nút có cả biểu tượng lẫn chữ **Hỗ Trợ** ở góc dưới
 phải và bấm vào đó. Khi màn **Yêu Cầu Hỗ Trợ** xuất hiện, tool bấm kính lúp ở mép phải.
 Trong hộp **Tìm Kiếm**, tool nhập UID đầu tiên từ danh sách, bấm kính lúp cạnh ô nhập,
@@ -99,6 +99,130 @@ có cấu hình; lịch chạy không tham gia phiên test. AVD cần hiển th�
 Có thể dùng `uv run gametool diagnose --config config/cozy_farm.yaml --image <ảnh-chụp>`
 để xem điểm nhận diện từ ảnh đã lưu. Trên AVD, thao tác thu nhỏ gửi phím Android
 `KEYCODE_ZOOM_OUT`; nếu game không phản hồi, tool tạm dừng và lưu ảnh để kiểm tra.
+
+## Chiến dịch — thu hồi, bổ sung và xếp đội hình
+
+Mở màn triển khai đội hình Chiến dịch trên LDPlayer như ảnh mẫu, chọn tab **Chiến dịch**
+và bấm **Thu hồi Tatari dư**. Tool kiểm tra độ phân giải 1080×1920, 480 DPI, rồi đối
+chiếu thanh **Đã triển khai** cùng hai nút **Triển Khai Nhanh** và **Tự Động Chiến Đấu**.
+Kết quả hiển thị trong tab và log riêng tại `%LOCALAPPDATA%\GameTool\campaign\output`.
+Nếu không nhận diện được sau 10 giây, tool lưu ảnh `unrecognized_home.png` để hiệu chỉnh.
+Tool đọc mã màn bằng ảnh mẫu và nhận diện chữ số, rồi lấy đội hình tham khảo 5 × 5 từ
+[Critter Formations](https://critterformations.com/chapter/35/).
+Nếu không đọc được mã màn, tool lưu `unknown_stage.png`. Dữ liệu đội hình có
+trong `assets/campaign/formations.json`. Tab nhận diện Tatari trên bàn, click những Tatari ngoài đội hình đề
+xuất khi điểm khớp đủ chắc chắn, rồi đọc lại số lượng đã triển khai. Sau bước thu hồi,
+tool dùng lại đội hình và kết quả quét bàn cờ để tìm Tatari còn thiếu, lọc thẻ theo hệ,
+nhận diện sprite trong thẻ trước khi chọn và bỏ qua màu nền tier. Sau khi chọn, tool đọc
+lại số lượng triển khai; nếu tên trên bàn nhận chắc nhưng khác tên trên thẻ, tool dừng
+và giữ nguyên thẻ để kiểm tra, tránh thu hồi nhầm.
+Sau khi chọn hệ, tool kiểm tra ngay các thẻ đang thấy, rồi cuộn sang phải từng bước khoảng
+một chiều rộng thẻ. Nếu game giữ vị trí cuộn cũ và thẻ vẫn chưa tìm thấy ở mép phải,
+tool mới cuộn ngược sang trái;
+nếu không tìm được mục cần thiết, log ghi tên còn thiếu. Mẫu thẻ đã xác minh được lưu
+trong cache local theo AVD; khi sao hoặc hình Tatari đổi, tool thử lại bằng sprite trong
+assets, kể cả phần thân không bị phụ kiện che mặt, rồi cập nhật cache sau khi chọn thành công.
+Khi đủ số Tatari mà form đề xuất, tool
+tính trước các lượt kéo tới ô trống, xác minh lượt kéo đầu rồi gửi tối đa 7 thao tác liên tục
+trước lần chụp tiếp theo. Lệnh kéo dùng 1200 ms theo thời lượng đã xác minh trên AVD; nếu số lượng hoặc tên quân không
+chắc chắn, tool dừng trước khi kéo tiếp và lưu chẩn đoán. Khi các quân đúng ô, tool
+bấm **Tự Động Chiến Đấu** để lưu đội hình và xác minh màn chiến đấu đã mở. Khi mở tab,
+runtime nạp manifest, đội hình local và mẫu sprite một lần trong nền; các lượt tiếp theo
+dùng lại dữ liệu trong bộ nhớ.
+Tool chỉ thao tác khi thanh **Đã triển khai** hiện trên màn xếp đội hình. Khi gặp nút
+**Trùm!** trên bản đồ, tool bấm nút để mở màn xếp đội hình; khi thấy nút **Tiếp Tục**
+sau trận, tool bấm để trở về bản đồ. Khi đang tự động chiến đấu, tool chỉ chờ. Danh sách thẻ được so sau khi đã hết hiệu ứng đàn hồi ở mép, tránh vuốt
+lặp lại khi không còn thẻ mới.
+Nếu trận thất bại, tool ghi số lần thua theo AVD và mã ải vào `losses.json`, bấm **Thử Lại**
+và áp dụng lại đội hình đề xuất. Tool dừng ở màn thất bại khi cùng một ải đã thua 3 lần;
+khi sang ải mới, số lần thua của ải trước được xóa. Lệnh `bun run test:campaign` theo dõi
+trận sau khi vào Tự Động Chiến Đấu để xử lý luồng này.
+Mỗi lượt thêm giới hạn mặc định 12 thẻ thử và 120 giây; CLI cho phép điều chỉnh bằng
+`--max-deploy-attempts` và `--max-deploy-seconds`. Khi đạt giới hạn, báo cáo giữ danh sách
+còn thiếu để kiểm tra tiếp.
+
+Để thử trực tiếp trên AVD đang hiển thị màn Chiến dịch:
+
+```bash
+bun run test:campaign -- emulator-5554 --dry-run
+bun run test:campaign -- emulator-5554
+```
+
+Nếu đã chọn đủ số quân của form và chỉ cần tiếp tục xếp đội hình, dùng
+`gametool campaign-arrange --serial emulator-5554`. Lệnh này bỏ qua quét thẻ, thu hồi và
+triển khai, rồi tự mở Tự Động Chiến Đấu khi xác minh đội hình xong.
+
+`--dry-run` chỉ in ứng viên và thời gian quét. Lệnh chạy thật click hết ứng viên đủ chắc
+trong từng lượt, chụp ngay sau click rồi đọc lại tới khi số triển khai giảm đúng hoặc hết
+thời gian chờ; nếu còn ứng viên
+thì quét lại với cùng runtime đã nạp. Kết quả và ảnh trước/sau nằm ở
+`output/campaign_e2e/`. Tiến độ và thời gian từng bước hiện ngay trên terminal qua stderr;
+JSON kết quả cuối cùng vẫn nằm ở stdout để có thể chuyển tiếp sang file hoặc công cụ khác.
+Sau khi hết ứng viên thu hồi đủ chắc chắn, lệnh chạy thật tiếp tục thêm Tatari còn thiếu
+và ghi `deployed`, `missing`, `deployment_attempts` trong JSON.
+Mỗi ô quét có `reason` (`empty_slot`, `low_score`, `ambiguous_match`, `recommended` hoặc
+`recall_candidate`) cùng ứng viên và điểm khớp. Khi không có ứng viên chắc chắn, không đọc
+được mã màn hoặc số triển khai sai sau click, tool lưu `diagnosis_*.json` và ảnh cùng tên
+trong đúng thư mục log Chiến dịch. File ghi điểm của ba mốc trang chủ, mẫu mã màn, từng ký tự
+số triển khai và lý do giữ lại từng ô Tatari.
+
+Đội hình được chuẩn hóa thành `CampaignFormation` với lưới 5 × 5 và đường dẫn ảnh Tatari
+cục bộ. `CampaignFormationResolver` thử các nguồn theo thứ tự: bản JSON đóng gói trước,
+sau đó trang Critter Formations nếu màn không có trong bản lưu hoặc nguồn trước gặp lỗi.
+Nguồn mới chỉ cần triển khai `get(chapter, stage)` trả về `CampaignFormation | None` rồi
+thêm vào resolver. Lỗi từng nguồn được giữ trong kết quả tra cứu để hiển thị trong log.
+
+Để nhập mã màn và xem object đội hình được đề xuất, chạy:
+
+```bash
+bun run campaign:positions -- 35-35
+bun run campaign:positions -- 35-35 --json
+bun run campaign:positions
+```
+
+Nếu bỏ mã màn, script sẽ hỏi trên terminal. Mặc định script in bản xem trước dạng mảng
+Python gồm các dict `element`, `families`, `placements`. Runtime Python gọi trực tiếp
+`get_campaign_deployment_groups()` để nhận tuple các `CampaignElementGroup`, không cần
+đọc hoặc parse đầu ra terminal. `--json` chỉ dùng khi muốn truyền kết quả cho tiến trình khác.
+Vị trí dùng tọa độ `hàng-cột`, tính từ góc trên trái, bắt đầu từ `1-1`. Kết quả chia theo
+**hệ → family → Tatari/vị trí**;
+mỗi hệ xuất hiện một lần để có thể chọn bộ lọc hệ, xử lý hết nhóm rồi chuyển sang hệ khác.
+Thứ tự hệ và family theo lần xuất hiện đầu tiên trên bàn. Bản JSON có thêm bậc, đường dẫn
+ảnh và nguồn dữ liệu để các bước tự động hóa tiếp theo sử dụng. Script đọc dữ liệu đội
+hình tham khảo theo mã màn; nó chưa nhận diện từng Tatari đã triển khai từ ảnh chụp màn
+hình.
+
+```python
+from gametool.campaign_formations import get_campaign_deployment_groups
+from gametool.desktop import resource_root
+
+groups = get_campaign_deployment_groups("35-35", resource_root() / "assets")
+for group in groups:
+    for family in group.families:
+        for placement in family.placements:
+            print(group.element, family.family, placement.tatari.name, placement.row, placement.column)
+```
+
+Ảnh Tatari nằm trong `assets/tatari/`, với tên, bậc và đường dẫn tương đối trong
+`manifest.json`. Runtime có thể tra cứu bằng `TatariCatalog`:
+
+```python
+from gametool.desktop import resource_root
+from gametool.tatari_assets import TatariCatalog
+
+catalog = TatariCatalog(resource_root() / "assets")
+reference = catalog.get("Ashlarva", 2)  # Firecoil, bậc 2
+same_name = catalog.find_name("Firecoil")
+all_images = catalog.entries
+```
+
+`reference.image_path` là đường dẫn tuyệt đối đến PNG để nạp bằng OpenCV khi xây dựng bộ
+nhận diện. `get()` trả về `None` nếu nhánh hoặc bậc không có trong manifest.
+`reference.element` lấy từ `assets/tatari/elements.json`, nhận một trong năm giá trị
+`fire`, `water`, `grass`, `rock`, `lightning`. Bảng tĩnh bao phủ 70 dòng tiến hóa và 260 ảnh;
+tra cứu theo tên hoặc nhánh/bậc là tra cứu trong bộ nhớ sau khi nạp catalog. Hai dòng
+Bonobean và Wattail có đủ ảnh T1–T4 trong thư mục asset. Metadata hệ chỉ dùng sau khi đã
+nhận diện được Tatari, chưa tự nhận diện Tatari từ màn hình.
 
 ## Câu Cá — bấm nút vào lượt
 
@@ -165,6 +289,25 @@ PostMessage nếu vùng game còn hợp lệ. Nếu vùng game đổi vị trí,
 ảnh và thao tác đến khi phiên chụp tiếp theo bắt đầu. Ảnh ADB có thể chậm hơn khi căn
 thanh Câu Cá. Sự kiện terminal nằm trong `output/fishing_ldplayer_e2e/`.
 
+Khi chạy Câu Cá, `events.jsonl` trong thư mục output của module ghi nguồn ảnh hiện tại,
+lý do WGC chuyển sang ADB, thời gian lấy frame và việc frame sau click là ảnh mới hay cũ.
+Khi phiên tạm dừng hoặc lỗi, `errors.jsonl` trỏ đến `traces/trace_*/trace.json` và tối đa
+8 ảnh gần nhất. Trace ghi điểm khớp, ngưỡng và lý do từng detector không nhận diện được;
+riêng Câu Cá còn có trạng thái thanh tiến độ, nút kết quả và bộ dự đoán thời điểm click.
+Tab desktop dùng `%LOCALAPPDATA%\GameTool\fishing\output`; lệnh test dùng
+`output/fishing_e2e/` trên Mac hoặc `output/fishing_ldplayer_e2e/` trên Windows.
+
+Có thể chép nguyên thư mục trace từ Windows sang Mac rồi chạy lại phần nhận diện trên
+các ảnh đã lưu bằng cùng phiên bản `config/fishing.yaml` và `assets/fishing/`:
+
+```bash
+uv run gametool diagnose-trace --config config/fishing.yaml --assets assets \
+  --trace /duong/dan/toi/trace_... > output/fishing_e2e/replay.json
+```
+
+Lệnh này phát lại **nhận diện trên từng ảnh** để so điểm và lý do; thử click thật và tốc
+độ lấy ảnh vẫn cần chạy trên Windows.
+
 ## An toàn và hiệu chỉnh
 
 - Một `ClickGate` dùng chung cho các màn hình và popup thông thường, khoảng cách click tối
@@ -212,8 +355,8 @@ rồi mới chạy tiếp. **Apply** hoặc **Start** áp dụng và lưu các g
 và các giới hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại
 `%LOCALAPPDATA%\GameTool\output`.
 Mỗi module lưu sự kiện thường trong `events.jsonl`, còn lỗi, tạm dừng và các lần thử lại
-trong `errors.jsonl`. Thư mục GUI của ba module lần lượt là `output`,
-`cozy_farm/output` và `fishing/output` dưới thư mục dữ liệu GameTool. Nút chung
+trong `errors.jsonl`. Thư mục GUI của bốn module lần lượt là `output`,
+`cozy_farm/output`, `fishing/output` và `campaign/output` dưới thư mục dữ liệu GameTool. Nút chung
 **Mở thư mục log** mở thư mục tương ứng với tab đang chọn. Các script terminal dùng
 thư mục `output/` trong source như chỉ định bởi lệnh chạy.
 **Rút lui khi tỷ lệ** mặc định **Đỏ**: xanh/vàng đánh, đỏ rút. Chọn **Vàng** để rút ở

@@ -1,0 +1,260 @@
+"""Assign the recommended Tatari families to the whole campaign board at once."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from gametool.campaign_recall import CampaignBoardDetector, campaign_board_grid
+
+
+def _minimum_assignment(cost: np.ndarray) -> tuple[tuple[int, int], ...]:
+    """Rectangular Hungarian assignment, with one distinct cell per family."""
+    rows, columns = cost.shape
+    potential_rows = np.zeros(rows + 1)
+    potential_columns = np.zeros(columns + 1)
+    selected = np.zeros(columns + 1, dtype=int)
+    previous = np.zeros(columns + 1, dtype=int)
+    for row in range(1, rows + 1):
+        selected[0] = row
+        column = 0
+        minimum = np.full(columns + 1, np.inf)
+        visited = np.zeros(columns + 1, dtype=bool)
+        while True:
+            visited[column] = True
+            active_row = selected[column]
+            delta = np.inf
+            next_column = 0
+            for candidate in range(1, columns + 1):
+                if visited[candidate]:
+                    continue
+                reduced = (
+                    cost[active_row - 1, candidate - 1]
+                    - potential_rows[active_row]
+                    - potential_columns[candidate]
+                )
+                if reduced < minimum[candidate]:
+                    minimum[candidate] = reduced
+                    previous[candidate] = column
+                if minimum[candidate] < delta:
+                    delta = minimum[candidate]
+                    next_column = candidate
+            for candidate in range(columns + 1):
+                if visited[candidate]:
+                    potential_rows[selected[candidate]] += delta
+                    potential_columns[candidate] -= delta
+                else:
+                    minimum[candidate] -= delta
+            column = next_column
+            if selected[column] == 0:
+                break
+        while True:
+            next_column = previous[column]
+            selected[column] = selected[next_column]
+            column = next_column
+            if column == 0:
+                break
+    return tuple((selected[column] - 1, column - 1) for column in range(1, columns + 1) if selected[column])
+
+
+def _strengthen_weak_cells(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    names: list[str],
+    positions: list[tuple[int, int]],
+    matrix: np.ndarray,
+    assignment: tuple[tuple[int, int], ...],
+    precise_compact: bool,
+) -> None:
+    weak = {
+        row if precise_compact else column
+        for row, column in assignment
+        if column < len(positions) and matrix[row, column] < 0.55
+    }
+    if not weak:
+        return
+    grid = campaign_board_grid(image)
+    sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)
+    matcher = cv2.BFMatcher()
+    cached = getattr(board, "_assignment_features", None)
+    if cached is None:
+        cached = {}
+        board._assignment_features = cached
+    unseen = set(names) - cached.keys()
+    if unseen:
+        for family in unseen:
+            cached[family] = []
+        seen: set[str] = set()
+        for tatari, _, _, _, _ in board.templates:
+            family = tatari.family.casefold()
+            if family not in unseen or tatari.name in seen:
+                continue
+            seen.add(tatari.name)
+            sprite = cv2.imread(str(tatari.image_path), cv2.IMREAD_UNCHANGED)
+            if sprite is None or sprite.shape[2] != 4:
+                continue
+            color = cv2.resize(sprite[:, :, :3], (280, 260))
+            mask = np.uint8(cv2.resize(sprite[:, :, 3], (280, 260)) > 128) * 255
+            _, descriptors = sift.detectAndCompute(color, mask)
+            if descriptors is not None and len(descriptors) >= 2:
+                cached[family].append(descriptors)
+    for column in (range(len(positions)) if precise_compact else weak):
+        row, cell = positions[column]
+        center = grid.center(row, cell)
+        if precise_compact and row == 1 and board._badge_pixels(image, center) == 0:
+            continue
+        center_x, center_y = center.x, center.y
+        portrait = (
+            image[center_y - 24 : center_y + 24, center_x - 24 : center_x + 24]
+            if precise_compact
+            else image[center_y - 35 : center_y + 31, center_x - 34 : center_x + 36]
+        )
+        _, observed = sift.detectAndCompute(cv2.resize(portrait, (280, 260)), None)
+        if observed is None or len(observed) < (10 if precise_compact else 2):
+            continue
+        for index in (weak if precise_compact else range(len(names))):
+            family = names[index]
+            good = 0
+            for descriptors in cached.get(family, ()):
+                pairs = matcher.knnMatch(descriptors, observed, k=2)
+                good = max(
+                    good,
+                    (len({first.trainIdx for first, second in pairs
+                          if first.distance < 0.75 * second.distance})
+                     if precise_compact else
+                     sum(first.distance < 0.75 * second.distance
+                         for first, second in pairs)),
+                )
+            if good >= 12:
+                if precise_compact:
+                    matrix[index, column] = max(
+                        matrix[index, column], 0.25 + 0.02 * min(good, 20)
+                    )
+                else:
+                    matrix[index, column] += 0.01 * min(good, 40)
+
+
+def assign_families(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    families: set[str],
+    diagnostics: dict | None = None,
+    *,
+    count: int | None = None,
+    anchors: dict[tuple[int, int], str] | None = None,
+) -> dict[tuple[int, int], str] | None:
+    """Use global uniqueness to resolve overlapping sprites and tier variants."""
+    if image.shape[:2] != (960, 540) or not 1 <= len(families) <= 15:
+        return None
+    names = sorted(family.casefold() for family in families)
+    grid = campaign_board_grid(image)
+    count = len(names) if count is None else count
+    precise_compact = grid.compact and count == len(names)
+    if not 1 <= count <= len(names):
+        return None
+    anchors = anchors or {}
+    if (
+        len(set(anchors.values())) != len(anchors)
+        or not set(anchors.values()) <= set(names)
+        or any(not (1 <= row <= 5 and 1 <= column <= 5) for row, column in anchors)
+    ):
+        return None
+    occupied = [
+        (row, column)
+        for row in range(1, 6)
+        for column in range(1, 6)
+        if board._badge_pixels(image, grid.center(row, column)) >= 50
+    ]
+    if len(occupied) > count + 2 or (
+        len(occupied) < count - 2 and len(anchors) < count - 3
+    ):
+        return None
+    positions = (
+        occupied
+        if len(occupied) == count and all(position in occupied for position in anchors)
+        else [(row, column) for row in range(1, 6) for column in range(1, 6)]
+    )
+    matrix = np.zeros((len(names), len(positions) + len(names) - count), dtype=float)
+    if count < len(names):
+        matrix[:, len(positions) :] = 10
+    index = {name: row for row, name in enumerate(names)}
+    for column, (row, cell) in enumerate(positions):
+        center = grid.center(row, cell)
+        badge_pixels = board._badge_pixels(image, center)
+        if precise_compact and row == 1 and badge_pixels == 0 and (row, cell) not in anchors:
+            matrix[:, column] = -10
+            continue
+        color_crop = image[center.y - 35 : center.y + 35, center.x - 30 : center.x + 30]
+        color_hsv = cv2.cvtColor(color_crop, cv2.COLOR_BGR2HSV)
+        vivid = (color_hsv[:, :, 1] > 70) & (color_hsv[:, :, 2] > 80)
+        orange = np.count_nonzero(vivid & (color_hsv[:, :, 0] < 25))
+        blue = np.count_nonzero(
+            vivid & (color_hsv[:, :, 0] >= 80) & (color_hsv[:, :, 0] < 140)
+        )
+        orange_ratio = orange / max(orange + blue, 1)
+        radius = 40 if precise_compact else 60
+        portrait = image[
+            max(0, center.y - radius) : center.y + radius,
+            max(0, center.x - radius) : center.x + radius,
+        ]
+        for tatari, _, color, mask, _ in board.templates:
+            family = tatari.family.casefold()
+            if family not in index or any(
+                size > limit for size, limit in zip(color.shape[:2], portrait.shape[:2])
+            ):
+                continue
+            response = cv2.matchTemplate(portrait, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+            score = float(np.nanmax(np.nan_to_num(response, nan=-1.0, posinf=-1.0, neginf=-1.0)))
+            if orange + blue >= 100:
+                score -= 0.25 * abs(
+                    orange_ratio - board.color_ratios[tatari.name.casefold()]
+                )
+            matrix[index[family], column] = max(matrix[index[family], column], score)
+        if (row, cell) not in occupied:
+            matrix[:, column] -= 0.25
+    for position, family in anchors.items():
+        row = index[family]
+        column = positions.index(position)
+        score = matrix[row, column]
+        matrix[:, column] = -10
+        matrix[row, :] = -10
+        matrix[row, column] = max(score, 0.5)
+    assignment = _minimum_assignment(-matrix)
+    _strengthen_weak_cells(image, board, names, positions, matrix, assignment, precise_compact)
+    assignment = _minimum_assignment(-matrix)
+    if len(assignment) != len(names):
+        return None
+    if diagnostics is not None:
+        diagnostics["assigned"] = [
+            (names[row], positions[column] if column < len(positions) else None,
+             round(float(matrix[row, column]), 3))
+            for row, column in assignment
+        ]
+        diagnostics["best_per_family"] = [
+            (name, positions[int(np.argmax(matrix[row, :len(positions)]))],
+             round(float(np.max(matrix[row, :len(positions)])), 3))
+            for row, name in enumerate(names)
+        ]
+    if any(matrix[row, column] < 0.26 for row, column in assignment if column < len(positions)):
+        return None
+    best_score = sum(matrix[row, column] for row, column in assignment)
+    gaps: list[tuple[str, float]] = []
+    for row, column in assignment:
+        if column >= len(positions):
+            continue
+        if anchors.get(positions[column]) == names[row]:
+            continue
+        alternative = matrix.copy()
+        alternative[row, column] = -10
+        second = _minimum_assignment(-alternative)
+        gaps.append(
+            (
+                names[row],
+                float(best_score - sum(matrix[a, b] for a, b in second)),
+            )
+        )
+    if diagnostics is not None:
+        diagnostics["gaps"] = sorted((name, round(gap, 3)) for name, gap in gaps)
+    if any(gap < 0.02 for _, gap in gaps):
+        return None
+    return {positions[column]: names[row] for row, column in assignment if column < len(positions)}

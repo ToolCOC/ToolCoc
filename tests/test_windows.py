@@ -341,6 +341,7 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     assert first is not None and first.image[100, 100, 0] == 42
     assert elapsed < 0.5
     assert source.last_backend == "adb"
+    assert source.last_capture_reason == "wgc_timeout"
     assert fallback.started
 
     capture.handlers["on_frame_arrived"](
@@ -350,6 +351,7 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     assert second is not None and second.image[100, 100, 0] == 17
     assert second.index == 2
     assert source.last_backend == "wgc"
+    assert source.last_capture_reason == "wgc_frame"
     source.stop()
     assert fallback.stopped
 
@@ -384,6 +386,7 @@ def test_wgc_uses_adb_when_window_viewport_changes(monkeypatch):
 
     assert frame is not None and frame.image[100, 100, 0] == 42
     assert source.last_backend == "adb"
+    assert source.last_capture_reason == "window_mismatch"
     source.stop()
 
 
@@ -540,6 +543,58 @@ def test_cli_window_capture_waits_for_first_frame(tmp_path: Path, monkeypatch):
     assert output.exists()
     assert sources[0].stopped
     assert isinstance(sources[0].fallback, AdbFrameSource)
+
+
+def test_cli_fishing_run_logs_wgc_backend_in_module_output(tmp_path: Path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+
+    class Source:
+        last_backend = "wgc"
+        last_capture_reason = "wgc_frame"
+
+        def __init__(self, selected, locator, fallback):
+            self.fallback = fallback
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.zeros((960, 540, 3), np.uint8), 1.0, 1)
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr("gametool.cli.AdbClient", lambda path, serial: SimpleNamespace())
+    monkeypatch.setattr(
+        "gametool.cli.locate_viewport", lambda title: Viewport(2, "", 0, 0, 540, 960)
+    )
+    monkeypatch.setattr("gametool.cli.WgcSource", Source)
+    output = tmp_path / "fishing" / "output"
+
+    result = main(
+        [
+            "run",
+            "--config",
+            str(root / "config/fishing.yaml"),
+            "--assets",
+            str(root / "assets"),
+            "--backend",
+            "wgc",
+            "--adb",
+            "adb",
+            "--serial",
+            "emulator-5554",
+            "--max-frames",
+            "1",
+            "--output",
+            str(output),
+        ]
+    )
+
+    assert result == 0
+    events = (output / "events.jsonl").read_text(encoding="utf-8")
+    assert '"kind": "backend_changed"' in events
+    assert '"backend": "wgc"' in events
 
 
 def test_postmessage_maps_normalized_tap_to_child_client_coordinates():

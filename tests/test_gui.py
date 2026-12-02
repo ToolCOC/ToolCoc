@@ -16,6 +16,31 @@ from gametool.desktop import DesktopControl, DesktopSettings, load_settings
 from gametool.gui import GameToolWindow
 
 
+def test_fishing_capture_diagnostic_appears_in_module_log():
+    window = object.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.messages.put(
+        {
+            "event": "capture_diagnostic",
+            "kind": "backend_changed",
+            "previous": "wgc",
+            "backend": "adb",
+            "reason": "wgc_timeout",
+            "frame_index": 12,
+            "capture_ms": 3400.0,
+        }
+    )
+    logs = []
+    window.append_log = lambda title, detail, module=None: logs.append((title, detail, module))
+    window._apply_update = lambda: None
+    window._tick_cozy_schedule = lambda: None
+    window.root = SimpleNamespace(after=lambda *args: None)
+
+    window.poll()
+
+    assert logs == [("Nguồn ảnh", "wgc → adb · wgc_timeout · frame 12 · 3400.0 ms", "fishing")]
+
+
 def test_clear_logs_button_clears_visible_rows_and_saved_capture(tmp_path: Path, monkeypatch):
     output = tmp_path / "output"
     output.mkdir()
@@ -57,6 +82,7 @@ def test_clear_logs_button_clears_visible_rows_and_saved_capture(tmp_path: Path,
         ("run_worker", "output"),
         ("run_cozy_worker", "cozy_farm/output"),
         ("run_fishing_worker", "fishing/output"),
+        ("run_campaign_worker", "campaign/output"),
     ],
 )
 def test_module_worker_error_is_saved_separately(
@@ -79,6 +105,104 @@ def test_module_worker_error_is_saved_separately(
     assert not (output / "events.jsonl").exists()
 
 
+def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeypatch):
+    from gametool.campaign import CampaignHomeDetector, CampaignStageReader
+    from gametool.campaign_formations import resolve_campaign_positions
+
+    reference = Path(__file__).resolve().parents[1] / "assets/campaign/home_reference.png"
+    assets = reference.parent.parent
+    image = cv2.imread(str(reference))
+    assert image is not None
+    frame = Frame(cv2.resize(image, (540, 960)), 0.0, 1)
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            self.stopped = False
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return frame
+
+        def stop(self):
+            self.stopped = True
+
+    source = Source(None)
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
+    arrangement_calls = []
+    monkeypatch.setattr(
+        "gametool.gui.arrange_formation",
+        lambda *args, **kwargs: (
+            arrangement_calls.append(True)
+            or SimpleNamespace(
+                frame=frame,
+                planned=(),
+                sent=(),
+                verified=False,
+                reason="board_unverified",
+                unresolved=("Clucky",),
+            )
+        ),
+    )
+    runtime = SimpleNamespace(
+        home=CampaignHomeDetector(reference),
+        stage=CampaignStageReader(assets),
+        board=SimpleNamespace(rank_slots=lambda image, recommended, previous=None: ()),
+        count=SimpleNamespace(read=lambda image: 15),
+        formation=lambda stage: resolve_campaign_positions(stage, assets),
+        save_diagnosis=lambda output, image, reason, slots=None, recommended=None: (
+            tmp_path / "campaign/output/diagnosis.json"
+        ),
+    )
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda asset_root: SimpleNamespace(get=lambda: runtime),
+    )
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+
+    window.run_campaign_worker()
+
+    events = list(window.messages.queue)
+    assert [event["event"] for event in events] == [
+        "device",
+        "campaign_home",
+        "campaign_formation",
+        "campaign_recall",
+        "campaign_arrange_progress",
+        "campaign_arrange",
+        "worker_done",
+    ]
+    assert arrangement_calls == [True]
+    assert events[5]["reason"] == "board_unverified"
+    assert events[1]["score"] > 0.9
+    assert events[2]["chapter"] == 35
+    assert events[2]["stage"] == 35
+    assert events[2]["board"][2][0] == "Serrabloom T3"
+    assert events[3]["recalled"] == []
+    assert events[3]["verified"] is True
+    assert events[3]["diagnosis"].endswith("diagnosis.json")
+    assert source.stopped
+    assert (tmp_path / "campaign/output/events.jsonl").exists()
+
+
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
@@ -91,7 +215,9 @@ def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monk
     root.withdraw()
     try:
         window = GameToolWindow(root)
-        for index, directory in enumerate(("output", "cozy_farm/output", "fishing/output")):
+        for index, directory in enumerate(
+            ("output", "cozy_farm/output", "fishing/output", "campaign/output")
+        ):
             window.notebook.select(window.notebook.tabs()[index])
             window.open_logs_button.invoke()
             assert (tmp_path / directory).is_dir()
@@ -233,11 +359,14 @@ def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):
         assert window.update_button.winfo_width() > 1
         assert window.update_progress.winfo_height() > 1
         labels = [window.notebook.tab(tab, "text") for tab in window.notebook.tabs()]
-        assert labels == ["Phiêu Lưu Cổ Vật", "CozyFarm", "Câu Cá"]
+        assert labels == ["Phiêu Lưu Cổ Vật", "CozyFarm", "Câu Cá", "Chiến dịch"]
         assert window.standard_label.cget("text") == "LDPlayer · 1080 × 1920 · 480 DPI"
         assert window.cozy_start_button.cget("text") == "Start"
         assert window.cozy_save_button.cget("text") == "Lưu cấu hình"
         assert window.cozy_stop_button.instate(["disabled"])
+        assert window.campaign_start_button.cget("text") == "Hoàn thiện đội hình"
+        assert window.campaign_stop_button.instate(["disabled"])
+        assert window.campaign_stage_var.get() == "Đội hình đề xuất: chưa đọc mã màn"
         assert window.cozy_uid_text.get("1.0", "end").strip() == "33212285,30623618,12200354"
         assert window.cozy_growth_var.get() == "220"
         assert window.cozy_schedule_var.get() is False

@@ -1,0 +1,344 @@
+from collections import deque
+from dataclasses import replace
+from itertools import permutations
+from math import hypot
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from gametool import campaign_arrange
+from gametool.campaign_arrange import plan_empty_moves, plan_swaps
+from gametool.campaign_formations import BundledFormationProvider, FormationLookup
+from gametool.campaign_recall import CampaignBoardGrid, CampaignSlot, DeployedTatari
+from gametool.core import Frame, Point, Rect
+from gametool.tatari_assets import TatariCatalog
+
+
+def _minimum_swaps(start: tuple[str | None, ...], target: tuple[str | None, ...]) -> int:
+    goal = tuple((index, name) for index, name in enumerate(target) if name is not None)
+    pending = deque([(start, 0)])
+    seen = {start}
+    while pending:
+        state, distance = pending.popleft()
+        if all(state[index] == name for index, name in goal):
+            return distance
+        for left in range(len(state)):
+            for right in range(left + 1, len(state)):
+                changed = list(state)
+                changed[left], changed[right] = changed[right], changed[left]
+                next_state = tuple(changed)
+                if next_state not in seen:
+                    seen.add(next_state)
+                    pending.append((next_state, distance + 1))
+    raise AssertionError("No swap sequence reaches the target")
+
+
+def test_campaign_swap_planner_uses_two_drags_for_three_unit_cycle():
+    current = {(3, 1): "B", (3, 2): "C", (3, 3): "A"}
+    targets = {"A": (3, 1), "B": (3, 2), "C": (3, 3)}
+
+    swaps = plan_swaps(current, targets)
+
+    assert len(swaps) == 2
+    assert swaps[0].displaced is not None
+    assert swaps[0].source != swaps[0].target
+
+
+def test_campaign_swap_planner_resolves_empty_target_chain():
+    current = {(3, 1): "A", (3, 2): "B"}
+    targets = {"A": (3, 2), "B": (3, 3)}
+
+    swaps = plan_swaps(current, targets)
+
+    assert len(swaps) == 2
+    assert swaps[0].displaced is not None
+    assert swaps[1].displaced is None
+
+
+def test_campaign_swap_planner_is_minimal_for_small_boards():
+    positions = ((3, 1), (3, 2), (3, 3), (3, 4))
+    target = ("A", "B", "C", None)
+    targets = {name: positions[index] for index, name in enumerate(target) if name is not None}
+    for start in permutations(target):
+        current = {positions[index]: name for index, name in enumerate(start) if name is not None}
+        state = dict(current)
+        swaps = plan_swaps(current, targets)
+        for swap in swaps:
+            assert state[swap.source] == swap.name
+            assert state.get(swap.target) == swap.displaced
+            state[swap.target] = state.pop(swap.source)
+            if swap.displaced is not None:
+                state[swap.source] = swap.displaced
+        assert all(state[position] == name for name, position in targets.items())
+        assert len(swaps) == _minimum_swaps(start, target)
+
+
+def test_campaign_swap_planner_rejects_invalid_inventory():
+    assert plan_swaps({(3, 1): "A"}, {"A": (3, 1)}) == ()
+    with pytest.raises(ValueError):
+        plan_swaps({(3, 1): "A", (3, 2): "A"}, {"A": (3, 1)})
+    with pytest.raises(ValueError):
+        plan_swaps({(3, 1): "A"}, {"B": (3, 1)})
+
+
+def test_campaign_empty_planner_never_drops_on_an_occupied_cell():
+    current = {(3, 1): "B", (3, 2): "C", (3, 3): "A"}
+    targets = {"A": (3, 1), "B": (3, 2), "C": (3, 3)}
+    moves = plan_empty_moves(current, targets)
+    state = dict(current)
+    for move in moves:
+        assert state[move.source] == move.name
+        assert move.target not in state
+        state[move.target] = state.pop(move.source)
+        assert move.displaced is None
+    assert all(state[position] == name for name, position in targets.items())
+
+
+def test_campaign_empty_planner_routes_short_compact_drag_through_buffer():
+    moves = plan_empty_moves(
+        {(1, 4): "punchimp"},
+        {"punchimp": (2, 2)},
+        grid=CampaignBoardGrid(True),
+    )
+
+    assert len(moves) == 2
+    assert moves[0].source == (1, 4)
+    assert moves[-1].target == (2, 2)
+    assert all(
+        hypot(
+            CampaignBoardGrid(True).center(*move.source).x - CampaignBoardGrid(True).center(*move.target).x,
+            CampaignBoardGrid(True).center(*move.source).y - CampaignBoardGrid(True).center(*move.target).y,
+        )
+        >= 110
+        for move in moves
+    )
+
+
+def test_campaign_predicted_batch_is_valid_without_intermediate_captures():
+    current = {(3, 1): "B", (3, 2): "C", (3, 3): "A"}
+    targets = {"A": (3, 1), "B": (3, 2), "C": (3, 3)}
+    batch = plan_empty_moves(current, targets)[:7]
+    assert batch
+    state = current.copy()
+    for move in batch:
+        assert state[move.source] == move.name
+        assert move.target not in state
+        state[move.target] = state.pop(move.source)
+
+
+def _arrangement_game(count: int = 15, fail_first_drag: bool = False, variant: bool = False):
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    catalog = TatariCatalog(assets)
+    formation = BundledFormationProvider(assets, catalog).get(35, 35)
+    assert formation is not None
+    lookup = FormationLookup(formation, "test", ())
+    references = {
+        placement.tatari.name: (
+            catalog.get(placement.tatari.family, 1) if variant else placement.tatari
+        )
+        for placement in lookup.positions
+    }
+    assert all(reference is not None for reference in references.values())
+    current = {
+        (placement.row, placement.column): placement.tatari.name for placement in lookup.positions
+    }
+    positions = list(current)[:3]
+    current[positions[0]], current[positions[1]], current[positions[2]] = (
+        current[positions[2]],
+        current[positions[0]],
+        current[positions[1]],
+    )
+    frame = Frame(np.zeros((960, 540, 3), np.uint8), 0, 1)
+
+    class Board:
+        scans = 0
+
+        def rank_slots(self, image, recommended):
+            self.scans += 1
+            return tuple(
+                self.identify_slot(image, row, column, "")
+                for row in range(1, 6)
+                for column in range(1, 6)
+            )
+
+        def identify_slot(self, image, row, column, element):
+            name = current.get((row, column))
+            if name is None:
+                return CampaignSlot(row, column, (), 0)
+            return CampaignSlot(
+                row, column, (DeployedTatari(references[name], 0.9, Rect(0, 0, 20, 20)),), 100
+            )
+
+    class Source:
+        captures = 0
+
+        def latest(self):
+            self.captures += 1
+            return Frame(frame.image, self.captures, self.captures + 1)
+
+    class Controller:
+        drags: list[tuple[Point, Point]]
+
+        def __init__(self):
+            self.drags = []
+
+        def swipe(self, start, end, duration_ms):
+            self.drags.append((start, end))
+            if fail_first_drag and len(self.drags) <= 2:
+                return
+            source = (round((start.y - 244) / 58) + 1, round((start.x - 150) / 60) + 1)
+            target = (round((end.y - 244) / 58) + 1, round((end.x - 150) / 60) + 1)
+            if source not in current:
+                return
+            displaced = current.get(target)
+            current[target] = current.pop(source)
+            if displaced is not None:
+                current[source] = displaced
+
+    return lookup, frame, Board(), Source(), Controller(), current, count
+
+
+def test_campaign_arrangement_requires_complete_confident_inventory():
+    lookup, frame, board, source, controller, _, _ = _arrangement_game()
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: 12
+    )
+    assert outcome.reason == "incomplete"
+    assert controller.drags == []
+    assert source.captures == 0
+
+
+def test_campaign_battle_waits_for_deployment_bar_to_disappear(monkeypatch):
+    bar = np.ones((960, 540, 3), np.uint8)
+    battle = np.zeros((960, 540, 3), np.uint8)
+    frames = iter((Frame(bar, 1, 1), Frame(bar, 2, 2), Frame(battle, 3, 3)))
+    taps = []
+    monkeypatch.setattr(campaign_arrange.time, "sleep", lambda _: None)
+
+    outcome = campaign_arrange.start_auto_battle(
+        SimpleNamespace(latest=lambda: next(frames)),
+        SimpleNamespace(tap=lambda point: taps.append(point)),
+        lambda image: bool(image[0, 0, 0]),
+    )
+
+    assert outcome.started
+    assert outcome.frame.image is battle
+    assert taps == [Point(425, 900)]
+
+
+def test_campaign_arrangement_sends_independent_batches_then_verifies():
+    lookup, frame, board, source, controller, current, count = _arrangement_game()
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: count
+    )
+    assert outcome.reason == "complete"
+    assert outcome.verified
+    assert len(outcome.planned) == len(controller.drags)
+    assert source.captures < len(controller.drags)
+    assert board.scans == source.captures + 1
+    assert all(
+        current[(placement.row, placement.column)] == placement.tatari.name
+        for placement in lookup.positions
+    )
+
+
+def test_campaign_arrangement_places_other_tiers_by_family():
+    lookup, frame, board, source, controller, current, count = _arrangement_game(variant=True)
+
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: count
+    )
+
+    assert outcome.verified
+    assert len(controller.drags) >= 2
+    assert all(
+        current[(placement.row, placement.column)] == placement.tatari.name
+        for placement in lookup.positions
+    )
+
+
+def test_campaign_arrangement_stops_after_a_missed_calibration_drag():
+    lookup, frame, board, source, controller, _, count = _arrangement_game(fail_first_drag=True)
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: count
+    )
+    assert outcome.reason == "drag_missed"
+    assert len(controller.drags) == 1
+    assert source.captures == 1
+
+
+def test_campaign_arrangement_accepts_fourteen_recommended_tatari():
+    lookup, frame, board, source, controller, current, _ = _arrangement_game()
+    assert lookup.formation is not None
+    removed = lookup.positions[-1]
+    cells = [list(row) for row in lookup.formation.board]
+    cells[removed.row - 1][removed.column - 1] = None
+    formation = replace(
+        lookup.formation, board=tuple(tuple(row) for row in cells)
+    )
+    lookup = FormationLookup(formation, "test", ())
+    current.pop((removed.row, removed.column))
+
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: 14
+    )
+
+    assert outcome.verified
+    assert len(current) == 14
+    assert all(
+        current[(placement.row, placement.column)] == placement.tatari.name
+        for placement in lookup.positions
+    )
+
+
+def test_campaign_arrangement_waits_for_visible_deployment_bar():
+    lookup, frame, board, source, controller, _, _ = _arrangement_game()
+
+    outcome = campaign_arrange.arrange_formation(
+        frame,
+        lookup,
+        source,
+        controller,
+        board,
+        lambda image: 15,
+        can_act=lambda image: False,
+    )
+
+    assert outcome.reason == "screen_unavailable"
+    assert controller.drags == []
+    assert source.captures == 0
+
+
+def test_campaign_arrangement_rejects_missing_identity_without_drag():
+    lookup, frame, board, source, controller, current, count = _arrangement_game()
+    current.pop(next(iter(current)))
+
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: count
+    )
+
+    assert outcome.reason == "board_unverified"
+    assert controller.drags == []
+    assert source.captures == 0
+
+
+def test_campaign_arrangement_reports_persistent_mismatch():
+    lookup, frame, board, source, controller, _, count = _arrangement_game()
+    original_drag = controller.swipe
+
+    def lose_second_drag(start, end, duration_ms):
+        if controller.drags:
+            controller.drags.append((start, end))
+        else:
+            original_drag(start, end, duration_ms)
+
+    controller.swipe = lose_second_drag
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, source, controller, board, lambda image: count, max_batches=2
+    )
+
+    assert outcome.reason == "drag_missed"
+    assert len(controller.drags) >= 2
+    assert source.captures == 2

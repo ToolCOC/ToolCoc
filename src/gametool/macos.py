@@ -63,6 +63,7 @@ class MacFrameSource(AdbFrameSource):
         window_locator: Callable[[], Rect] = locate_mac_emulator,
     ):
         super().__init__(adb)
+        self.last_backend = "mac"
         if capture is None:
             mss_module: Any = import_module("mss")
             capture = mss_module.MSS()

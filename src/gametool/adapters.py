@@ -69,6 +69,11 @@ class AdbClient:
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int) -> None:
         self._run(["shell", "input", "swipe", str(x1), str(y1), str(x2), str(y2), str(duration_ms)])
 
+    def drag(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int) -> None:
+        self._run(
+            ["shell", "input", "touchscreen", "draganddrop", str(x1), str(y1), str(x2), str(y2), str(duration_ms)]
+        )
+
     def zoom_out(self) -> None:
         self._run(["shell", "input", "keyevent", "KEYCODE_ZOOM_OUT"])
 
@@ -76,6 +81,7 @@ class AdbClient:
 class AdbFrameSource:
     def __init__(self, adb: AdbClient, normalizer: FrameNormalizer | None = None):
         self.adb = adb
+        self.last_backend = "adb"
         self.normalizer = normalizer or FrameNormalizer()
         self.raw_width = 0
         self.raw_height = 0
@@ -142,6 +148,10 @@ class AdbInput:
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
         a, b = self._map(start), self._map(end)
         self.adb.swipe(a.x, a.y, b.x, b.y, duration_ms)
+
+    def drag(self, start: Point, end: Point, duration_ms: int) -> None:
+        a, b = self._map(start), self._map(end)
+        self.adb.drag(a.x, a.y, b.x, b.y, duration_ms)
 
 
 class FileSource:

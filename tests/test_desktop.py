@@ -378,13 +378,19 @@ def test_wait_for_start_saves_frame_when_home_never_appears(tmp_path: Path, monk
         def __init__(self):
             self.screens = {"init": {"detectors": [Detector()]}}
 
-    ticks = iter([0.0, 31.0])
+    ticks = iter([0.0, 31.0, 31.0, 31.0])
     monkeypatch.setattr("gametool.desktop.time.monotonic", lambda: next(ticks))
 
     with pytest.raises(RuntimeError, match="start timeout frame"):
         wait_for_start(Source(), Runner, DesktopControl(), verify_resolution=False, output=tmp_path)
 
     assert len(list(tmp_path.glob("start_timeout_*.png"))) == 1
+    traces = list((tmp_path / "traces").glob("*/trace.json"))
+    assert len(traces) == 1
+    report = json.loads(traces[0].read_text(encoding="utf-8"))
+    assert report["detection"]["screens"]["init"][0]["error"] == (
+        "AttributeError: 'Detector' object has no attribute 'explain'"
+    )
 
 
 def test_run_session_waits_for_fresh_frame_without_replaying_old_one(tmp_path: Path):
@@ -433,6 +439,57 @@ def test_run_session_waits_for_fresh_frame_without_replaying_old_one(tmp_path: P
     assert result == "finished"
     assert runner.seen == [1, 2]
     assert source.stopped
+
+
+def test_run_session_logs_backend_switch_and_stale_frame_after_click(tmp_path: Path):
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        last_backend = "wgc"
+        last_capture_reason = "wgc_frame"
+
+        def __init__(self):
+            self.calls = 0
+
+        def start(self):
+            pass
+
+        def latest(self):
+            self.calls += 1
+            if self.calls == 2:
+                self.last_backend = "adb"
+                self.last_capture_reason = "wgc_timeout"
+            return Frame(np.zeros((960, 540, 3), np.uint8), 1.0, self.calls)
+
+        def stop(self):
+            pass
+
+    class Runner:
+        def __init__(self):
+            self.events = []
+            self.paused_reason = None
+            self.finished = False
+            self.finished_reason = "done"
+
+        def process(self, frame):
+            if frame.index == 1:
+                self.events.append({"event": "click", "screen": "init"})
+            else:
+                self.finished = True
+
+    emitted = []
+    assert (
+        run_session(Source(), Runner, DesktopControl(), emitted.append, tmp_path, 480) == "finished"
+    )
+
+    diagnostics = [event for event in emitted if event["event"] == "capture_diagnostic"]
+    assert [(event["kind"], event["backend"]) for event in diagnostics] == [
+        ("backend_changed", "wgc"),
+        ("backend_changed", "adb"),
+        ("post_click_stale", "adb"),
+    ]
+    assert diagnostics[1]["reason"] == "wgc_timeout"
+    assert all(event["frame_index"] in (1, 2) for event in diagnostics)
 
 
 def test_wrong_resolution_stops_before_runner_is_created(tmp_path: Path):
@@ -686,6 +743,12 @@ def test_paused_session_saves_failure_only_in_errors_log(tmp_path: Path):
     assert errors[0]["event"] == "pause"
     assert errors[0]["reason"] == "stuck"
     assert Path(errors[0]["frame"]).exists()
+    trace = Path(errors[0]["trace"])
+    assert trace.parent == tmp_path / "traces"
+    report = json.loads((trace / "trace.json").read_text(encoding="utf-8"))
+    assert report["reason"] == "stuck"
+    assert report["frames"][0]["index"] == 1
+    assert (trace / report["frames"][0]["image"]).exists()
     assert not (tmp_path / "events.jsonl").exists()
 
 

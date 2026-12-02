@@ -5,6 +5,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -12,8 +13,26 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, Literal, cast
 
+import cv2
+
 from gametool import __version__
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
+from gametool.campaign_arrange import arrange_formation, start_auto_battle
+from gametool.campaign_board_memory import (
+    infer_inventory_from_board_memory,
+    load_board_memory,
+    rank_from_board_memory,
+    save_board_memory,
+)
+from gametool.campaign_card_cache import CampaignCardCache
+from gametool.campaign_deploy import deploy_missing
+from gametool.campaign_recall import (
+    confirm_recall_count,
+    recall_slot_reason,
+    select_recall_candidates,
+)
+from gametool.campaign_retry import CampaignLossTracker, retry_if_defeated
+from gametool.campaign_runtime import CampaignRuntimeCache
 from gametool.common_vision import make_close_button_detector
 from gametool.config import compile_flow, load_flow
 from gametool.core import InputController, Rect
@@ -37,6 +56,8 @@ from gametool.cozy_farm_vision import (
 from gametool.desktop import (
     DesktopControl,
     StopAwareInput,
+    check_density,
+    check_resolution,
     clear_output,
     data_root,
     discover_ldplayer,
@@ -81,6 +102,9 @@ class GameToolWindow:
             retreat_at=settings.retreat_at,
         )
         self.cozy_control = DesktopControl()
+        self.campaign_control = DesktopControl()
+        self.campaign_runtime_cache = CampaignRuntimeCache(resource_root() / "assets")
+        self._campaign_warm_started = False
         fishing_settings = load_settings(
             data_root() / "fishing/settings.json", default_interval_ms=150
         )
@@ -106,7 +130,7 @@ class GameToolWindow:
         self._last_cozy_schedule_slot = load_last_utc_slot(
             data_root() / "cozy_farm/schedule_state.json"
         )
-        self.active_module: Literal["artifact_adventure", "cozy_farm", "fishing"] = (
+        self.active_module: Literal["artifact_adventure", "cozy_farm", "fishing", "campaign"] = (
             "artifact_adventure"
         )
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
@@ -135,9 +159,12 @@ class GameToolWindow:
         adventure_tab = ttk.Frame(self.notebook, padding=8)
         cozy_tab = ttk.Frame(self.notebook, padding=8)
         fishing_tab = ttk.Frame(self.notebook, padding=8)
+        campaign_tab = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(adventure_tab, text="Phiêu Lưu Cổ Vật")
         self.notebook.add(cozy_tab, text="CozyFarm")
         self.notebook.add(fishing_tab, text="Câu Cá")
+        self.notebook.add(campaign_tab, text="Chiến dịch")
+        self.notebook.bind("<<NotebookTabChanged>>", lambda _: self._on_campaign_tab())
         ttk.Label(adventure_tab, text="Tự động Phiêu Lưu Cổ Vật").pack(anchor="w", pady=(0, 10))
 
         options = ttk.LabelFrame(adventure_tab, text="Điều khiển", padding=10)
@@ -285,6 +312,46 @@ class GameToolWindow:
         fishing_log_frame.pack(fill="both", expand=True)
         self.fishing_log = self._make_log(fishing_log_frame)
 
+        ttk.Label(
+            campaign_tab,
+            text="Mở màn triển khai Chiến dịch để thu hồi Tatari dư và thêm Tatari còn thiếu.",
+        ).pack(anchor="w", pady=(0, 10))
+        campaign_options = ttk.LabelFrame(campaign_tab, text="Điều khiển", padding=10)
+        campaign_options.pack(fill="x")
+        self.campaign_start_button = ttk.Button(
+            campaign_options, text="Hoàn thiện đội hình", command=self.start_campaign
+        )
+        self.campaign_start_button.pack(side="left", padx=(0, 8))
+        self.campaign_stop_button = ttk.Button(
+            campaign_options, text="Stop", command=self.stop, state="disabled"
+        )
+        self.campaign_stop_button.pack(side="left")
+        self.campaign_status_var = tk.StringVar(value="Sẵn sàng. Mở trang chủ Chiến dịch.")
+        ttk.Label(campaign_tab, textvariable=self.campaign_status_var).pack(
+            anchor="w", pady=(12, 8)
+        )
+        self.campaign_stage_var = tk.StringVar(value="Đội hình đề xuất: chưa đọc mã màn")
+        ttk.Label(campaign_tab, textvariable=self.campaign_stage_var).pack(anchor="w")
+        campaign_board = ttk.LabelFrame(campaign_tab, text="Vị trí đội hình 5 × 5", padding=4)
+        campaign_board.pack(fill="x", pady=(6, 0))
+        self.campaign_cells: list[list[ttk.Label]] = []
+        for row in range(5):
+            cells = []
+            for column in range(5):
+                cell = ttk.Label(
+                    campaign_board, text="·", width=17, anchor="center", relief="groove"
+                )
+                cell.grid(row=row, column=column, sticky="ew", padx=1, pady=1)
+                cells.append(cell)
+            self.campaign_cells.append(cells)
+        for column in range(5):
+            campaign_board.grid_columnconfigure(column, weight=1)
+        self.campaign_source_var = tk.StringVar(value="")
+        ttk.Label(campaign_tab, textvariable=self.campaign_source_var).pack(anchor="w", pady=(4, 0))
+        campaign_log_frame = ttk.LabelFrame(campaign_tab, text="Log", padding=8)
+        campaign_log_frame.pack(fill="both", expand=True)
+        self.campaign_log = self._make_log(campaign_log_frame, height=6)
+
         update_row = ttk.Frame(content)
         self.version_var = tk.StringVar(
             value=f"GameTool v{__version__} · Dữ liệu v{self.assets_installer.current_version()}"
@@ -312,8 +379,10 @@ class GameToolWindow:
             self.root.after(0, lambda: self.check_updates(manual=False))
 
     @staticmethod
-    def _make_log(parent: ttk.LabelFrame) -> ttk.Treeview:
-        log = ttk.Treeview(parent, columns=("time", "event", "details"), show="headings", height=14)
+    def _make_log(parent: ttk.LabelFrame, height: int = 14) -> ttk.Treeview:
+        log = ttk.Treeview(
+            parent, columns=("time", "event", "details"), show="headings", height=height
+        )
         for key, title, width in (
             ("time", "Thời gian", 90),
             ("event", "Sự kiện", 145),
@@ -331,7 +400,7 @@ class GameToolWindow:
         self,
         event: str,
         details: str,
-        module: Literal["artifact_adventure", "cozy_farm", "fishing"] | None = None,
+        module: Literal["artifact_adventure", "cozy_farm", "fishing", "campaign"] | None = None,
     ) -> None:
         now = datetime.now().strftime("%H:%M:%S")
         selected = module or getattr(self, "active_module", "artifact_adventure")
@@ -339,6 +408,8 @@ class GameToolWindow:
             log = self.cozy_log
         elif selected == "fishing":
             log = self.fishing_log
+        elif selected == "campaign":
+            log = self.campaign_log
         else:
             log = self.log
         item = log.insert("", "end", values=(now, event, details))
@@ -358,6 +429,8 @@ class GameToolWindow:
             return self.cozy_control
         if module == "fishing":
             return self.fishing_control
+        if module == "campaign":
+            return self.campaign_control
         return self.control
 
     def _active_status(self) -> tk.StringVar:
@@ -366,6 +439,8 @@ class GameToolWindow:
             return self.cozy_status_var
         if module == "fishing":
             return self.fishing_status_var
+        if module == "campaign":
+            return self.campaign_status_var
         return self.status_var
 
     def _update_fishing_counts(self) -> None:
@@ -376,7 +451,10 @@ class GameToolWindow:
     def open_log_directory(self) -> None:
         try:
             selected = self.notebook.index(self.notebook.select())  # type: ignore[no-untyped-call]
-            output = data_root() / ("output", "cozy_farm/output", "fishing/output")[selected]
+            output = (
+                data_root()
+                / ("output", "cozy_farm/output", "fishing/output", "campaign/output")[selected]
+            )
             output.mkdir(parents=True, exist_ok=True)
             command = (
                 "explorer"
@@ -405,6 +483,8 @@ class GameToolWindow:
             self.cozy_save_button.configure(state=state)
         if hasattr(self, "fishing_start_button"):
             self.fishing_start_button.configure(state=state)
+        if hasattr(self, "campaign_start_button"):
+            self.campaign_start_button.configure(state=state)
 
     def apply(self) -> bool:
         try:
@@ -543,6 +623,42 @@ class GameToolWindow:
         )
         self.worker.start()
 
+    def start_campaign(self) -> None:
+        if getattr(self, "_update_blocked", False):
+            return
+        if self.worker is not None and self.worker.is_alive():
+            return
+        self.active_module = "campaign"
+        self.campaign_control.stop_event.clear()
+        self._set_start_buttons("disabled")
+        self.campaign_stop_button.configure(state="normal")
+        self.campaign_status_var.set("Đang tìm LDPlayer...")
+        self.campaign_stage_var.set("Đội hình đề xuất: chưa đọc mã màn")
+        self.campaign_source_var.set("")
+        for row in self.campaign_cells:
+            for cell in row:
+                cell.configure(text="·")
+        self.append_log("Kiểm tra", "Đang nhận diện trang chủ Chiến dịch")
+        self.worker = threading.Thread(
+            target=self.run_campaign_worker, name="CampaignWorker", daemon=True
+        )
+        self.worker.start()
+
+    def _on_campaign_tab(self) -> None:
+        if self.notebook.index(self.notebook.select()) != 3 or self._campaign_warm_started:  # type: ignore[no-untyped-call]
+            return
+        self._campaign_warm_started = True
+        threading.Thread(
+            target=self._warm_campaign_runtime, name="CampaignPreload", daemon=True
+        ).start()
+
+    def _warm_campaign_runtime(self) -> None:
+        try:
+            self.campaign_runtime_cache.get()
+            self.messages.put({"event": "campaign_runtime_ready"})
+        except Exception as error:  # noqa: BLE001 - report background preload failures
+            self.messages.put({"event": "campaign_runtime_error", "reason": str(error)})
+
     def _tick_cozy_schedule(self, now: datetime | None = None) -> None:
         if not getattr(self, "cozy_schedule_enabled", False):
             return
@@ -576,6 +692,8 @@ class GameToolWindow:
             stop_button = self.cozy_stop_button
         elif module == "fishing":
             stop_button = self.fishing_stop_button
+        elif module == "campaign":
+            stop_button = self.campaign_stop_button
         else:
             stop_button = self.stop_button
         stop_button.configure(state="disabled")
@@ -869,235 +987,811 @@ class GameToolWindow:
         finally:
             self.messages.put({"event": "worker_done"})
 
+    def run_campaign_worker(self) -> None:
+        output = data_root() / "campaign/output"
+        runtime = None
+        last_frame = None
+
+        def emit(event: dict[str, Any]) -> None:
+            if event["event"].startswith("campaign_"):
+                write_log_event(output, event)
+            self._emit_worker_event(output, event)
+
+        try:
+            adb_path, serial, title = discover_ldplayer()
+            emit({"event": "device", "title": title, "serial": serial})
+            adb = AdbClient(str(adb_path), serial)
+            density = adb.display_density()
+            source = AdbFrameSource(adb)
+            cache = getattr(self, "campaign_runtime_cache", None)
+            if cache is None:
+                cache = CampaignRuntimeCache(resource_root() / "assets")
+                self.campaign_runtime_cache = cache
+            runtime = cache.get()
+            detector = runtime.home
+            stage_reader = runtime.stage
+            loss_tracker = CampaignLossTracker(output / "losses.json", serial)
+            source.start()
+            try:
+                deadline = time.monotonic() + 10
+                next_wait_notice = 0.0
+                boss_clicked = False
+                continue_clicked = False
+                battle_stage: str | None = None
+                while not self.campaign_control.stop_event.is_set():
+                    frame = source.latest()
+                    if frame is None:
+                        if time.monotonic() >= deadline:
+                            break
+                        self.campaign_control.stop_event.wait(0.05)
+                        continue
+                    last_frame = frame
+                    check_resolution(source.raw_width, source.raw_height)
+                    check_density(density)
+                    if not detector.deployment_bar_visible(frame.image):
+                        observed_stage = stage_reader.read(frame.image)
+                        if observed_stage is not None:
+                            observed = f"{observed_stage[0]}-{observed_stage[1]}"
+                            if battle_stage is not None and observed != battle_stage:
+                                loss_tracker.clear(battle_stage)
+                            battle_stage = observed
+                        retry = retry_if_defeated(
+                            frame,
+                            source,
+                            AdbInput(adb, source),
+                            runtime.retry_button.detect,
+                            detector.deployment_bar_visible,
+                            stage_reader.read,
+                            loss_tracker,
+                            stage_hint=battle_stage,
+                        )
+                        if retry is not None:
+                            emit({
+                                "event": "campaign_retry",
+                                "stage": retry.stage,
+                                "losses": retry.losses,
+                                "reason": retry.reason,
+                            })
+                            if retry.reason != "retry":
+                                return
+                            battle_stage = retry.stage
+                            continue
+                        continue_point = runtime.continue_button.detect(frame.image)
+                        if continue_point is not None and not continue_clicked:
+                            if battle_stage is not None:
+                                loss_tracker.clear(battle_stage)
+                                battle_stage = None
+                            AdbInput(adb, source).tap(continue_point)
+                            emit({"event": "campaign_continue"})
+                            continue_clicked = True
+                        elif continue_point is None:
+                            continue_clicked = False
+                        boss_point = runtime.boss.detect(frame.image)
+                        if continue_point is None and boss_point is not None and not boss_clicked:
+                            AdbInput(adb, source).tap(boss_point)
+                            emit({"event": "campaign_boss_entry"})
+                            boss_clicked = True
+                        elif boss_point is None:
+                            boss_clicked = False
+                        now = time.monotonic()
+                        if now >= next_wait_notice:
+                            emit({"event": "campaign_waiting_for_bar"})
+                            next_wait_notice = now + 10
+                        self.campaign_control.stop_event.wait(2)
+                        continue
+                    score = detector.detect(frame.image)
+                    if score is not None:
+                        emit({"event": "campaign_home", "score": score})
+                        stage_code = stage_reader.read(frame.image)
+                        if stage_code is None:
+                            screenshot = output / "unknown_stage.png"
+                            output.mkdir(parents=True, exist_ok=True)
+                            if not cv2.imwrite(str(screenshot), frame.image):
+                                raise OSError(f"Could not save screenshot: {screenshot}")
+                            diagnosis = runtime.save_diagnosis(output, frame.image, "stage_unknown")
+                            emit(
+                                {
+                                    "event": "campaign_stage_unknown",
+                                    "frame": str(screenshot),
+                                    "diagnosis": str(diagnosis),
+                                }
+                            )
+                            return
+                        chapter, stage = stage_code
+                        lookup = runtime.formation(f"{chapter}-{stage}")
+                        formation = lookup.formation
+                        if formation is None:
+                            diagnosis = runtime.save_diagnosis(
+                                output, frame.image, "formation_missing"
+                            )
+                            emit(
+                                {
+                                    "event": "campaign_formation_missing",
+                                    "chapter": chapter,
+                                    "stage": stage,
+                                    "errors": lookup.errors,
+                                    "diagnosis": str(diagnosis),
+                                }
+                            )
+                            return
+                        emit(
+                            {
+                                "event": "campaign_formation",
+                                "chapter": chapter,
+                                "stage": stage,
+                                "level": formation.level,
+                                "source_url": formation.source_url,
+                                "provider": lookup.provider,
+                                "errors": lookup.errors,
+                                "board": [
+                                    [f"{unit.name} T{unit.tier}" if unit else "" for unit in row]
+                                    for row in formation.board
+                                ],
+                            }
+                        )
+                        recommended = {
+                            placement.tatari.family.casefold() for placement in lookup.positions
+                        }
+                        target_count = len(lookup.positions)
+                        memory = load_board_memory(output, serial, runtime)
+                        slots = rank_from_board_memory(
+                            frame.image, runtime.count.read(frame.image), memory, runtime
+                        )
+                        memory_used = slots is not None
+                        if slots is None:
+                            slots = runtime.board.rank_slots(frame.image, recommended)
+                        candidates = select_recall_candidates(slots, recommended)
+                        if not candidates and not memory_used:
+                            retry = source.latest()
+                            if retry is not None and detector.detect(retry.image) is not None:
+                                slots = runtime.board.rank_slots(retry.image, recommended, slots)
+                                candidates = select_recall_candidates(slots, recommended)
+                                frame = retry
+                        count_before = runtime.count.read(frame.image)
+                        diagnosis_path = (
+                            runtime.save_diagnosis(
+                                output, frame.image, "no_confident_candidates", slots, recommended
+                            )
+                            if not candidates
+                            else None
+                        )
+                        recalled = []
+                        controller = AdbInput(adb, source)
+                        if not detector.deployment_bar_visible(frame.image):
+                            emit({"event": "campaign_waiting_for_bar"})
+                            return
+                        for _, item in candidates:
+                            if self.campaign_control.stop_event.is_set():
+                                emit({"event": "stopped"})
+                                return
+                            controller.tap(item.point)
+                            recalled.append(item.tatari.name)
+                            if self.campaign_control.stop_event.wait(0.4):
+                                emit({"event": "stopped"})
+                                return
+                        if recalled:
+                            if count_before is None:
+                                raise RuntimeError("Chưa đọc được số triển khai trước khi thu hồi")
+                            expected = count_before - len(recalled)
+                            confirmation = confirm_recall_count(
+                                source,
+                                runtime.count,
+                                expected,
+                                timeout_s=12,
+                                should_stop=self.campaign_control.stop_event.is_set,
+                                on_read=lambda value, elapsed: emit(
+                                    {
+                                        "event": "campaign_count_progress",
+                                        "count": value,
+                                        "expected": expected,  # noqa: B023 - synchronous callback
+                                        "elapsed_ms": round(elapsed, 1),
+                                    }
+                                ),
+                            )
+                            if confirmation.stopped:
+                                emit({"event": "stopped"})
+                                return
+                            after = confirmation.frame
+                            count_after = confirmation.count
+                            verified = confirmation.verified
+                            readings = confirmation.readings
+                        else:
+                            after = source.latest()
+                            count_after = (
+                                runtime.count.read(after.image) if after is not None else None
+                            )
+                            verified = count_before is not None and count_after == count_before
+                            readings = (count_after,)
+                        if after is None or detector.detect(after.image) is None:
+                            raise RuntimeError("Không đọc được màn Chiến dịch sau khi thu hồi")
+                        if not verified and diagnosis_path is None:
+                            diagnosis_path = runtime.save_diagnosis(
+                                output, after.image, "count_mismatch", slots, recommended
+                            )
+                        screenshot = output / "recall_after.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(screenshot), after.image):
+                            raise OSError(f"Could not save screenshot: {screenshot}")
+                        emit(
+                            {
+                                "event": "campaign_recall",
+                                "recalled": recalled,
+                                "deployed_before": count_before,
+                                "deployed_after": count_after,
+                                "verified": verified,
+                                "count_readings": readings,
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis_path) if diagnosis_path else None,
+                            }
+                        )
+                        last_frame = after
+                        arrange_ready = verified and count_after == target_count
+                        known_inventory = {
+                            slot.candidates[0].tatari.family.casefold()
+                            for slot in slots
+                            if slot.candidates
+                            and (slot.row, slot.column)
+                            not in {(selected.row, selected.column) for selected, _ in candidates}
+                            and (
+                                memory_used
+                                or recall_slot_reason(slot, recommended) == "recommended"
+                            )
+                        }
+                        inventory_ready = (
+                            count_after is not None
+                            and len(known_inventory) == count_after
+                            and known_inventory <= recommended
+                        )
+                        if not inventory_ready:
+                            recovered = infer_inventory_from_board_memory(
+                                memory, slots, recommended, count_after
+                            )
+                            if recovered is not None:
+                                known_inventory = recovered
+                                inventory_ready = True
+                        if (
+                            verified
+                            and count_after is not None
+                            and count_after < target_count
+                            and inventory_ready
+                            and not self.campaign_control.stop_event.is_set()
+                            and detector.deployment_bar_visible(after.image)
+                        ):
+                            deployment = deploy_missing(
+                                after,
+                                lookup,
+                                slots,
+                                {(slot.row, slot.column) for slot, _ in candidates},
+                                source,
+                                controller,
+                                runtime.board,
+                                runtime.count,
+                                known_families=known_inventory,
+                                can_act=detector.deployment_bar_visible,
+                                should_stop=self.campaign_control.stop_event.is_set,
+                                on_progress=lambda message: emit(
+                                    {"event": "campaign_deploy_progress", "message": message}
+                                ),
+                                card_cache=CampaignCardCache(output / "card_cache", serial),
+                            )
+                            last_frame = deployment.frame
+                            screenshot = output / "deployment_after.png"
+                            if not cv2.imwrite(str(screenshot), deployment.frame.image):
+                                raise OSError(f"Could not save screenshot: {screenshot}")
+                            emit(
+                                {
+                                    "event": "campaign_deploy",
+                                    "deployed": deployment.deployed,
+                                    "missing": deployment.missing,
+                                    "reason": deployment.reason,
+                                    "attempts": deployment.attempts,
+                                    "frame": str(screenshot),
+                                }
+                            )
+                            arrange_ready = (
+                                deployment.reason in ("complete", "capacity")
+                                and runtime.count.read(deployment.frame.image) == target_count
+                            )
+                        elif verified and count_after is not None and count_after < target_count:
+                            emit({"event": "campaign_inventory_unverified"})
+                        if arrange_ready and not self.campaign_control.stop_event.is_set():
+                            emit({"event": "campaign_arrange_progress"})
+                            arrangement = arrange_formation(
+                                last_frame,
+                                lookup,
+                                source,
+                                controller,
+                                runtime.board,
+                                runtime.count.read,
+                                can_act=detector.deployment_bar_visible,
+                                prior_board=memory,
+                                should_stop=self.campaign_control.stop_event.is_set,
+                            )
+                            last_frame = arrangement.frame
+                            screenshot = output / "arrangement_after.png"
+                            if not cv2.imwrite(str(screenshot), arrangement.frame.image):
+                                raise OSError(f"Could not save screenshot: {screenshot}")
+                            diagnosis = (
+                                runtime.save_diagnosis(
+                                    output, arrangement.frame.image, arrangement.reason
+                                )
+                                if not arrangement.verified
+                                else None
+                            )
+                            emit(
+                                {
+                                    "event": "campaign_arrange",
+                                    "reason": arrangement.reason,
+                                    "verified": arrangement.verified,
+                                    "planned": len(arrangement.planned),
+                                    "sent": len(arrangement.sent),
+                                    "unresolved": arrangement.unresolved,
+                                    "frame": str(screenshot),
+                                    "diagnosis": str(diagnosis) if diagnosis else None,
+                                }
+                            )
+                            if arrangement.verified and not self.campaign_control.stop_event.is_set():
+                                save_board_memory(
+                                    output,
+                                    serial,
+                                    f"{chapter}-{stage}",
+                                    lookup,
+                                    arrangement.frame.image,
+                                )
+                                emit({"event": "campaign_battle_progress"})
+                                battle_stage = f"{chapter}-{stage}"
+                                battle = start_auto_battle(
+                                    source,
+                                    controller,
+                                    runtime.home.deployment_bar_visible,
+                                )
+                                battle_frame = output / "battle_after.png"
+                                if not cv2.imwrite(str(battle_frame), battle.frame.image):
+                                    raise OSError(f"Could not save screenshot: {battle_frame}")
+                                emit(
+                                    {
+                                        "event": "campaign_battle",
+                                        "started": battle.started,
+                                        "frame": str(battle_frame),
+                                    }
+                                )
+                                if battle.started:
+                                    continue
+                        return
+                    if time.monotonic() >= deadline:
+                        break
+                if self.campaign_control.stop_event.is_set():
+                    emit({"event": "stopped"})
+                else:
+                    if last_frame is None:
+                        raise RuntimeError("LDPlayer did not provide a screenshot")
+                    screenshot = output / "unrecognized_home.png"
+                    output.mkdir(parents=True, exist_ok=True)
+                    if not cv2.imwrite(str(screenshot), last_frame.image):
+                        raise OSError(f"Could not save screenshot: {screenshot}")
+                    diagnosis = runtime.save_diagnosis(
+                        output, last_frame.image, "home_unrecognized"
+                    )
+                    emit(
+                        {
+                            "event": "campaign_unrecognized",
+                            "frame": str(screenshot),
+                            "diagnosis": str(diagnosis),
+                        }
+                    )
+            finally:
+                source.stop()
+        except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
+            diagnosis = None
+            if runtime is not None and last_frame is not None:
+                try:
+                    diagnosis = runtime.save_diagnosis(output, last_frame.image, str(error))
+                except OSError:
+                    pass
+            emit(
+                {
+                    "event": "error",
+                    "reason": str(error),
+                    **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                }
+            )
+        finally:
+            self.messages.put({"event": "worker_done"})
+
     def poll(self) -> None:
         try:
             while True:
                 event = self.messages.get_nowait()
                 kind = event["event"]
-                if kind == "device":
-                    self._active_status().set(f"{event['title']} · {event['serial']}")
-                    self.append_log("LDPlayer", f"{event['title']} · ADB {event['serial']}")
-                elif kind == "ready":
-                    resolution = event["resolution"].replace("x", " × ")
-                    self._active_status().set(f"Đang chạy · {resolution} · 480 DPI")
-                    self.append_log(
-                        "Đã kết nối", f"{resolution} · 480 DPI · timeout {event['timeout_ms']} ms"
-                    )
-                elif kind == "click":
-                    self.append_log("Click", f"{event['screen']} · score {event['score']:.3f}")
-                    if getattr(self, "active_module", "artifact_adventure") == "fishing":
-                        if event["screen"] == "init":
-                            self.fishing_caught_this_round = False
-                            self.fishing_round_completed = False
-                            self.fishing_status_var.set("Đã thả câu · đang chờ kéo cần")
-                        elif event["screen"] == "bite":
-                            self.fishing_status_var.set("Đã kéo cần · đang căn mốc vàng")
-                        elif event["screen"] == "timing":
-                            self.fishing_timing_clicks += 1
-                            self.fishing_status_var.set(
-                                f"Đã căn mốc vàng {self.fishing_timing_clicks} lần · đang chờ lượt tiếp"
-                            )
+                match kind:
+                    case "device":
+                        self._active_status().set(f"{event['title']} · {event['serial']}")
+                        self.append_log("LDPlayer", f"{event['title']} · ADB {event['serial']}")
+                    case "campaign_runtime_ready":
+                        self.append_log("Chiến dịch", "Đã nạp dữ liệu vào bộ nhớ", module="campaign")
+                    case "campaign_runtime_error":
+                        self.append_log("Chiến dịch", event["reason"], module="campaign")
+                    case "ready":
+                        resolution = event["resolution"].replace("x", " × ")
+                        self._active_status().set(f"Đang chạy · {resolution} · 480 DPI")
+                        self.append_log(
+                            "Đã kết nối", f"{resolution} · 480 DPI · timeout {event['timeout_ms']} ms"
+                        )
+                    case "capture_diagnostic":
+                        detail_kind = event["kind"]
+                        if detail_kind == "backend_changed":
                             self.append_log(
-                                "Căn mốc vàng",
-                                f"Mốc {event['marker']} · vàng {event['yellow']}",
+                                "Nguồn ảnh",
+                                f"{event['previous'] or 'bắt đầu'} → {event['backend']} · "
+                                f"{event['reason'] or 'đã chọn nguồn'} · frame {event['frame_index']} · "
+                                f"{event['capture_ms']} ms",
                                 module="fishing",
                             )
-                        elif event["screen"] == "result":
-                            if not self.fishing_caught_this_round:
-                                self.fishing_success_count += 1
-                                self.fishing_caught_this_round = True
-                                self._update_fishing_counts()
-                            self.fishing_status_var.set("Đã đóng kết quả · đang chờ trang chủ")
-                        elif event["screen"] == "reward":
-                            if not self.fishing_caught_this_round:
-                                self.fishing_success_count += 1
-                                self.fishing_caught_this_round = True
-                                self._update_fishing_counts()
-                            self.fishing_status_var.set("Đã nhận thưởng · đang chờ trang chủ")
-                elif kind == "house_arrived":
-                    self.cozy_status_var.set("Đã vào nhà · đang thu nhỏ")
-                    self.append_log("Vào nhà", "Đã nhận diện nút Thích", module="cozy_farm")
-                elif kind == "zoom":
-                    self.cozy_status_var.set(f"Đang thu nhỏ · lần {event['attempt']}")
-                elif kind == "pan":
-                    self.cozy_status_var.set(f"Đang quét nhà · {event['direction']}")
-                elif kind == "growth_read":
-                    value, threshold = event["percentage"], event["threshold"]
-                    self.cozy_status_var.set(f"Tăng trưởng {value}% · ngưỡng {threshold}%")
-                    self.append_log(
-                        "Tăng trưởng", f"{value}% · ngưỡng {threshold}%", module="cozy_farm"
-                    )
-                elif kind == "growth_rejected":
-                    self.cozy_status_var.set("Dưới ngưỡng · đang tìm Tatari khác")
-                elif kind == "growth_duplicate":
-                    self.cozy_status_var.set("Tatari đã xem · đang tìm con khác")
-                elif kind == "growth_panel_closed":
-                    self.append_log("Tìm tiếp", "Đã đóng bảng Tatari", module="cozy_farm")
-                elif kind == "growth_support_clicked":
-                    self.cozy_status_var.set("Đang xác nhận Hỗ Trợ")
-                elif kind == "growth_support_confirmed":
-                    self.append_log("Hỗ Trợ", "Đã được hỗ trợ", module="cozy_farm")
-                elif kind == "house_scan_complete":
-                    self.cozy_status_var.set("Đã quét nhà · đang rời nhà")
-                elif kind == "house_closed":
-                    self.cozy_status_var.set("Đang quay lại danh sách hỗ trợ")
-                elif kind == "uid_advanced":
-                    self.cozy_status_var.set(
-                        f"Đang xử lý UID {event['index']}/{event['total']}: {event['uid']}"
-                    )
-                    self.append_log(
-                        "UID tiếp theo",
-                        f"{event['uid']} ({event['index']}/{event['total']})",
-                        module="cozy_farm",
-                    )
-                elif kind == "uid_list_complete":
-                    self.cozy_status_var.set("Đã quét hết danh sách UID")
-                elif kind == "interrupt":
-                    self.append_log("Ngoại lệ", event["name"])
-                elif kind == "pause":
-                    self._active_status().set("Tạm dừng: " + event["reason"])
-                    self.append_log("Tạm dừng", f"{event['reason']} · {event['frame']}")
-                elif kind == "session_end":
-                    if getattr(self, "active_module", "artifact_adventure") == "fishing":
-                        if not self.fishing_round_completed:
-                            if not self.fishing_caught_this_round:
-                                self.fishing_failed_count += 1
-                                self._update_fishing_counts()
-                            self.fishing_round_completed = True
-                        self.fishing_status_var.set("Đã hoàn tất lượt câu")
-                        self.append_log(
-                            "Hoàn tất", f"Lý do: {event.get('reason')}", module="fishing"
-                        )
-                        continue
-                    if getattr(self, "active_module", "artifact_adventure") == "cozy_farm":
-                        if event.get("reason") == "all_uids_processed":
-                            self.cozy_status_var.set("Hoàn tất: đã xử lý hết UID")
+                        elif detail_kind in ("post_click_fresh", "post_click_stale"):
                             self.append_log(
-                                "Hoàn tất", "Đã quay về danh sách Hỗ Trợ", module="cozy_farm"
+                                "Ảnh sau click" if detail_kind == "post_click_fresh" else "Ảnh cũ",
+                                f"{event['backend']} · frame {event['frame_index']} · "
+                                f"sau click {event['post_click_ms']} ms · tuổi ảnh {event['age_ms']} ms",
+                                module="fishing",
                             )
-                        elif event.get("reason") == "returned_to_start":
-                            self.cozy_status_var.set("Chưa bấm Tìm kiếm: đã quay về trang chủ")
-                            self.append_log("Dừng", "Màn hỗ trợ đóng trước khi bấm Tìm kiếm")
+                        elif detail_kind == "session_error":
+                            self.append_log(
+                                "Ảnh lỗi", f"{event['reason']} · {event['trace']}", module="fishing"
+                            )
+                    case "campaign_home":
+                        self.campaign_status_var.set("Đã nhận diện trang chủ Chiến dịch")
+                        self.append_log(
+                            "Trang chủ", f"Khớp ảnh mẫu · score {event['score']:.3f}", module="campaign"
+                        )
+                    case "campaign_stage_unknown":
+                        self.campaign_status_var.set("Chưa đọc được mã màn Chiến dịch")
+                        self.append_log("Mã màn", event["frame"], module="campaign")
+                        self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_formation_missing":
+                        code = f"{event['chapter']}-{event['stage']}"
+                        self.campaign_status_var.set(f"Đã đọc màn {code}; chưa có đội hình đề xuất")
+                        self.campaign_stage_var.set(f"Màn {code}: chưa có đội hình lưu sẵn")
+                        self.append_log(
+                            "Đội hình",
+                            f"Chưa có dữ liệu cho màn {code}"
+                            + (f" · {'; '.join(event['errors'])}" if event["errors"] else ""),
+                            module="campaign",
+                        )
+                        self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_formation":
+                        code = f"{event['chapter']}-{event['stage']}"
+                        self.campaign_status_var.set(f"Đã đọc màn {code} và lấy đội hình đề xuất")
+                        self.campaign_stage_var.set(f"Màn {code} · {event['level']}")
+                        self.campaign_source_var.set(f"Nguồn: {event['source_url']}")
+                        for row, values in enumerate(event["board"]):
+                            for column, value in enumerate(values):
+                                self.campaign_cells[row][column].configure(text=value or "·")
+                        self.append_log("Đội hình", f"Màn {code} · {event['level']}", module="campaign")
+                        for error in event["errors"]:
+                            self.append_log("Nguồn lỗi", error, module="campaign")
+                    case "campaign_recall":
+                        before = event["deployed_before"]
+                        after = event["deployed_after"]
+                        self.campaign_status_var.set(
+                            f"Đã thu hồi {len(event['recalled'])} Tatari · {before} → {after}"
+                            if event["verified"]
+                            else "Đã click thu hồi; cần kiểm tra lại số lượng triển khai"
+                        )
+                        self.append_log(
+                            "Thu hồi",
+                            f"{', '.join(event['recalled']) or 'Không có mục đủ chắc chắn'} · "
+                            f"{before} → {after} · {'đã xác nhận' if event['verified'] else 'chưa xác nhận'}",
+                            module="campaign",
+                        )
+                        if event.get("diagnosis"):
+                            self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_count_progress":
+                        self.append_log(
+                            "Đếm lại",
+                            f"{event['count']}/15 · cần {event['expected']}/15 · "
+                            f"{event['elapsed_ms']} ms",
+                            module="campaign",
+                        )
+                    case "campaign_deploy_progress":
+                        self.campaign_status_var.set(event["message"])
+                        self.append_log("Triển khai", event["message"], module="campaign")
+                    case "campaign_deploy":
+                        self.campaign_status_var.set(
+                            f"Đã thêm {len(event['deployed'])} Tatari · "
+                            f"còn thiếu {len(event['missing'])} · {event['reason']}"
+                        )
+                        self.append_log(
+                            "Triển khai",
+                            f"Đã thêm: {', '.join(event['deployed']) or 'không có'}; "
+                            f"còn thiếu: {', '.join(event['missing']) or 'không có'}",
+                            module="campaign",
+                        )
+                    case "campaign_arrange_progress":
+                        self.campaign_status_var.set("Đang xếp đội hình bằng kéo thả...")
+                    case "campaign_waiting_for_bar":
+                        self.campaign_status_var.set(
+                            "Đang chờ thanh số lượng đội hình; chưa thao tác khi chiến đấu"
+                        )
+                    case "campaign_boss_entry":
+                        self.campaign_status_var.set("Đã mở Trùm; đang chờ thanh đội hình")
+                    case "campaign_continue":
+                        self.campaign_status_var.set("Đã bấm Tiếp Tục; đang chờ màn kế tiếp")
+                    case "campaign_retry":
+                        if event["reason"] == "retry":
+                            self.campaign_status_var.set(
+                                f"Ải {event['stage']} thua {event['losses']}/3 · đang thử lại"
+                            )
                         else:
-                            self.cozy_status_var.set(f"CozyFarm dừng: {event.get('reason')}")
-                            self.append_log("Dừng", f"Lý do: {event.get('reason')}")
-                        continue
-                    self.status_var.set("Hoàn tất session")
-                    if getattr(self, "_pending_update", None) is not None:
-                        self._active_control().stop_event.set()
-                    detail = (
-                        "Game đã quay về Bắt Đầu Phiêu Lưu"
-                        if event.get("reason") == "returned_to_start"
-                        else "Đã bấm Chấp Nhận và kết thúc session"
-                    )
-                    self.append_log("Hoàn tất", detail)
-                elif kind == "run_progress":
-                    total = "∞" if event["total"] is None else str(event["total"])
-                    self._active_status().set(f"Đã hoàn tất {event['completed']}/{total} lượt")
-                    self.append_log("Tiến độ", f"{event['completed']}/{total} lượt")
-                elif kind == "interval":
-                    self._active_status().set(
-                        f"Nghỉ {event['interval_ms']} ms trước lượt tiếp theo"
-                    )
-                    self.append_log("Nghỉ", f"{event['interval_ms']} ms")
-                elif kind == "retry":
-                    detail = f"Thử lại {event['attempt']}/{event['max']} sau {event['delay_ms']} ms"
-                    self._active_status().set(detail)
-                    self.append_log("Thử lại", f"{detail} · {event['reason']}")
-                elif kind == "retry_exhausted":
-                    detail = f"Đã thử lại {event['attempts']} lần; dừng"
-                    self._active_status().set(detail)
-                    self.append_log("Hết lượt thử", f"{detail} · {event['reason']}")
-                elif kind == "stopped":
-                    self._active_status().set("Đã dừng")
-                    self.append_log("Đã dừng", "Không gửi thêm click")
-                elif kind == "error":
-                    self._active_status().set("Lỗi: " + event["reason"])
-                    self.append_log("Lỗi", event["reason"])
-                elif kind == "worker_done":
-                    self._set_start_buttons(
-                        "disabled" if getattr(self, "_update_blocked", False) else "normal"
-                    )
-                    self.stop_button.configure(state="disabled")
-                    if hasattr(self, "cozy_stop_button"):
-                        self.cozy_stop_button.configure(state="disabled")
-                    if hasattr(self, "fishing_stop_button"):
-                        self.fishing_stop_button.configure(state="disabled")
-                    if self._clear_after_stop:
-                        self._clear_after_stop = False
-                        self._clear_logs_now()
-                    self._apply_update()
-                elif kind == "update_checking":
-                    self.update_button.configure(state="disabled", text="Đang kiểm tra...")
-                elif kind == "update_check_done":
-                    if self.update_button.cget("text") == "Đang kiểm tra...":
+                            self.campaign_status_var.set(
+                                f"Dừng ải {event['stage']} · {event['reason']}"
+                            )
+                        self.append_log(
+                            "Thử lại",
+                            f"Ải {event['stage']} · thua {event['losses']}/3 · {event['reason']}",
+                            module="campaign",
+                        )
+                    case "campaign_arrange":
+                        self.campaign_status_var.set(
+                            f"Đã xếp đội hình: {event['sent']}/{event['planned']} lần kéo"
+                            if event["verified"]
+                            else f"Dừng xếp đội hình: {event['reason']}"
+                        )
+                        self.append_log(
+                            "Xếp đội hình",
+                            f"{event['sent']}/{event['planned']} lần kéo · {event['reason']}"
+                            + (
+                                f" · chưa xác nhận: {', '.join(event['unresolved'])}"
+                                if event["unresolved"]
+                                else ""
+                            ),
+                            module="campaign",
+                        )
+                        if event["diagnosis"]:
+                            self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_battle_progress":
+                        self.campaign_status_var.set("Đang mở Tự động chiến đấu để lưu đội hình...")
+                    case "campaign_battle":
+                        self.campaign_status_var.set(
+                            "Đã mở Tự động chiến đấu và lưu đội hình"
+                            if event["started"]
+                            else "Chưa xác minh được Tự động chiến đấu"
+                        )
+                        self.append_log(
+                            "Tự động chiến đấu",
+                            f"{'Đã mở' if event['started'] else 'Chưa xác minh'} · {event['frame']}",
+                            module="campaign",
+                        )
+                    case "campaign_inventory_unverified":
+                        self.campaign_status_var.set(
+                            "Chưa xác minh hết quân trên bàn; dừng trước khi thêm thẻ"
+                        )
+                    case "campaign_unrecognized":
+                        self.campaign_status_var.set("Chưa nhận diện được trang chủ Chiến dịch")
+                        self.append_log("Chưa khớp", event["frame"], module="campaign")
+                        self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "click":
+                        self.append_log("Click", f"{event['screen']} · score {event['score']:.3f}")
+                        if getattr(self, "active_module", "artifact_adventure") == "fishing":
+                            if event["screen"] == "init":
+                                self.fishing_caught_this_round = False
+                                self.fishing_round_completed = False
+                                self.fishing_status_var.set("Đã thả câu · đang chờ kéo cần")
+                            elif event["screen"] == "bite":
+                                self.fishing_status_var.set("Đã kéo cần · đang căn mốc vàng")
+                            elif event["screen"] == "timing":
+                                self.fishing_timing_clicks += 1
+                                self.fishing_status_var.set(
+                                    f"Đã căn mốc vàng {self.fishing_timing_clicks} lần · đang chờ lượt tiếp"
+                                )
+                                self.append_log(
+                                    "Căn mốc vàng",
+                                    f"Mốc {event['marker']} · vàng {event['yellow']}",
+                                    module="fishing",
+                                )
+                            elif event["screen"] == "result":
+                                if not self.fishing_caught_this_round:
+                                    self.fishing_success_count += 1
+                                    self.fishing_caught_this_round = True
+                                    self._update_fishing_counts()
+                                self.fishing_status_var.set("Đã đóng kết quả · đang chờ trang chủ")
+                            elif event["screen"] == "reward":
+                                if not self.fishing_caught_this_round:
+                                    self.fishing_success_count += 1
+                                    self.fishing_caught_this_round = True
+                                    self._update_fishing_counts()
+                                self.fishing_status_var.set("Đã nhận thưởng · đang chờ trang chủ")
+                    case "house_arrived":
+                        self.cozy_status_var.set("Đã vào nhà · đang thu nhỏ")
+                        self.append_log("Vào nhà", "Đã nhận diện nút Thích", module="cozy_farm")
+                    case "zoom":
+                        self.cozy_status_var.set(f"Đang thu nhỏ · lần {event['attempt']}")
+                    case "pan":
+                        self.cozy_status_var.set(f"Đang quét nhà · {event['direction']}")
+                    case "growth_read":
+                        value, threshold = event["percentage"], event["threshold"]
+                        self.cozy_status_var.set(f"Tăng trưởng {value}% · ngưỡng {threshold}%")
+                        self.append_log(
+                            "Tăng trưởng", f"{value}% · ngưỡng {threshold}%", module="cozy_farm"
+                        )
+                    case "growth_rejected":
+                        self.cozy_status_var.set("Dưới ngưỡng · đang tìm Tatari khác")
+                    case "growth_duplicate":
+                        self.cozy_status_var.set("Tatari đã xem · đang tìm con khác")
+                    case "growth_panel_closed":
+                        self.append_log("Tìm tiếp", "Đã đóng bảng Tatari", module="cozy_farm")
+                    case "growth_support_clicked":
+                        self.cozy_status_var.set("Đang xác nhận Hỗ Trợ")
+                    case "growth_support_confirmed":
+                        self.append_log("Hỗ Trợ", "Đã được hỗ trợ", module="cozy_farm")
+                    case "house_scan_complete":
+                        self.cozy_status_var.set("Đã quét nhà · đang rời nhà")
+                    case "house_closed":
+                        self.cozy_status_var.set("Đang quay lại danh sách hỗ trợ")
+                    case "uid_advanced":
+                        self.cozy_status_var.set(
+                            f"Đang xử lý UID {event['index']}/{event['total']}: {event['uid']}"
+                        )
+                        self.append_log(
+                            "UID tiếp theo",
+                            f"{event['uid']} ({event['index']}/{event['total']})",
+                            module="cozy_farm",
+                        )
+                    case "uid_list_complete":
+                        self.cozy_status_var.set("Đã quét hết danh sách UID")
+                    case "interrupt":
+                        self.append_log("Ngoại lệ", event["name"])
+                    case "pause":
+                        self._active_status().set("Tạm dừng: " + event["reason"])
+                        self.append_log(
+                            "Tạm dừng",
+                            f"{event['reason']} · {event['frame']}"
+                            + (f" · trace {event['trace']}" if event.get("trace") else ""),
+                        )
+                    case "session_end":
+                        if getattr(self, "active_module", "artifact_adventure") == "fishing":
+                            if not self.fishing_round_completed:
+                                if not self.fishing_caught_this_round:
+                                    self.fishing_failed_count += 1
+                                    self._update_fishing_counts()
+                                self.fishing_round_completed = True
+                            self.fishing_status_var.set("Đã hoàn tất lượt câu")
+                            self.append_log(
+                                "Hoàn tất", f"Lý do: {event.get('reason')}", module="fishing"
+                            )
+                            continue
+                        if getattr(self, "active_module", "artifact_adventure") == "cozy_farm":
+                            if event.get("reason") == "all_uids_processed":
+                                self.cozy_status_var.set("Hoàn tất: đã xử lý hết UID")
+                                self.append_log(
+                                    "Hoàn tất", "Đã quay về danh sách Hỗ Trợ", module="cozy_farm"
+                                )
+                            elif event.get("reason") == "returned_to_start":
+                                self.cozy_status_var.set("Chưa bấm Tìm kiếm: đã quay về trang chủ")
+                                self.append_log("Dừng", "Màn hỗ trợ đóng trước khi bấm Tìm kiếm")
+                            else:
+                                self.cozy_status_var.set(f"CozyFarm dừng: {event.get('reason')}")
+                                self.append_log("Dừng", f"Lý do: {event.get('reason')}")
+                            continue
+                        self.status_var.set("Hoàn tất session")
+                        if getattr(self, "_pending_update", None) is not None:
+                            self._active_control().stop_event.set()
+                        detail = (
+                            "Game đã quay về Bắt Đầu Phiêu Lưu"
+                            if event.get("reason") == "returned_to_start"
+                            else "Đã bấm Chấp Nhận và kết thúc session"
+                        )
+                        self.append_log("Hoàn tất", detail)
+                    case "run_progress":
+                        total = "∞" if event["total"] is None else str(event["total"])
+                        self._active_status().set(f"Đã hoàn tất {event['completed']}/{total} lượt")
+                        self.append_log("Tiến độ", f"{event['completed']}/{total} lượt")
+                    case "interval":
+                        self._active_status().set(
+                            f"Nghỉ {event['interval_ms']} ms trước lượt tiếp theo"
+                        )
+                        self.append_log("Nghỉ", f"{event['interval_ms']} ms")
+                    case "retry":
+                        detail = f"Thử lại {event['attempt']}/{event['max']} sau {event['delay_ms']} ms"
+                        self._active_status().set(detail)
+                        self.append_log("Thử lại", f"{detail} · {event['reason']}")
+                    case "retry_exhausted":
+                        detail = f"Đã thử lại {event['attempts']} lần; dừng"
+                        self._active_status().set(detail)
+                        self.append_log("Hết lượt thử", f"{detail} · {event['reason']}")
+                    case "stopped":
+                        self._active_status().set("Đã dừng")
+                        self.append_log("Đã dừng", "Không gửi thêm click")
+                    case "error":
+                        self._active_status().set("Lỗi: " + event["reason"])
+                        self.append_log("Lỗi", event["reason"])
+                        if event.get("diagnosis"):
+                            self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "worker_done":
+                        self._set_start_buttons(
+                            "disabled" if getattr(self, "_update_blocked", False) else "normal"
+                        )
+                        self.stop_button.configure(state="disabled")
+                        if hasattr(self, "cozy_stop_button"):
+                            self.cozy_stop_button.configure(state="disabled")
+                        if hasattr(self, "fishing_stop_button"):
+                            self.fishing_stop_button.configure(state="disabled")
+                        if hasattr(self, "campaign_stop_button"):
+                            self.campaign_stop_button.configure(state="disabled")
+                        if self._clear_after_stop:
+                            self._clear_after_stop = False
+                            self._clear_logs_now()
+                        self._apply_update()
+                    case "update_checking":
+                        self.update_button.configure(state="disabled", text="Đang kiểm tra...")
+                    case "update_check_done":
+                        if self.update_button.cget("text") == "Đang kiểm tra...":
+                            self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                    case "update_available" | "update_mandatory":
                         self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
-                elif kind in ("update_available", "update_mandatory"):
-                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
-                    manifest = event["manifest"]
-                    notes = "\n".join(manifest.app.notes)
-                    mandatory = kind == "update_mandatory"
-                    if mandatory:
-                        self._update_blocked = True
-                        self._set_start_buttons("disabled")
-                    else:
+                        manifest = event["manifest"]
+                        notes = "\n".join(manifest.app.notes)
+                        mandatory = kind == "update_mandatory"
+                        if mandatory:
+                            self._update_blocked = True
+                            self._set_start_buttons("disabled")
+                        else:
+                            self._update_blocked = False
+                            if self.worker is None or not self.worker.is_alive():
+                                self._set_start_buttons("normal")
+                        prompt = (
+                            f"GameTool v{manifest.app.latest_version} đã có.\n{notes}\n\nCập nhật ngay?"
+                        )
+                        accepted = mandatory or messagebox.askyesno(
+                            "Cập nhật GameTool", prompt, parent=self.root
+                        )
+                        if accepted:
+                            if mandatory and self.worker is not None and self.worker.is_alive():
+                                self.stop()
+                            self._download_update("app")
+                        else:
+                            self.updates.dismissed.add(manifest.app.latest_version)
+                    case "assets_available":
+                        self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                        self._download_update("assets")
+                    case "update_downloading":
+                        self.update_button.configure(state="disabled")
+                        self.cancel_update_button.configure(state="normal")
+                        self.append_log("Cập nhật", f"Đang tải {event['kind']}")
+                    case "update_progress":
+                        self.update_progress.configure(value=100 * event["done"] / event["total"])
+                    case "update_ready":
+                        self.update_button.configure(state="normal")
+                        self.cancel_update_button.configure(state="disabled")
+                        self._pending_update = (event["kind"], event["path"])
+                        self._apply_update()
+                    case "update_current":
+                        self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
                         self._update_blocked = False
                         if self.worker is None or not self.worker.is_alive():
                             self._set_start_buttons("normal")
-                    prompt = (
-                        f"GameTool v{manifest.app.latest_version} đã có.\n{notes}\n\nCập nhật ngay?"
-                    )
-                    accepted = mandatory or messagebox.askyesno(
-                        "Cập nhật GameTool", prompt, parent=self.root
-                    )
-                    if accepted:
-                        if mandatory and self.worker is not None and self.worker.is_alive():
-                            self.stop()
-                        self._download_update("app")
-                    else:
-                        self.updates.dismissed.add(manifest.app.latest_version)
-                elif kind == "assets_available":
-                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
-                    self._download_update("assets")
-                elif kind == "update_downloading":
-                    self.update_button.configure(state="disabled")
-                    self.cancel_update_button.configure(state="normal")
-                    self.append_log("Cập nhật", f"Đang tải {event['kind']}")
-                elif kind == "update_progress":
-                    self.update_progress.configure(value=100 * event["done"] / event["total"])
-                elif kind == "update_ready":
-                    self.update_button.configure(state="normal")
-                    self.cancel_update_button.configure(state="disabled")
-                    self._pending_update = (event["kind"], event["path"])
-                    self._apply_update()
-                elif kind == "update_current":
-                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
-                    self._update_blocked = False
-                    if self.worker is None or not self.worker.is_alive():
-                        self._set_start_buttons("normal")
-                    messagebox.showinfo(
-                        "Cập nhật",
-                        f"Bạn đang dùng bản mới nhất (v{event['version']})",
-                        parent=self.root,
-                    )
-                elif kind == "update_blocked":
-                    self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
-                    self._update_blocked = True
-                    self._active_control().stop_event.set()
-                    self._set_start_buttons("disabled")
-                    messagebox.showerror("GameTool tạm dừng", event["message"], parent=self.root)
-                elif kind == "update_error":
-                    self.update_button.configure(state="normal", text="Thử lại")
-                    self.cancel_update_button.configure(state="disabled")
-                    self.append_log("Cập nhật lỗi", event["message"])
-                    messagebox.showerror("Cập nhật lỗi", event["message"], parent=self.root)
-                elif kind == "assets_applied":
-                    self.append_log("Dữ liệu", f"Đã cập nhật v{event['version']}")
-                elif kind == "assets_rollback":
-                    self.version_var.set(f"GameTool v{__version__} · Dữ liệu v{event['version']}")
-                    self.append_log(
-                        "Dữ liệu lỗi", f"Đã quay về v{event['version']}: {event['message']}"
-                    )
+                        messagebox.showinfo(
+                            "Cập nhật",
+                            f"Bạn đang dùng bản mới nhất (v{event['version']})",
+                            parent=self.root,
+                        )
+                    case "update_blocked":
+                        self.update_button.configure(state="normal", text="Kiểm tra cập nhật")
+                        self._update_blocked = True
+                        self._active_control().stop_event.set()
+                        self._set_start_buttons("disabled")
+                        messagebox.showerror("GameTool tạm dừng", event["message"], parent=self.root)
+                    case "update_error":
+                        self.update_button.configure(state="normal", text="Thử lại")
+                        self.cancel_update_button.configure(state="disabled")
+                        self.append_log("Cập nhật lỗi", event["message"])
+                        messagebox.showerror("Cập nhật lỗi", event["message"], parent=self.root)
+                    case "assets_applied":
+                        self.append_log("Dữ liệu", f"Đã cập nhật v{event['version']}")
+                    case "assets_rollback":
+                        self.version_var.set(f"GameTool v{__version__} · Dữ liệu v{event['version']}")
+                        self.append_log(
+                            "Dữ liệu lỗi", f"Đã quay về v{event['version']}: {event['message']}"
+                        )
         except queue.Empty:
             pass
         self._apply_update()
@@ -1109,6 +1803,7 @@ class GameToolWindow:
         self.control.stop_event.set()
         self.cozy_control.stop_event.set()
         self.fishing_control.stop_event.set()
+        self.campaign_control.stop_event.set()
         self.root.destroy()
 
 

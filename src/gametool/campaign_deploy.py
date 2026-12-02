@@ -1,0 +1,552 @@
+"""Complete a campaign formation from the roster using cached formation and sprite data."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from gametool.campaign_card_cache import CampaignCardCache
+from gametool.campaign_formations import FormationLookup
+from gametool.campaign_recall import (
+    CampaignBoardDetector,
+    CampaignDeploymentCountReader,
+    CampaignSlot,
+    DeployedTatari,
+    campaign_board_grid,
+    confirm_recall_count,
+    recall_slot_reason,
+)
+from gametool.core import Frame, FrameSource, InputController, Point
+from gametool.tatari_assets import TatariReference
+
+
+@dataclass(frozen=True, slots=True)
+class DeploymentOutcome:
+    frame: Frame
+    deployed: tuple[str, ...]
+    missing: tuple[str, ...]
+    reason: str
+    attempts: int
+
+
+def missing_deployments(
+    lookup: FormationLookup, slots: tuple[CampaignSlot, ...], recalled: set[tuple[int, int]]
+) -> tuple[str, ...]:
+    """Use the recall scan as the inventory; never scan the full board again."""
+    recommended = {placement.tatari.family.casefold() for placement in lookup.positions}
+    present = {
+        slot.candidates[0].tatari.family.casefold()
+        for slot in slots
+        if (slot.row, slot.column) not in recalled
+        and recall_slot_reason(slot, recommended) == "recommended"
+    }
+    return tuple(
+        placement.tatari.name
+        for placement in lookup.positions
+        if placement.tatari.family.casefold() not in present
+    )
+
+
+def _roster(image: np.ndarray) -> np.ndarray:
+    return image[595:795, 10:470]
+
+
+def _same_roster(first: np.ndarray, second: np.ndarray) -> bool:
+    return float(np.mean(cv2.absdiff(_roster(first), _roster(second)))) < 3
+
+
+def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
+    """Read card centers from their top borders after any horizontal scroll offset."""
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    dark = gray[594, :] < 70
+    runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
+    centers = [
+        (int(left) + int(right)) // 2
+        for left, right in runs
+        if right - left >= 55 and left >= 10 and right <= 500
+    ]
+    return tuple(Point(x, y) for y in (645, 745) for x in centers)
+
+
+def _card_is_deployed(image: np.ndarray, point: Point) -> bool:
+    card = image[point.y - 35 : point.y + 35, point.x - 35 : point.x + 35]
+    return float(np.mean(card)) < 95
+
+
+class CampaignCardFeatureMatcher:
+    """Match cropped card portraits against sprite details, reusing descriptors."""
+
+    def __init__(self, board: CampaignBoardDetector):
+        self.board = board
+        self.sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)
+        self.matcher = cv2.BFMatcher()
+        self.templates: dict[str, list[tuple[TatariReference, np.ndarray]]] = {}
+
+    def _templates(self, element: str) -> list[tuple[TatariReference, np.ndarray]]:
+        if element in self.templates:
+            return self.templates[element]
+        found: list[tuple[TatariReference, np.ndarray]] = []
+        seen: set[str] = set()
+        for tatari, _, _, _, _ in self.board.templates:
+            if tatari.element != element or tatari.name in seen:
+                continue
+            seen.add(tatari.name)
+            sprite = cv2.imread(str(tatari.image_path), cv2.IMREAD_UNCHANGED)
+            if sprite is None or sprite.shape[2] != 4:
+                continue
+            color = cv2.resize(sprite[:, :, :3], (280, 260))
+            mask = np.uint8(cv2.resize(sprite[:, :, 3], (280, 260)) > 128) * 255
+            _, descriptors = self.sift.detectAndCompute(color, mask)
+            if descriptors is not None and len(descriptors) >= 2:
+                found.append((tatari, descriptors))
+        self.templates[element] = found
+        return found
+
+    def match(
+        self,
+        image: np.ndarray,
+        point: Point,
+        element: str,
+        color_best: tuple[float, TatariReference],
+        color_second: tuple[float, TatariReference | None],
+    ) -> TatariReference | None:
+        card = cv2.resize(
+            image[point.y - 35 : point.y + 30, point.x - 35 : point.x + 35],
+            (280, 260),
+        )
+        _, card_descriptors = self.sift.detectAndCompute(card, None)
+        if card_descriptors is None or len(card_descriptors) < 2:
+            return None
+        ranked: dict[str, tuple[int, TatariReference]] = {}
+        for tatari, descriptors in self._templates(element):
+            pairs = self.matcher.knnMatch(descriptors, card_descriptors, k=2)
+            count = sum(first.distance < 0.75 * second.distance for first, second in pairs)
+            family = tatari.family.casefold()
+            if family not in ranked or count > ranked[family][0]:
+                ranked[family] = (count, tatari)
+        if not ranked:
+            return None
+        best, second = (
+            sorted(ranked.values(), reverse=True, key=lambda item: item[0]) + [(0, None)]
+        )[:2]
+        if best[0] >= 18 and best[0] - second[0] >= 6:
+            return best[1]
+        if (
+            best[0] >= 10
+            and best[0] - second[0] >= 3
+            and color_best[1].family == best[1].family
+            and color_best[0] >= 0.4
+            and color_best[0] - color_second[0] >= 0.045
+        ):
+            return best[1]
+        return None
+
+
+def _identify_roster_card(
+    image: np.ndarray,
+    point: Point,
+    board: CampaignBoardDetector,
+    element: str,
+    card_cache: CampaignCardCache | None = None,
+) -> TatariReference | None:
+    """Match the portrait under its tier background using cached transparent sprites."""
+    if card_cache is not None:
+        cached = card_cache.match(image, point, "available", element)
+        if cached is not None:
+            for tatari, _, _, _, _ in board.templates:
+                if tatari.family.casefold() == cached[0] and tatari.tier == cached[1]:
+                    return tatari
+    portrait = image[point.y - 40 : point.y + 40, point.x - 40 : point.x + 40]
+    ranked: dict[str, tuple[float, TatariReference]] = {}
+    for tatari, _, color, mask, _ in board.templates:
+        if tatari.element != element or any(
+            size > limit for size, limit in zip(color.shape[:2], portrait.shape[:2])
+        ):
+            continue
+        scores = cv2.matchTemplate(portrait, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+        score = float(np.nanmax(np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)))
+        previous = ranked.get(tatari.family)
+        if previous is None or score > previous[0]:
+            ranked[tatari.family] = (score, tatari)
+    if not ranked:
+        return None
+    best, second = (
+        sorted(ranked.values(), reverse=True, key=lambda item: item[0]) + [(0.0, None)]
+    )[:2]
+    confident_color = best[0] >= 0.5 and best[0] - second[0] >= 0.08
+    if confident_color and best[0] >= 0.6:
+        return best[1]
+    matcher = getattr(board, "_roster_feature_matcher", None)
+    if matcher is None:
+        matcher = CampaignCardFeatureMatcher(board)
+        board._roster_feature_matcher = matcher
+    featured = matcher.match(image, point, element, best, second)
+    if featured is not None:
+        return featured
+    if confident_color:
+        return best[1]
+    # Equipment and star effects can cover the face. Compare the unobstructed
+    # lower part of every sprite before giving up on the card.
+    lower_ranked: dict[str, tuple[float, TatariReference]] = {}
+    for tatari, _, color, mask, _ in board.templates:
+        if tatari.element != element or any(
+            size > limit for size, limit in zip(color.shape[:2], portrait.shape[:2])
+        ):
+            continue
+        lower_mask = mask.copy()
+        lower_mask[: int(color.shape[0] * 0.55)] = 0
+        if cv2.countNonZero(lower_mask) < 50:
+            continue
+        scores = cv2.matchTemplate(portrait, color, cv2.TM_CCOEFF_NORMED, mask=lower_mask)
+        score = float(np.nanmax(np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)))
+        previous = lower_ranked.get(tatari.family)
+        if previous is None or score > previous[0]:
+            lower_ranked[tatari.family] = (score, tatari)
+    if not lower_ranked:
+        return None
+    lower_best, lower_second = (
+        sorted(lower_ranked.values(), reverse=True, key=lambda item: item[0]) + [(0.0, None)]
+    )[:2]
+    if lower_best[0] >= 0.52 and lower_best[0] - lower_second[0] >= 0.018:
+        return lower_best[1]
+    return None
+
+
+def _wait_for_roster(source: FrameSource, frame: Frame) -> Frame:
+    """Element changes can show empty card backgrounds while portraits load."""
+    current = frame
+    for _ in range(10):
+        edges = []
+        for x in (145, 235, 325, 415):
+            portrait = cv2.cvtColor(current.image[625:675, x - 25 : x + 25], cv2.COLOR_BGR2GRAY)
+            edges.append(float(np.mean(cv2.Canny(portrait, 50, 120))))
+        if max(edges) >= 30:
+            return current
+        time.sleep(0.3)
+        next_frame = source.latest()
+        if next_frame is None:
+            raise RuntimeError("No frame while campaign cards load")
+        current = next_frame
+    raise RuntimeError("Campaign cards did not load")
+
+
+def _scroll_roster(
+    source: FrameSource,
+    frame: Frame,
+    controller: InputController,
+    start: Point,
+    end: Point,
+) -> tuple[Frame, bool]:
+    controller.swipe(start, end, 300)
+    previous: Frame | None = None
+    for capture_number in range(1, 11):
+        time.sleep(0.3)
+        current = source.latest()
+        if current is None:
+            raise RuntimeError("No frame after campaign roster scroll")
+        if (
+            capture_number >= 3
+            and previous is not None
+            and float(np.mean(cv2.absdiff(_roster(previous.image), _roster(current.image))))
+            < 0.5
+        ):
+            settled = _wait_for_roster(source, current)
+            return settled, _same_roster(frame.image, settled.image)
+        previous = current
+    raise RuntimeError("Campaign roster did not settle after scrolling")
+
+
+def _new_slot(
+    before: np.ndarray, after: np.ndarray, board: CampaignBoardDetector
+) -> tuple[int, int] | None:
+    changed = []
+    for row in range(1, 6):
+        for column in range(1, 6):
+            before_center = campaign_board_grid(before).center(row, column)
+            after_center = campaign_board_grid(after).center(row, column)
+            if board._badge_pixels(before, before_center) < 50 <= board._badge_pixels(after, after_center):
+                changed.append((row, column))
+    return changed[0] if len(changed) == 1 else None
+
+
+def _confident_identity(slot: CampaignSlot | None) -> DeployedTatari | None:
+    if slot is None or not slot.candidates:
+        return None
+    candidate = slot.candidates[0]
+    if candidate.score < 0.5:
+        return None
+    other_family = next(
+        (item for item in slot.candidates[1:] if item.tatari.family != candidate.tatari.family),
+        None,
+    )
+    if other_family is not None and candidate.score - other_family.score < 0.08:
+        return None
+    return candidate
+
+
+def _identify_added_from_board(
+    before: np.ndarray, after: np.ndarray, board: CampaignBoardDetector, element: str
+) -> DeployedTatari | None:
+    """Compare board identities when units shift and badge changes do not locate one slot."""
+    identities: list[dict[str, DeployedTatari]] = []
+    for image in (before, after):
+        found: dict[str, DeployedTatari] = {}
+        for row in range(1, 6):
+            for column in range(1, 6):
+                center = campaign_board_grid(image).center(row, column)
+                if board._badge_pixels(image, center) < 50:
+                    continue
+                candidate = _confident_identity(board.identify_slot(image, row, column, element))
+                if candidate is not None:
+                    found[candidate.tatari.name.casefold()] = candidate
+        identities.append(found)
+    added = identities[1].keys() - identities[0].keys()
+    return identities[1][next(iter(added))] if len(added) == 1 else None
+
+
+def deploy_missing(
+    frame: Frame,
+    lookup: FormationLookup,
+    slots: tuple[CampaignSlot, ...],
+    recalled: set[tuple[int, int]],
+    source: FrameSource,
+    controller: InputController,
+    board: CampaignBoardDetector,
+    count_reader: CampaignDeploymentCountReader,
+    *,
+    known_families: set[str] | None = None,
+    can_act: Callable[[np.ndarray], bool] = lambda image: True,
+    should_stop: Callable[[], bool] = lambda: False,
+    on_progress: Callable[[str], None] = lambda _message: None,
+    max_attempts: int = 12,
+    max_duration_s: float = 120,
+    card_cache: CampaignCardCache | None = None,
+) -> DeploymentOutcome:
+    """Probe undeployed cards by element, keep confirmed matches and undo other probes."""
+    if lookup.formation is None:
+        raise ValueError("Campaign formation is missing")
+    missing_names = (
+        {
+            placement.tatari.name
+            for placement in lookup.positions
+            if placement.tatari.family.casefold() not in known_families
+        }
+        if known_families is not None
+        else set(missing_deployments(lookup, slots, recalled))
+    )
+    target_count = len(lookup.positions)
+    missing = {
+        placement.tatari.family.casefold(): placement.tatari.name
+        for placement in lookup.positions
+        if placement.tatari.name in missing_names
+    }
+    deployed: list[str] = []
+    attempts = 0
+    current = frame
+    if not can_act(current.image):
+        return DeploymentOutcome(current, (), tuple(missing.values()), "screen_unavailable", 0)
+    count = count_reader.read(current.image)
+    if count is None:
+        return DeploymentOutcome(current, (), tuple(missing.values()), "count_unknown", 0)
+    if not missing:
+        return DeploymentOutcome(
+            current, (), (), "complete" if count == target_count else "inventory_unverified", 0
+        )
+    if count >= target_count:
+        return DeploymentOutcome(current, (), tuple(missing.values()), "capacity", 0)
+    deadline = time.monotonic() + max_duration_s
+    for group in lookup.groups:
+        if not missing:
+            break
+        if attempts >= max_attempts or time.monotonic() >= deadline:
+            reason = "attempt_limit" if attempts >= max_attempts else "time_limit"
+            return DeploymentOutcome(
+                current, tuple(deployed), tuple(missing.values()), reason, attempts
+            )
+        wanted = {
+            placement.tatari.family.casefold()
+            for family in group.families
+            for placement in family.placements
+        } & missing.keys()
+        if not wanted:
+            continue
+        if should_stop():
+            return DeploymentOutcome(
+                current, tuple(deployed), tuple(missing.values()), "stopped", attempts
+            )
+        if not can_act(current.image):
+            return DeploymentOutcome(
+                current, tuple(deployed), tuple(missing.values()), "screen_unavailable", attempts
+            )
+        on_progress(f"Đang tìm hệ {group.element}: {len(wanted)} Tatari còn thiếu")
+        controller.tap(
+            Point(
+                {"water": 120, "fire": 180, "grass": 240, "rock": 300, "lightning": 360}[
+                    group.element
+                ],
+                835,
+            )
+        )
+        time.sleep(0.3)
+        next_frame = source.latest()
+        if next_frame is None:
+            raise RuntimeError("No frame after campaign element filter")
+        current = _wait_for_roster(source, next_frame)
+        # Most filters open at the left edge; some retain the previous offset.
+        seen_cards: list[np.ndarray] = []
+        direction = -1
+        for _ in range(160):
+            if not wanted:
+                break
+            if not can_act(current.image):
+                return DeploymentOutcome(
+                    current, tuple(deployed), tuple(missing.values()), "screen_unavailable", attempts
+                )
+            cards = _visible_cards(current.image)
+            if not cards:
+                return DeploymentOutcome(
+                    current,
+                    tuple(deployed),
+                    tuple(missing.values()),
+                    "roster_unrecognized",
+                    attempts,
+                )
+            for point in cards:
+                if should_stop():
+                    return DeploymentOutcome(
+                        current, tuple(deployed), tuple(missing.values()), "stopped", attempts
+                    )
+                if not wanted or count >= target_count:
+                    break
+                if attempts >= max_attempts or time.monotonic() >= deadline:
+                    reason = "attempt_limit" if attempts >= max_attempts else "time_limit"
+                    return DeploymentOutcome(
+                        current, tuple(deployed), tuple(missing.values()), reason, attempts
+                    )
+                if _card_is_deployed(current.image, point):
+                    if card_cache is not None:
+                        cached = card_cache.match(current.image, point, "checked", group.element)
+                        if cached is not None and cached[0] in wanted:
+                            missing.pop(cached[0])
+                            wanted.remove(cached[0])
+                            on_progress(f"Đã có family {cached[0]} trong đội hình")
+                    continue
+                portrait = cv2.resize(
+                    current.image[point.y - 25 : point.y + 25, point.x - 25 : point.x + 25],
+                    (16, 16),
+                    interpolation=cv2.INTER_AREA,
+                )
+                if any(float(np.mean(cv2.absdiff(portrait, seen))) < 8 for seen in seen_cards):
+                    continue
+                seen_cards.append(portrait)
+                card = _identify_roster_card(current.image, point, board, group.element, card_cache)
+                if card is None or card.family.casefold() not in wanted:
+                    continue
+                if not can_act(current.image):
+                    return DeploymentOutcome(
+                        current,
+                        tuple(deployed),
+                        tuple(missing.values()),
+                        "screen_unavailable",
+                        attempts,
+                    )
+                on_progress(f"Đang chọn {card.name} từ thẻ hệ {group.element}")
+                before = current
+                controller.tap(point)
+                confirmation = confirm_recall_count(
+                    source, count_reader, count + 1, timeout_s=12, should_stop=should_stop
+                )
+                attempts += 1
+                if confirmation.stopped:
+                    return DeploymentOutcome(
+                        current, tuple(deployed), tuple(missing.values()), "stopped", attempts
+                    )
+                if confirmation.frame is None:
+                    return DeploymentOutcome(
+                        current,
+                        tuple(deployed),
+                        tuple(missing.values()),
+                        "count_unverified",
+                        attempts,
+                    )
+                current = confirmation.frame
+                if not confirmation.verified:
+                    time.sleep(0.3)
+                    refreshed = source.latest()
+                    if refreshed is None:
+                        return DeploymentOutcome(
+                            current,
+                            tuple(deployed),
+                            tuple(missing.values()),
+                            "count_unverified",
+                            attempts,
+                        )
+                    current = refreshed
+                    observed = count_reader.read(current.image)
+                    if observed == count:
+                        on_progress(f"Thẻ không thêm quân ({attempts} đã kiểm tra)")
+                        continue
+                    if observed != count + 1:
+                        return DeploymentOutcome(
+                            current,
+                            tuple(deployed),
+                            tuple(missing.values()),
+                            "count_unverified",
+                            attempts,
+                        )
+                slot_position = _new_slot(before.image, current.image, board)
+                identified = (
+                    board.identify_slot(current.image, *slot_position, group.element)
+                    if slot_position is not None
+                    else None
+                )
+                candidate = _confident_identity(identified)
+                if candidate is not None and candidate.tatari.family != card.family:
+                    on_progress("Tên Tatari trên thẻ và trên bàn không khớp; giữ nguyên và dừng")
+                    return DeploymentOutcome(
+                        current,
+                        tuple(deployed),
+                        tuple(missing.values()),
+                        "identity_conflict",
+                        attempts,
+                    )
+                family = card.family.casefold()
+                missing.pop(family)
+                deployed.append(card.name)
+                wanted.remove(family)
+                count += 1
+                if card_cache is not None:
+                    card_cache.remember(before.image, current.image, point, card)
+                on_progress(f"Đã thêm {deployed[-1]} ({count}/15)")
+            if count >= target_count or not wanted:
+                break
+            if not can_act(current.image):
+                return DeploymentOutcome(
+                    current, tuple(deployed), tuple(missing.values()), "screen_unavailable", attempts
+                )
+            start, end = (
+                (Point(315, 625), Point(230, 625))
+                if direction == -1
+                else (Point(230, 625), Point(315, 625))
+            )
+            current, same = _scroll_roster(source, current, controller, start, end)
+            if same:
+                if direction == 1:
+                    break
+                direction = 1
+        if count >= target_count:
+            break
+    reason = (
+        "complete"
+        if not missing and count == target_count
+        else "inventory_unverified"
+        if not missing
+        else "capacity"
+        if count >= target_count
+        else "not_found"
+    )
+    return DeploymentOutcome(current, tuple(deployed), tuple(missing.values()), reason, attempts)

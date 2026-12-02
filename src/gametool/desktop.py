@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol, cast
 
 import cv2
 
+from gametool.capture_diagnostics import CaptureMonitor, CaptureTrace
 from gametool.core import Frame, InputController, Point, TextInputController, ZoomInputController
 from gametool.engine import Runner
 from gametool.fishing import FishingRunner
@@ -410,12 +411,27 @@ def run_session(
     density: int,
     verify_resolution: bool = True,
 ) -> str:
+    trace = CaptureTrace(output)
+    monitor = CaptureMonitor(trace)
+    runner: Runner | None = None
+
+    def next_frame() -> Frame | None:
+        started = time.monotonic()
+        captured = source.latest()
+        if captured is None:
+            return None
+        _, diagnostics = monitor.observe(captured, source, (time.monotonic() - started) * 1000)
+        for event in diagnostics:
+            write_log_event(output, event)
+            emit(event)
+        return captured
+
     source.start()
     try:
-        frame = source.latest()
+        frame = next_frame()
         while frame is None and not control.stop_event.is_set():
             control.stop_event.wait(0.01)
-            frame = source.latest()
+            frame = next_frame()
         if control.stop_event.is_set():
             emit({"event": "stopped"})
             return "stopped"
@@ -442,6 +458,7 @@ def run_session(
                 return "stopped"
             while runner.events:
                 event = runner.events.pop(0)
+                monitor.record_event(event)
                 if event["event"] == "pause":
                     continue
                 if event.get("screen") == "timing" and hasattr(source, "last_backend"):
@@ -452,17 +469,23 @@ def run_session(
             if runner.paused_reason:
                 screenshot = output / time.strftime("paused_%Y%m%d_%H%M%S.png")
                 cv2.imwrite(str(screenshot), frame.image)
-                event = {"event": "pause", "reason": runner.paused_reason, "frame": str(screenshot)}
+                trace_path = trace.save(runner.paused_reason, runner)
+                event = {
+                    "event": "pause",
+                    "reason": runner.paused_reason,
+                    "frame": str(screenshot),
+                    "trace": str(trace_path),
+                }
                 write_log_event(output, event)
                 emit(event)
                 return "paused"
             if runner.finished:
                 emit({"event": "session_end", "reason": runner.finished_reason})
                 return "finished"
-            frame = source.latest()
+            frame = next_frame()
             while frame is None and not control.stop_event.is_set():
                 control.stop_event.wait(0.01)
-                frame = source.latest()
+                frame = next_frame()
             if control.stop_event.is_set():
                 break
             assert frame is not None
@@ -470,6 +493,21 @@ def run_session(
                 check_resolution(source.raw_width, source.raw_height)
         emit({"event": "stopped"})
         return "stopped"
+    except Exception as error:
+        if trace.frames:
+            try:
+                trace_path = trace.save(f"{type(error).__name__}: {error}", runner)
+                event = {
+                    "event": "capture_diagnostic",
+                    "kind": "session_error",
+                    "reason": str(error),
+                    "trace": str(trace_path),
+                }
+                write_log_event(output, event)
+                emit(event)
+            except OSError:
+                pass
+        raise
     finally:
         control.detach()
         source.stop()
@@ -483,13 +521,20 @@ def wait_for_start(
     output: Path | None = None,
     emit: Callable[[dict[str, Any]], None] | None = None,
 ) -> bool:
+    trace = CaptureTrace(output) if output is not None else None
     source.start()
     try:
         runner = make_runner()
         detector = runner.screens["init"]["detectors"][0]
         deadline = time.monotonic() + 30
         while not control.stop_event.is_set():
+            capture_started = time.monotonic()
             frame = source.latest()
+            if frame is not None and trace is not None:
+                captured_at = time.monotonic()
+                trace.record(
+                    frame, source, (captured_at - capture_started) * 1000, captured_at=captured_at
+                )
             if frame is None:
                 deadline = time.monotonic() + 30
                 control.stop_event.wait(0.01)
@@ -505,6 +550,8 @@ def wait_for_start(
                 runner.process(frame)
                 while runner.events:
                     event = runner.events.pop(0)
+                    if trace is not None:
+                        trace.add_event(event)
                     if output is not None:
                         write_log_event(output, event)
                     if emit is not None:
@@ -515,8 +562,10 @@ def wait_for_start(
                     screenshot = output / time.strftime("start_timeout_%Y%m%d_%H%M%S.png")
                     if not cv2.imwrite(str(screenshot), frame.image):
                         raise OSError(f"Could not save screenshot: {screenshot}")
+                    trace_path = trace.save("start timeout", runner) if trace is not None else None
                     raise RuntimeError(
-                        f"LDPlayer did not return to module start; start timeout frame: {screenshot}"
+                        f"LDPlayer did not return to module start; start timeout frame: {screenshot}; "
+                        f"trace: {trace_path}"
                     )
                 raise RuntimeError("LDPlayer did not return to module start")
         return False

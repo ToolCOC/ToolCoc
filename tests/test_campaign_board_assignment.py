@@ -1,0 +1,61 @@
+from pathlib import Path
+
+import cv2
+
+from gametool.campaign_board_assignment import assign_families
+from gametool.campaign_runtime import CampaignRuntime
+
+
+def test_campaign_board_assignment_finds_two_units_with_hidden_badges():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_fifteen_two_hidden.png"))
+    assert image is not None
+    families = {
+        placement.tatari.family.casefold()
+        for placement in runtime.formation("35-40").positions
+    }
+
+    actual = assign_families(image, runtime.board, families)
+
+    assert actual is not None
+    assert len(actual) == 15
+    assert actual[(3, 1)] == "zapup"
+    assert actual[(4, 1)] == "capywata"
+    assert set(actual.values()) == families
+
+
+def test_campaign_board_assignment_uses_sprite_details_to_find_missing_family():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_thirteen_two_missing.png"))
+    assert image is not None
+    families = {
+        placement.tatari.family.casefold()
+        for placement in runtime.formation("35-40").positions
+    }
+
+    actual = assign_families(image, runtime.board, families, count=13)
+
+    assert actual is not None
+    assert len(actual) == 13
+    assert actual[(5, 4)] == "dewgrub"
+    assert families - set(actual.values()) == {"waddledo", "blueflick"}
+
+
+def test_campaign_board_assignment_reads_compressed_board_after_camera_zoom():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_small_board_14.png"))
+    assert image is not None
+    families = {
+        placement.tatari.family.casefold()
+        for placement in runtime.formation("35-41").positions
+    }
+
+    actual = assign_families(image, runtime.board, families, count=14)
+
+    assert actual is not None
+    assert len(actual) == 14
+    assert actual[(2, 2)] == "voltkit"
+    assert families - set(actual.values()) == {"clucky"}

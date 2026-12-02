@@ -1,0 +1,1442 @@
+{
+  "Ashlarva": {
+    "1": {
+      "name": "Ashlarva",
+      "file": "ashlarva/t1-ashlarva.png",
+      "source": "https://tatadex.site/tatari/ashlarva.webp?v=4"
+    },
+    "2": {
+      "name": "Firecoil",
+      "file": "ashlarva/t2-firecoil.png",
+      "source": "https://tatadex.site/tatari/firecoil.webp?v=4"
+    },
+    "3": {
+      "name": "Charflutter",
+      "file": "ashlarva/t3-charflutter.png",
+      "source": "https://tatadex.site/tatari/charflutter.webp?v=4"
+    },
+    "4": {
+      "name": "Chrysolaria",
+      "file": "ashlarva/t4-chrysolaria.png",
+      "source": "https://tatadex.site/tatari/chrysolaria.webp?v=4"
+    }
+  },
+  "Blowfin": {
+    "1": {
+      "name": "Blowfin",
+      "file": "blowfin/t1-blowfin.png",
+      "source": "https://tatadex.site/tatari/blowfin.webp?v=4"
+    },
+    "2": {
+      "name": "Puffbelly",
+      "file": "blowfin/t2-puffbelly.png",
+      "source": "https://tatadex.site/tatari/puffbelly.webp?v=4"
+    },
+    "3": {
+      "name": "Chefugu",
+      "file": "blowfin/t3-chefugu.png",
+      "source": "https://tatadex.site/tatari/chefugu.webp?v=4"
+    },
+    "4": {
+      "name": "Pyromaki",
+      "file": "blowfin/t4-pyromaki.png",
+      "source": "https://tatadex.site/tatari/pyromaki.webp?v=4"
+    }
+  },
+  "Blueflick": {
+    "1": {
+      "name": "Blueflick",
+      "file": "blueflick/t1-blueflick.png",
+      "source": "https://tatadex.site/tatari/blueflick.webp?v=4"
+    },
+    "2": {
+      "name": "Ignisnap",
+      "file": "blueflick/t2-ignisnap.png",
+      "source": "https://tatadex.site/tatari/ignisnap.webp?v=4"
+    },
+    "3": {
+      "name": "Azurion",
+      "file": "blueflick/t3-azurion.png",
+      "source": "https://tatadex.site/tatari/azurion.webp?v=4"
+    },
+    "4": {
+      "name": "Newflamander",
+      "file": "blueflick/t4-newflamander.png",
+      "source": "https://tatadex.site/tatari/newflamander.webp?v=4"
+    }
+  },
+  "Bonobean": {
+    "1": {
+      "name": "Bonobean",
+      "file": "bonobean/t1-bonobean.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/bonobean.png"
+    },
+    "2": {
+      "name": "Titanape",
+      "file": "bonobean/t2-titanape.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/titanape.png"
+    },
+    "3": {
+      "name": "Grangutan",
+      "file": "bonobean/t3-grangutan.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/grangutan.png"
+    },
+    "4": {
+      "name": "Primakong",
+      "file": "bonobean/t4-primakong.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/primakong.png"
+    }
+  },
+  "Budboo": {
+    "1": {
+      "name": "Budboo",
+      "file": "budboo/t1-budboo.png",
+      "source": "https://tatadex.site/tatari/budboo.webp?v=4"
+    },
+    "2": {
+      "name": "Snapshade",
+      "file": "budboo/t2-snapshade.png",
+      "source": "https://tatadex.site/tatari/snapshade.webp?v=4"
+    },
+    "3": {
+      "name": "Thornwisp",
+      "file": "budboo/t3-thornwisp.png",
+      "source": "https://tatadex.site/tatari/thornwisp.webp?v=4"
+    },
+    "4": {
+      "name": "Chomperwraith",
+      "file": "budboo/t4-chomperwraith.png",
+      "source": "https://tatadex.site/tatari/chomperwraith.webp?v=4"
+    }
+  },
+  "Buddi": {
+    "1": {
+      "name": "Buddi",
+      "file": "buddi/t1-buddi.png",
+      "source": "https://tatadex.site/tatari/buddi.webp?v=4"
+    },
+    "2": {
+      "name": "Sunfleur",
+      "file": "buddi/t2-sunfleur.png",
+      "source": "https://tatadex.site/tatari/sunfleur.webp?v=4"
+    },
+    "3": {
+      "name": "Solaflora",
+      "file": "buddi/t3-solaflora.png",
+      "source": "https://tatadex.site/tatari/solaflora.webp?v=4"
+    },
+    "4": {
+      "name": "Heliabloom",
+      "file": "buddi/t4-heliabloom.png",
+      "source": "https://tatadex.site/tatari/heliabloom.webp?v=4"
+    }
+  },
+  "Cactobud": {
+    "1": {
+      "name": "Cactobud",
+      "file": "cactobud/t1-cactobud.png",
+      "source": "https://tatadex.site/tatari/cactobud.webp?v=4"
+    },
+    "2": {
+      "name": "Cactobloom",
+      "file": "cactobud/t2-cactobloom.png",
+      "source": "https://tatadex.site/tatari/cactobloom.webp?v=4"
+    },
+    "3": {
+      "name": "Cactoczar",
+      "file": "cactobud/t3-cactoczar.png",
+      "source": "https://tatadex.site/tatari/cactoczar.webp?v=4"
+    },
+    "4": {
+      "name": "Cactobodhi",
+      "file": "cactobud/t4-cactobodhi.png",
+      "source": "https://tatadex.site/tatari/cactobodhi.webp?v=4"
+    }
+  },
+  "Capywata": {
+    "1": {
+      "name": "Capywata",
+      "file": "capywata/t1-capywata.png",
+      "source": "https://tatadex.site/tatari/capywata.webp?v=4"
+    },
+    "2": {
+      "name": "Capypapa",
+      "file": "capywata/t2-capypapa.png",
+      "source": "https://tatadex.site/tatari/capypapa.webp?v=4"
+    }
+  },
+  "Cavyzap": {
+    "1": {
+      "name": "Cavyzap",
+      "file": "cavyzap/t1-cavyzap.png",
+      "source": "https://tatadex.site/tatari/cavyzap.webp?v=4"
+    },
+    "2": {
+      "name": "Hippiehog",
+      "file": "cavyzap/t2-hippiehog.png",
+      "source": "https://tatadex.site/tatari/hippiehog.webp?v=4"
+    },
+    "3": {
+      "name": "Wheekroller",
+      "file": "cavyzap/t3-wheekroller.png",
+      "source": "https://tatadex.site/tatari/wheekroller.webp?v=4"
+    },
+    "4": {
+      "name": "Gigagnash",
+      "file": "cavyzap/t4-gigagnash.png",
+      "source": "https://tatadex.site/tatari/gigagnash.webp?v=4"
+    }
+  },
+  "Cheerling": {
+    "1": {
+      "name": "Cheerling",
+      "file": "cheerling/t1-cheerling.png",
+      "source": "https://tatadex.site/tatari/cheerling.webp?v=4"
+    },
+    "2": {
+      "name": "Cheerlet",
+      "file": "cheerling/t2-cheerlet.png",
+      "source": "https://tatadex.site/tatari/cheerlet.webp?v=4"
+    },
+    "3": {
+      "name": "Cheerspring",
+      "file": "cheerling/t3-cheerspring.png",
+      "source": "https://tatadex.site/tatari/cheerspring.webp?v=4"
+    },
+    "4": {
+      "name": "Cheerstella",
+      "file": "cheerling/t4-cheerstella.png",
+      "source": "https://tatadex.site/tatari/cheerstella.webp?v=4"
+    }
+  },
+  "Cindermunk": {
+    "1": {
+      "name": "Cindermunk",
+      "file": "cindermunk/t1-cindermunk.png",
+      "source": "https://tatadex.site/tatari/cindermunk.webp?v=4"
+    },
+    "2": {
+      "name": "Embertail",
+      "file": "cindermunk/t2-embertail.png",
+      "source": "https://tatadex.site/tatari/embertail.webp?v=4"
+    }
+  },
+  "Clucky": {
+    "1": {
+      "name": "Clucky",
+      "file": "clucky/t1-clucky.png",
+      "source": "https://tatadex.site/tatari/clucky.webp?v=4"
+    },
+    "2": {
+      "name": "Cluckeroo",
+      "file": "clucky/t2-cluckeroo.png",
+      "source": "https://tatadex.site/tatari/cluckeroo.webp?v=4"
+    }
+  },
+  "Cribbler": {
+    "1": {
+      "name": "Cribbler",
+      "file": "cribbler/t1-cribbler.png",
+      "source": "https://tatadex.site/tatari/cribbler.webp?v=4"
+    },
+    "2": {
+      "name": "Clawzor",
+      "file": "cribbler/t2-clawzor.png",
+      "source": "https://tatadex.site/tatari/clawzor.webp?v=4"
+    },
+    "3": {
+      "name": "Dreadclaw",
+      "file": "cribbler/t3-dreadclaw.png",
+      "source": "https://tatadex.site/tatari/dreadclaw.webp?v=4"
+    },
+    "4": {
+      "name": "Cribking",
+      "file": "cribbler/t4-cribking.png",
+      "source": "https://tatadex.site/tatari/cribking.webp?v=4"
+    }
+  },
+  "Dewgrub": {
+    "1": {
+      "name": "Dewgrub",
+      "file": "dewgrub/t1-dewgrub.png",
+      "source": "https://tatadex.site/tatari/dewgrub.webp?v=4"
+    },
+    "2": {
+      "name": "Ripplewing",
+      "file": "dewgrub/t2-ripplewing.png",
+      "source": "https://tatadex.site/tatari/ripplewing.webp?v=4"
+    },
+    "3": {
+      "name": "Waveflutter",
+      "file": "dewgrub/t3-waveflutter.png",
+      "source": "https://tatadex.site/tatari/waveflutter.webp?v=4"
+    },
+    "4": {
+      "name": "Morphanessa",
+      "file": "dewgrub/t4-morphanessa.png",
+      "source": "https://tatadex.site/tatari/morphanessa.webp?v=4"
+    }
+  },
+  "Dolphie": {
+    "1": {
+      "name": "Dolphie",
+      "file": "dolphie/t1-dolphie.png",
+      "source": "https://tatadex.site/tatari/dolphie.webp?v=4"
+    },
+    "2": {
+      "name": "Blubbles",
+      "file": "dolphie/t2-blubbles.png",
+      "source": "https://tatadex.site/tatari/blubbles.webp?v=4"
+    },
+    "3": {
+      "name": "Aquariel",
+      "file": "dolphie/t3-aquariel.png",
+      "source": "https://tatadex.site/tatari/aquariel.webp?v=4"
+    },
+    "4": {
+      "name": "Irisia",
+      "file": "dolphie/t4-irisia.png",
+      "source": "https://tatadex.site/tatari/irisia.webp?v=4"
+    }
+  },
+  "Dozy": {
+    "1": {
+      "name": "Dozy",
+      "file": "dozy/t1-dozy.png",
+      "source": "https://tatadex.site/tatari/dozy.webp?v=4"
+    },
+    "2": {
+      "name": "Snoozebo",
+      "file": "dozy/t2-snoozebo.png",
+      "source": "https://tatadex.site/tatari/snoozebo.webp?v=4"
+    }
+  },
+  "Drilleroo": {
+    "1": {
+      "name": "Drilleroo",
+      "file": "drilleroo/t1-drilleroo.png",
+      "source": "https://tatadex.site/tatari/drilleroo.webp?v=4"
+    },
+    "2": {
+      "name": "Cragolin",
+      "file": "drilleroo/t2-cragolin.png",
+      "source": "https://tatadex.site/tatari/cragolin.webp?v=4"
+    },
+    "3": {
+      "name": "Borelord",
+      "file": "drilleroo/t3-borelord.png",
+      "source": "https://tatadex.site/tatari/borelord.webp?v=4"
+    },
+    "4": {
+      "name": "Armavolve",
+      "file": "drilleroo/t4-armavolve.png",
+      "source": "https://tatadex.site/tatari/armavolve.webp?v=4"
+    }
+  },
+  "Droppit": {
+    "1": {
+      "name": "Droppit",
+      "file": "droppit/t1-droppit.png",
+      "source": "https://tatadex.site/tatari/droppit.webp?v=4"
+    },
+    "2": {
+      "name": "Bubbit",
+      "file": "droppit/t2-bubbit.png",
+      "source": "https://tatadex.site/tatari/bubbit.webp?v=4"
+    },
+    "3": {
+      "name": "Tideon",
+      "file": "droppit/t3-tideon.png",
+      "source": "https://tatadex.site/tatari/tideon.webp?v=4"
+    },
+    "4": {
+      "name": "Haplysia",
+      "file": "droppit/t4-haplysia.png",
+      "source": "https://tatadex.site/tatari/haplysia.webp?v=4"
+    }
+  },
+  "Dumbopus": {
+    "1": {
+      "name": "Dumbopus",
+      "file": "dumbopus/t1-dumbopus.png",
+      "source": "https://tatadex.site/tatari/dumbopus.webp?v=4"
+    },
+    "2": {
+      "name": "Dazopus",
+      "file": "dumbopus/t2-dazopus.png",
+      "source": "https://tatadex.site/tatari/dazopus.webp?v=4"
+    },
+    "3": {
+      "name": "Fishopus",
+      "file": "dumbopus/t3-fishopus.png",
+      "source": "https://tatadex.site/tatari/fishopus.webp?v=4"
+    },
+    "4": {
+      "name": "Lordopus",
+      "file": "dumbopus/t4-lordopus.png",
+      "source": "https://tatadex.site/tatari/lordopus.webp?v=4"
+    }
+  },
+  "Flameow": {
+    "1": {
+      "name": "Flameow",
+      "file": "flameow/t1-flameow.png",
+      "source": "https://tatadex.site/tatari/flameow.webp?v=4"
+    },
+    "2": {
+      "name": "Nekoflare",
+      "file": "flameow/t2-nekoflare.png",
+      "source": "https://tatadex.site/tatari/nekoflare.webp?v=4"
+    },
+    "3": {
+      "name": "Silversear",
+      "file": "flameow/t3-silversear.png",
+      "source": "https://tatadex.site/tatari/silversear.webp?v=4"
+    },
+    "4": {
+      "name": "Cinderclaw",
+      "file": "flameow/t4-cinderclaw.png",
+      "source": "https://tatadex.site/tatari/cinderclaw.webp?v=4"
+    }
+  },
+  "Fluffle": {
+    "1": {
+      "name": "Fluffle",
+      "file": "fluffle/t1-fluffle.png",
+      "source": "https://tatadex.site/tatari/fluffle.webp?v=4"
+    },
+    "2": {
+      "name": "Nimbuzzy",
+      "file": "fluffle/t2-nimbuzzy.png",
+      "source": "https://tatadex.site/tatari/nimbuzzy.webp?v=4"
+    },
+    "3": {
+      "name": "Galewether",
+      "file": "fluffle/t3-galewether.png",
+      "source": "https://tatadex.site/tatari/galewether.webp?v=4"
+    },
+    "4": {
+      "name": "Cosmoram",
+      "file": "fluffle/t4-cosmoram.png",
+      "source": "https://tatadex.site/tatari/cosmoram.webp?v=4"
+    }
+  },
+  "Frostnip": {
+    "1": {
+      "name": "Frostnip",
+      "file": "frostnip/t1-frostnip.png",
+      "source": "https://tatadex.site/tatari/frostnip.webp?v=4"
+    },
+    "2": {
+      "name": "Frostpaw",
+      "file": "frostnip/t2-frostpaw.png",
+      "source": "https://tatadex.site/tatari/frostpaw.webp?v=4"
+    },
+    "3": {
+      "name": "Frostique",
+      "file": "frostnip/t3-frostique.png",
+      "source": "https://tatadex.site/tatari/frostique.webp?v=4"
+    },
+    "4": {
+      "name": "Frostluna",
+      "file": "frostnip/t4-frostluna.png",
+      "source": "https://tatadex.site/tatari/frostluna.webp?v=4"
+    }
+  },
+  "Frugling": {
+    "1": {
+      "name": "Frugling",
+      "file": "frugling/t1-frugling.png",
+      "source": "https://tatadex.site/tatari/frugling.webp?v=4"
+    },
+    "2": {
+      "name": "Frugatoad",
+      "file": "frugling/t2-frugatoad.png",
+      "source": "https://tatadex.site/tatari/frugatoad.webp?v=4"
+    },
+    "3": {
+      "name": "Frugagon",
+      "file": "frugling/t3-frugagon.png",
+      "source": "https://tatadex.site/tatari/frugagon.webp?v=4"
+    },
+    "4": {
+      "name": "Frugantuan",
+      "file": "frugling/t4-frugantuan.png",
+      "source": "https://tatadex.site/tatari/frugantuan.webp?v=4"
+    }
+  },
+  "Fumekit": {
+    "1": {
+      "name": "Fumekit",
+      "file": "fumekit/t1-fumekit.png",
+      "source": "https://tatadex.site/tatari/fumekit.webp?v=4"
+    },
+    "2": {
+      "name": "Sulfunk",
+      "file": "fumekit/t2-sulfunk.png",
+      "source": "https://tatadex.site/tatari/sulfunk.webp?v=4"
+    },
+    "3": {
+      "name": "Magmusk",
+      "file": "fumekit/t3-magmusk.png",
+      "source": "https://tatadex.site/tatari/magmusk.webp?v=4"
+    },
+    "4": {
+      "name": "Blastniff",
+      "file": "fumekit/t4-blastniff.png",
+      "source": "https://tatadex.site/tatari/blastniff.webp?v=4"
+    }
+  },
+  "Funglet": {
+    "1": {
+      "name": "Funglet",
+      "file": "funglet/t1-funglet.png",
+      "source": "https://tatadex.site/tatari/funglet.webp?v=4"
+    },
+    "2": {
+      "name": "Trippet",
+      "file": "funglet/t2-trippet.png",
+      "source": "https://tatadex.site/tatari/trippet.webp?v=4"
+    },
+    "3": {
+      "name": "Hyphoria",
+      "file": "funglet/t3-hyphoria.png",
+      "source": "https://tatadex.site/tatari/hyphoria.webp?v=4"
+    },
+    "4": {
+      "name": "Ecstamira",
+      "file": "funglet/t4-ecstamira.png",
+      "source": "https://tatadex.site/tatari/ecstamira.webp?v=4"
+    }
+  },
+  "Gibber": {
+    "1": {
+      "name": "Gibber",
+      "file": "gibber/t1-gibber.png",
+      "source": "https://tatadex.site/tatari/gibber.webp?v=4"
+    },
+    "2": {
+      "name": "Turtuff",
+      "file": "gibber/t2-turtuff.png",
+      "source": "https://tatadex.site/tatari/turtuff.webp?v=4"
+    },
+    "3": {
+      "name": "Rockshell",
+      "file": "gibber/t3-rockshell.png",
+      "source": "https://tatadex.site/tatari/rockshell.webp?v=4"
+    },
+    "4": {
+      "name": "Terraton",
+      "file": "gibber/t4-terraton.png",
+      "source": "https://tatadex.site/tatari/terraton.webp?v=4"
+    }
+  },
+  "Glowfly": {
+    "1": {
+      "name": "Glowfly",
+      "file": "glowfly/t1-glowfly.png",
+      "source": "https://tatadex.site/tatari/glowfly.webp?v=4"
+    },
+    "2": {
+      "name": "Phosflare",
+      "file": "glowfly/t2-phosflare.png",
+      "source": "https://tatadex.site/tatari/phosflare.webp?v=4"
+    },
+    "3": {
+      "name": "Glimmerwing",
+      "file": "glowfly/t3-glimmerwing.png",
+      "source": "https://tatadex.site/tatari/glimmerwing.webp?v=4"
+    },
+    "4": {
+      "name": "Luminastra",
+      "file": "glowfly/t4-luminastra.png",
+      "source": "https://tatadex.site/tatari/luminastra.webp?v=4"
+    }
+  },
+  "Goonbug": {
+    "1": {
+      "name": "Goonbug",
+      "file": "goonbug/t1-goonbug.png",
+      "source": "https://tatadex.site/tatari/goonbug.webp?v=4"
+    },
+    "2": {
+      "name": "Capobeetle",
+      "file": "goonbug/t2-capobeetle.png",
+      "source": "https://tatadex.site/tatari/capobeetle.webp?v=4"
+    },
+    "3": {
+      "name": "Donscarab",
+      "file": "goonbug/t3-donscarab.png",
+      "source": "https://tatadex.site/tatari/donscarab.webp?v=4"
+    },
+    "4": {
+      "name": "Beetleknight",
+      "file": "goonbug/t4-beetleknight.png",
+      "source": "https://tatadex.site/tatari/beetleknight.webp?v=4"
+    }
+  },
+  "Gopher": {
+    "1": {
+      "name": "Gopher",
+      "file": "gopher/t1-gopher.png",
+      "source": "https://tatadex.site/tatari/gopher.webp?v=4"
+    },
+    "2": {
+      "name": "Watchroo",
+      "file": "gopher/t2-watchroo.png",
+      "source": "https://tatadex.site/tatari/watchroo.webp?v=4"
+    },
+    "3": {
+      "name": "Bastogard",
+      "file": "gopher/t3-bastogard.png",
+      "source": "https://tatadex.site/tatari/bastogard.webp?v=4"
+    },
+    "4": {
+      "name": "Cratzar",
+      "file": "gopher/t4-cratzar.png",
+      "source": "https://tatadex.site/tatari/cratzar.webp?v=4"
+    }
+  },
+  "Hootlet": {
+    "1": {
+      "name": "Hootlet",
+      "file": "hootlet/t1-hootlet.png",
+      "source": "https://tatadex.site/tatari/hootlet.webp?v=4"
+    },
+    "2": {
+      "name": "Tikowl",
+      "file": "hootlet/t2-tikowl.png",
+      "source": "https://tatadex.site/tatari/tikowl.webp?v=4"
+    },
+    "3": {
+      "name": "Chronerva",
+      "file": "hootlet/t3-chronerva.png",
+      "source": "https://tatadex.site/tatari/chronerva.webp?v=4"
+    },
+    "4": {
+      "name": "Hypnostrix",
+      "file": "hootlet/t4-hypnostrix.png",
+      "source": "https://tatadex.site/tatari/hypnostrix.webp?v=4"
+    }
+  },
+  "Humbug": {
+    "1": {
+      "name": "Humbug",
+      "file": "humbug/t1-humbug.png",
+      "source": "https://tatadex.site/tatari/humbug.webp?v=4"
+    },
+    "2": {
+      "name": "Humbleetle",
+      "file": "humbug/t2-humbleetle.png",
+      "source": "https://tatadex.site/tatari/humbleetle.webp?v=4"
+    },
+    "3": {
+      "name": "Zenscarab",
+      "file": "humbug/t3-zenscarab.png",
+      "source": "https://tatadex.site/tatari/zenscarab.webp?v=4"
+    },
+    "4": {
+      "name": "Hierotyrus",
+      "file": "humbug/t4-hierotyrus.png",
+      "source": "https://tatadex.site/tatari/hierotyrus.webp?v=4"
+    }
+  },
+  "Joeyo": {
+    "1": {
+      "name": "Joeyo",
+      "file": "joeyo/t1-joeyo.png",
+      "source": "https://tatadex.site/tatari/joeyo.webp?v=4"
+    },
+    "2": {
+      "name": "Puncharoo",
+      "file": "joeyo/t2-puncharoo.png",
+      "source": "https://tatadex.site/tatari/puncharoo.webp?v=4"
+    },
+    "3": {
+      "name": "Kangachamp",
+      "file": "joeyo/t3-kangachamp.png",
+      "source": "https://tatadex.site/tatari/kangachamp.webp?v=4"
+    },
+    "4": {
+      "name": "Kaiseroo",
+      "file": "joeyo/t4-kaiseroo.png",
+      "source": "https://tatadex.site/tatari/kaiseroo.webp?v=4"
+    }
+  },
+  "Kittazap": {
+    "1": {
+      "name": "Kittazap",
+      "file": "kittazap/t1-kittazap.png",
+      "source": "https://tatadex.site/tatari/kittazap.webp?v=4"
+    },
+    "2": {
+      "name": "Nekowatt",
+      "file": "kittazap/t2-nekowatt.png",
+      "source": "https://tatadex.site/tatari/nekowatt.webp?v=4"
+    },
+    "3": {
+      "name": "Voltazar",
+      "file": "kittazap/t3-voltazar.png",
+      "source": "https://tatadex.site/tatari/voltazar.webp?v=4"
+    },
+    "4": {
+      "name": "Thunderpaw",
+      "file": "kittazap/t4-thunderpaw.png",
+      "source": "https://tatadex.site/tatari/thunderpaw.webp?v=4"
+    }
+  },
+  "Lollama": {
+    "1": {
+      "name": "Lollama",
+      "file": "lollama/t1-lollama.png",
+      "source": "https://tatadex.site/tatari/lollama.webp?v=4"
+    },
+    "2": {
+      "name": "Slobberlama",
+      "file": "lollama/t2-slobberlama.png",
+      "source": "https://tatadex.site/tatari/slobberlama.webp?v=4"
+    },
+    "3": {
+      "name": "Ptooielama",
+      "file": "lollama/t3-ptooielama.png",
+      "source": "https://tatadex.site/tatari/ptooielama.webp?v=4"
+    },
+    "4": {
+      "name": "Blechlama",
+      "file": "lollama/t4-blechlama.png",
+      "source": "https://tatadex.site/tatari/blechlama.webp?v=4"
+    }
+  },
+  "Lullelly": {
+    "1": {
+      "name": "Lullelly",
+      "file": "lullelly/t1-lullelly.png",
+      "source": "https://tatadex.site/tatari/lullely.webp?v=4"
+    },
+    "2": {
+      "name": "Yawnelly",
+      "file": "lullelly/t2-yawnelly.png",
+      "source": "https://tatadex.site/tatari/yawnelly.webp?v=4"
+    },
+    "3": {
+      "name": "Souverelle",
+      "file": "lullelly/t3-souverelle.png",
+      "source": "https://tatadex.site/tatari/souverelle.webp?v=4"
+    },
+    "4": {
+      "name": "Somnrayna",
+      "file": "lullelly/t4-somnrayna.png",
+      "source": "https://tatadex.site/tatari/somnrayna.webp?v=4"
+    }
+  },
+  "Manteeny": {
+    "1": {
+      "name": "Manteeny",
+      "file": "manteeny/t1-manteeny.png",
+      "source": "https://tatadex.site/tatari/manteeny.webp?v=4"
+    },
+    "2": {
+      "name": "Stalkerix",
+      "file": "manteeny/t2-stalkerix.png",
+      "source": "https://tatadex.site/tatari/stalkerix.webp?v=4"
+    },
+    "3": {
+      "name": "Serrabloom",
+      "file": "manteeny/t3-serrabloom.png",
+      "source": "https://tatadex.site/tatari/serrabloom.webp?v=4"
+    },
+    "4": {
+      "name": "Orchitoria",
+      "file": "manteeny/t4-orchitoria.png",
+      "source": "https://tatadex.site/tatari/orchitoria.webp?v=4"
+    }
+  },
+  "Maskfry": {
+    "1": {
+      "name": "Maskfry",
+      "file": "maskfry/t1-maskfry.png",
+      "source": "https://tatadex.site/tatari/maskfry.webp?v=4"
+    },
+    "2": {
+      "name": "Ospisces",
+      "file": "maskfry/t2-ospisces.png",
+      "source": "https://tatadex.site/tatari/ospisces.webp?v=4"
+    },
+    "3": {
+      "name": "Armorjaw",
+      "file": "maskfry/t3-armorjaw.png",
+      "source": "https://tatadex.site/tatari/armorjaw.webp?v=4"
+    },
+    "4": {
+      "name": "Dagondeep",
+      "file": "maskfry/t4-dagondeep.png",
+      "source": "https://tatadex.site/tatari/dagondeep.webp?v=4"
+    }
+  },
+  "Momopo": {
+    "1": {
+      "name": "Momopo",
+      "file": "momopo/t1-momopo.png",
+      "source": "https://tatadex.site/tatari/momopo.webp?v=4"
+    },
+    "2": {
+      "name": "Lulupo",
+      "file": "momopo/t2-lulupo.png",
+      "source": "https://tatadex.site/tatari/lulupo.webp?v=4"
+    },
+    "3": {
+      "name": "Lilypo",
+      "file": "momopo/t3-lilypo.png",
+      "source": "https://tatadex.site/tatari/lilypo.webp?v=4"
+    },
+    "4": {
+      "name": "Gemmapo",
+      "file": "momopo/t4-gemmapo.png",
+      "source": "https://tatadex.site/tatari/gemmapo.webp?v=4"
+    }
+  },
+  "Mudrump": {
+    "1": {
+      "name": "Mudrump",
+      "file": "mudrump/t1-mudrump.png",
+      "source": "https://tatadex.site/tatari/mudrump.webp?v=4"
+    },
+    "2": {
+      "name": "Rockhog",
+      "file": "mudrump/t2-rockhog.png",
+      "source": "https://tatadex.site/tatari/rockhog.webp?v=4"
+    }
+  },
+  "Pandaroo": {
+    "1": {
+      "name": "Pandaroo",
+      "file": "pandaroo/t1-pandaroo.png",
+      "source": "https://tatadex.site/tatari/pandaroo.webp?v=4"
+    },
+    "2": {
+      "name": "Pandaroot",
+      "file": "pandaroo/t2-pandaroot.png",
+      "source": "https://tatadex.site/tatari/pandaroot.webp?v=4"
+    },
+    "3": {
+      "name": "Pandarrior",
+      "file": "pandaroo/t3-pandarrior.png",
+      "source": "https://tatadex.site/tatari/pandarrior.webp?v=4"
+    },
+    "4": {
+      "name": "Pandagrand",
+      "file": "pandaroo/t4-pandagrand.png",
+      "source": "https://tatadex.site/tatari/pandagrand.webp?v=4"
+    }
+  },
+  "Poakie": {
+    "1": {
+      "name": "Poakie",
+      "file": "poakie/t1-poakie.png",
+      "source": "https://tatadex.site/tatari/poakie.webp?v=4"
+    },
+    "2": {
+      "name": "Sizzribb",
+      "file": "poakie/t2-sizzribb.png",
+      "source": "https://tatadex.site/tatari/sizzribb.webp?v=4"
+    },
+    "3": {
+      "name": "Lickflicker",
+      "file": "poakie/t3-lickflicker.png",
+      "source": "https://tatadex.site/tatari/lickflicker.webp?v=4"
+    },
+    "4": {
+      "name": "Ignitoad",
+      "file": "poakie/t4-ignitoad.png",
+      "source": "https://tatadex.site/tatari/ignitoad.webp?v=4"
+    }
+  },
+  "Popa": {
+    "1": {
+      "name": "Popa",
+      "file": "popa/t1-popa.png",
+      "source": "https://tatadex.site/tatari/popa.webp?v=4"
+    },
+    "2": {
+      "name": "Popapouch",
+      "file": "popa/t2-popapouch.png",
+      "source": "https://tatadex.site/tatari/popapouch.webp?v=4"
+    },
+    "3": {
+      "name": "Popagrind",
+      "file": "popa/t3-popagrind.png",
+      "source": "https://tatadex.site/tatari/popagrind.webp?v=4"
+    },
+    "4": {
+      "name": "Popafam",
+      "file": "popa/t4-popafam.png",
+      "source": "https://tatadex.site/tatari/popafam.webp?v=4"
+    }
+  },
+  "Punchimp": {
+    "1": {
+      "name": "Punchimp",
+      "file": "punchimp/t1-punchimp.png",
+      "source": "https://tatadex.site/tatari/punchimp.webp?v=4"
+    },
+    "2": {
+      "name": "Rockfu",
+      "file": "punchimp/t2-rockfu.png",
+      "source": "https://tatadex.site/tatari/rockfu.webp?v=4"
+    },
+    "3": {
+      "name": "Rockwu",
+      "file": "punchimp/t3-rockwu.png",
+      "source": "https://tatadex.site/tatari/rockwu.webp?v=4"
+    },
+    "4": {
+      "name": "Rockong",
+      "file": "punchimp/t4-rockong.png",
+      "source": "https://tatadex.site/tatari/rockong.webp?v=4"
+    }
+  },
+  "Pyropup": {
+    "1": {
+      "name": "Pyropup",
+      "file": "pyropup/t1-pyropup.png",
+      "source": "https://tatadex.site/tatari/pyropup.webp?v=4"
+    },
+    "2": {
+      "name": "Pyrohound",
+      "file": "pyropup/t2-pyrohound.png",
+      "source": "https://tatadex.site/tatari/pyrohound.webp?v=4"
+    },
+    "3": {
+      "name": "Hellhound",
+      "file": "pyropup/t3-hellhound.png",
+      "source": "https://tatadex.site/tatari/hellhound.webp?v=4"
+    },
+    "4": {
+      "name": "Pyrodaemon",
+      "file": "pyropup/t4-pyrodaemon.png",
+      "source": "https://tatadex.site/tatari/pyrodaemon.webp?v=4"
+    }
+  },
+  "Ringtail": {
+    "1": {
+      "name": "Ringtail",
+      "file": "ringtail/t1-ringtail.png",
+      "source": "https://tatadex.site/tatari/ringtail.webp?v=4"
+    },
+    "2": {
+      "name": "Rizzler",
+      "file": "ringtail/t2-rizzler.png",
+      "source": "https://tatadex.site/tatari/rizzler.webp?v=4"
+    },
+    "3": {
+      "name": "Zorrock",
+      "file": "ringtail/t3-zorrock.png",
+      "source": "https://tatadex.site/tatari/zorrock.webp?v=4"
+    },
+    "4": {
+      "name": "Phantothief",
+      "file": "ringtail/t4-phantothief.png",
+      "source": "https://tatadex.site/tatari/phantothief.webp?v=4"
+    }
+  },
+  "Roost": {
+    "1": {
+      "name": "Roost",
+      "file": "roost/t1-roost.png",
+      "source": "https://raw.githubusercontent.com/clashofcrittersbr/clashofcrittersbr.github.io/main/docs/assets/patches/0-52/roost/roost.webp"
+    },
+    "2": {
+      "name": "Rocker",
+      "file": "roost/t2-rocker.png",
+      "source": "https://raw.githubusercontent.com/clashofcrittersbr/clashofcrittersbr.github.io/main/docs/assets/patches/0-52/roost/rocker.webp"
+    },
+    "3": {
+      "name": "Deluroo",
+      "file": "roost/t3-deluroo.png",
+      "source": "https://raw.githubusercontent.com/clashofcrittersbr/clashofcrittersbr.github.io/main/docs/assets/patches/0-52/roost/deluroo.webp"
+    },
+    "4": {
+      "name": "Wacuckoo",
+      "file": "roost/t4-wacuckoo.png",
+      "source": "https://raw.githubusercontent.com/clashofcrittersbr/clashofcrittersbr.github.io/main/docs/assets/patches/0-52/roost/wacuckoo.webp"
+    }
+  },
+  "Rubblet": {
+    "1": {
+      "name": "Rubblet",
+      "file": "rubblet/t1-rubblet.png",
+      "source": "https://tatadex.site/tatari/rubblet.webp?v=4"
+    },
+    "2": {
+      "name": "Cobbledon",
+      "file": "rubblet/t2-cobbledon.png",
+      "source": "https://tatadex.site/tatari/cobbledon.webp?v=4"
+    },
+    "3": {
+      "name": "Rockzilla",
+      "file": "rubblet/t3-rockzilla.png",
+      "source": "https://tatadex.site/tatari/rockzilla.webp?v=4"
+    },
+    "4": {
+      "name": "Meteorax",
+      "file": "rubblet/t4-meteorax.png",
+      "source": "https://tatadex.site/tatari/meteorax.webp?v=4"
+    }
+  },
+  "Sackling": {
+    "1": {
+      "name": "Sackling",
+      "file": "sackling/t1-sackling.png",
+      "source": "https://tatadex.site/tatari/sackling.webp?v=4"
+    },
+    "2": {
+      "name": "Jarachnid",
+      "file": "sackling/t2-jarachnid.png",
+      "source": "https://tatadex.site/tatari/jarachnid.webp?v=4"
+    },
+    "3": {
+      "name": "Terracrawler",
+      "file": "sackling/t3-terracrawler.png",
+      "source": "https://tatadex.site/tatari/terracrawler.webp?v=4"
+    },
+    "4": {
+      "name": "Weaverfang",
+      "file": "sackling/t4-weaverfang.png",
+      "source": "https://tatadex.site/tatari/weaverfang.webp?v=4"
+    }
+  },
+  "Sealing": {
+    "1": {
+      "name": "Sealing",
+      "file": "sealing/t1-sealing.png",
+      "source": "https://tatadex.site/tatari/sealing.webp?v=4"
+    },
+    "2": {
+      "name": "Sealoon",
+      "file": "sealing/t2-sealoon.png",
+      "source": "https://tatadex.site/tatari/sealoon.webp?v=4"
+    },
+    "3": {
+      "name": "Seaswirl",
+      "file": "sealing/t3-seaswirl.png",
+      "source": "https://tatadex.site/tatari/seaswirl.webp?v=4"
+    },
+    "4": {
+      "name": "Sealord",
+      "file": "sealing/t4-sealord.png",
+      "source": "https://tatadex.site/tatari/sealord.webp?v=4"
+    }
+  },
+  "Shardsnail": {
+    "1": {
+      "name": "Shardsnail",
+      "file": "shardsnail/t1-shardsnail.png",
+      "source": "https://tatadex.site/tatari/shardsnail.webp?v=4"
+    },
+    "2": {
+      "name": "Gemsnail",
+      "file": "shardsnail/t2-gemsnail.png",
+      "source": "https://tatadex.site/tatari/gemsnail.webp?v=4"
+    },
+    "3": {
+      "name": "Jewelsnail",
+      "file": "shardsnail/t3-jewelsnail.png",
+      "source": "https://tatadex.site/tatari/jewelsnail.webp?v=4"
+    },
+    "4": {
+      "name": "Crystalsnail",
+      "file": "shardsnail/t4-crystalsnail.png",
+      "source": "https://tatadex.site/tatari/crystalsnail.webp?v=4"
+    }
+  },
+  "Shellshy": {
+    "1": {
+      "name": "Shellshy",
+      "file": "shellshy/t1-shellshy.png",
+      "source": "https://tatadex.site/tatari/shellshy.webp?v=4"
+    },
+    "2": {
+      "name": "Boldclaw",
+      "file": "shellshy/t2-boldclaw.png",
+      "source": "https://tatadex.site/tatari/boldclaw.webp?v=4"
+    }
+  },
+  "Shrimpyro": {
+    "1": {
+      "name": "Shrimpyro",
+      "file": "shrimpyro/t1-shrimpyro.png",
+      "source": "https://tatadex.site/tatari/shrimpyro.webp?v=4"
+    },
+    "2": {
+      "name": "Pyroprawn",
+      "file": "shrimpyro/t2-pyroprawn.png",
+      "source": "https://tatadex.site/tatari/pyroprawn.webp?v=4"
+    },
+    "3": {
+      "name": "Pyroclobster",
+      "file": "shrimpyro/t3-pyroclobster.png",
+      "source": "https://tatadex.site/tatari/pyroclobster.webp?v=4"
+    },
+    "4": {
+      "name": "Pyroviathan",
+      "file": "shrimpyro/t4-pyroviathan.png",
+      "source": "https://tatadex.site/tatari/pyroviathan.webp?v=4"
+    }
+  },
+  "Skinklet": {
+    "1": {
+      "name": "Skinklet",
+      "file": "skinklet/t1-skinklet.png",
+      "source": "https://tatadex.site/tatari/skinklet.webp?v=4"
+    },
+    "2": {
+      "name": "Skinkoon",
+      "file": "skinklet/t2-skinkoon.png",
+      "source": "https://tatadex.site/tatari/skinkoon.webp?v=4"
+    },
+    "3": {
+      "name": "Ninjaguana",
+      "file": "skinklet/t3-ninjaguana.png",
+      "source": "https://tatadex.site/tatari/ninjaguana.webp?v=4"
+    },
+    "4": {
+      "name": "Hychroma",
+      "file": "skinklet/t4-hychroma.png",
+      "source": "https://tatadex.site/tatari/hychroma.webp?v=4"
+    }
+  },
+  "Snowcub": {
+    "1": {
+      "name": "Snowcub",
+      "file": "snowcub/t1-snowcub.png",
+      "source": "https://tatadex.site/tatari/snowcub.webp?v=4"
+    },
+    "2": {
+      "name": "Polarpaw",
+      "file": "snowcub/t2-polarpaw.png",
+      "source": "https://tatadex.site/tatari/polarpaw.webp?v=4"
+    },
+    "3": {
+      "name": "Blizzgrizz",
+      "file": "snowcub/t3-blizzgrizz.png",
+      "source": "https://tatadex.site/tatari/blizzgrizz.webp?v=4"
+    },
+    "4": {
+      "name": "Anglerbear",
+      "file": "snowcub/t4-anglerbear.png",
+      "source": "https://tatadex.site/tatari/anglerbear.webp?v=4"
+    }
+  },
+  "Solpear": {
+    "1": {
+      "name": "Solpear",
+      "file": "solpear/t1-solpear.png",
+      "source": "https://tatadex.site/tatari/solpear.webp?v=4"
+    },
+    "2": {
+      "name": "Pearpair",
+      "file": "solpear/t2-pearpair.png",
+      "source": "https://tatadex.site/tatari/pearpair.webp?v=4"
+    }
+  },
+  "Souphog": {
+    "1": {
+      "name": "Souphog",
+      "file": "souphog/t1-souphog.png",
+      "source": "https://tatadex.site/tatari/souphog.webp?v=4"
+    },
+    "2": {
+      "name": "Grillhog",
+      "file": "souphog/t2-grillhog.png",
+      "source": "https://tatadex.site/tatari/grillhog.webp?v=4"
+    },
+    "3": {
+      "name": "Hothog",
+      "file": "souphog/t3-hothog.png",
+      "source": "https://tatadex.site/tatari/hothog.webp?v=4"
+    },
+    "4": {
+      "name": "Searhog",
+      "file": "souphog/t4-searhog.png",
+      "source": "https://tatadex.site/tatari/searhog.webp?v=4"
+    }
+  },
+  "Sparkeet": {
+    "1": {
+      "name": "Sparkeet",
+      "file": "sparkeet/t1-sparkeet.png",
+      "source": "https://tatadex.site/tatari/sparkeet.webp?v=4"
+    },
+    "2": {
+      "name": "Buzzbeak",
+      "file": "sparkeet/t2-buzzbeak.png",
+      "source": "https://tatadex.site/tatari/buzzbeak.webp?v=4"
+    },
+    "3": {
+      "name": "Toucanzam",
+      "file": "sparkeet/t3-toucanzam.png",
+      "source": "https://tatadex.site/tatari/toucanzam.webp?v=4"
+    },
+    "4": {
+      "name": "Technocan",
+      "file": "sparkeet/t4-technocan.png",
+      "source": "https://tatadex.site/tatari/technocan.webp?v=4"
+    }
+  },
+  "Sparkit": {
+    "1": {
+      "name": "Sparkit",
+      "file": "sparkit/t1-sparkit.png",
+      "source": "https://tatadex.site/tatari/sparkit.webp?v=4"
+    },
+    "2": {
+      "name": "Firefox",
+      "file": "sparkit/t2-firefox.png",
+      "source": "https://critterformations.com/sprites/firefox.png"
+    },
+    "3": {
+      "name": "Flarevix",
+      "file": "sparkit/t3-flarevix.png",
+      "source": "https://tatadex.site/tatari/flarevix.webp?v=4"
+    },
+    "4": {
+      "name": "Phantifox",
+      "file": "sparkit/t4-phantifox.png",
+      "source": "https://tatadex.site/tatari/phantifox.webp?v=4"
+    }
+  },
+  "Sparkrow": {
+    "1": {
+      "name": "Sparkrow",
+      "file": "sparkrow/t1-sparkrow.png",
+      "source": "https://tatadex.site/tatari/sparkrow.webp?v=4"
+    },
+    "2": {
+      "name": "Scorchwing",
+      "file": "sparkrow/t2-scorchwing.png",
+      "source": "https://tatadex.site/tatari/scorchwing.webp?v=4"
+    }
+  },
+  "Taptail": {
+    "1": {
+      "name": "Taptail",
+      "file": "taptail/t1-taptail.png",
+      "source": "https://tatadex.site/tatari/taptail.webp?v=4"
+    },
+    "2": {
+      "name": "Rattlecoil",
+      "file": "taptail/t2-rattlecoil.png",
+      "source": "https://tatadex.site/tatari/rattlecoil.webp?v=4"
+    },
+    "3": {
+      "name": "Clangnaga",
+      "file": "taptail/t3-clangnaga.png",
+      "source": "https://tatadex.site/tatari/clangnaga.webp?v=4"
+    },
+    "4": {
+      "name": "Dharmadder",
+      "file": "taptail/t4-dharmadder.png",
+      "source": "https://tatadex.site/tatari/dharmadder.webp?v=4"
+    }
+  },
+  "Tindercub": {
+    "1": {
+      "name": "Tindercub",
+      "file": "tindercub/t1-tindercub.png",
+      "source": "https://tatadex.site/tatari/tindercub.webp?v=4"
+    },
+    "2": {
+      "name": "Kitjitsu",
+      "file": "tindercub/t2-kitjitsu.png",
+      "source": "https://tatadex.site/tatari/kitjitsu.webp?v=4"
+    },
+    "3": {
+      "name": "Taiglow",
+      "file": "tindercub/t3-taiglow.png",
+      "source": "https://tatadex.site/tatari/taiglow.webp?v=4"
+    },
+    "4": {
+      "name": "Saberheart",
+      "file": "tindercub/t4-saberheart.png",
+      "source": "https://tatadex.site/tatari/saberheart.webp?v=4"
+    }
+  },
+  "Voltfawn": {
+    "1": {
+      "name": "Voltfawn",
+      "file": "voltfawn/t1-voltfawn.png",
+      "source": "https://tatadex.site/tatari/voltfawn.webp?v=4"
+    },
+    "2": {
+      "name": "Sparkdoe",
+      "file": "voltfawn/t2-sparkdoe.png",
+      "source": "https://tatadex.site/tatari/sparkdoe.webp?v=4"
+    },
+    "3": {
+      "name": "Zapantler",
+      "file": "voltfawn/t3-zapantler.png",
+      "source": "https://tatadex.site/tatari/zapantler.webp?v=4"
+    },
+    "4": {
+      "name": "Magnedart",
+      "file": "voltfawn/t4-magnedart.png",
+      "source": "https://tatadex.site/tatari/magnedart.webp?v=4"
+    }
+  },
+  "Voltkit": {
+    "1": {
+      "name": "Voltkit",
+      "file": "voltkit/t1-voltkit.png",
+      "source": "https://tatadex.site/tatari/voltkit.webp?v=4"
+    },
+    "2": {
+      "name": "Voltling",
+      "file": "voltkit/t2-voltling.png",
+      "source": "https://tatadex.site/tatari/voltling.webp?v=4"
+    },
+    "3": {
+      "name": "Voltverine",
+      "file": "voltkit/t3-voltverine.png",
+      "source": "https://tatadex.site/tatari/voltverine.webp?v=4"
+    },
+    "4": {
+      "name": "Voltreaver",
+      "file": "voltkit/t4-voltreaver.png",
+      "source": "https://tatadex.site/tatari/voltreaver.webp?v=4"
+    }
+  },
+  "Waddledo": {
+    "1": {
+      "name": "Waddledo",
+      "file": "waddledo/t1-waddledo.png",
+      "source": "https://tatadex.site/tatari/waddledo.webp?v=4"
+    },
+    "2": {
+      "name": "Swaystroll",
+      "file": "waddledo/t2-swaystroll.png",
+      "source": "https://tatadex.site/tatari/swaystroll.webp?v=4"
+    },
+    "3": {
+      "name": "Stoodbeak",
+      "file": "waddledo/t3-stoodbeak.png",
+      "source": "https://tatadex.site/tatari/stoodbeak.webp?v=4"
+    },
+    "4": {
+      "name": "Glideflip",
+      "file": "waddledo/t4-glideflip.png",
+      "source": "https://tatadex.site/tatari/glideflip.webp?v=4"
+    }
+  },
+  "Wattail": {
+    "1": {
+      "name": "Wattail",
+      "file": "wattail/t1-wattail.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/wattail.png"
+    },
+    "2": {
+      "name": "Dampere",
+      "file": "wattail/t2-dampere.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/dampere.png"
+    },
+    "3": {
+      "name": "Beavervolt",
+      "file": "wattail/t3-beavervolt.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/beavervolt.png"
+    },
+    "4": {
+      "name": "Paddlezap",
+      "file": "wattail/t4-paddlezap.png",
+      "source": "https://clashcritters.com/assets/tatari-client/normal/paddlezap.png"
+    }
+  },
+  "Wobbler": {
+    "1": {
+      "name": "Wobbler",
+      "file": "wobbler/t1-wobbler.png",
+      "source": "https://tatadex.site/tatari/wobbler.webp?v=4"
+    },
+    "2": {
+      "name": "Boltskipper",
+      "file": "wobbler/t2-boltskipper.png",
+      "source": "https://tatadex.site/tatari/boltskipper.webp?v=4"
+    }
+  },
+  "Zaplet": {
+    "1": {
+      "name": "Zaplet",
+      "file": "zaplet/t1-zaplet.png",
+      "source": "https://tatadex.site/tatari/zaplet.webp?v=4"
+    },
+    "2": {
+      "name": "Synthhog",
+      "file": "zaplet/t2-synthhog.png",
+      "source": "https://tatadex.site/tatari/synthhog.webp?v=4"
+    },
+    "3": {
+      "name": "Sonarbat",
+      "file": "zaplet/t3-sonarbat.png",
+      "source": "https://tatadex.site/tatari/sonarbat.webp?v=4"
+    },
+    "4": {
+      "name": "Umbraveil",
+      "file": "zaplet/t4-umbraveil.png",
+      "source": "https://tatadex.site/tatari/umbraveil.webp?v=4"
+    }
+  },
+  "Zappur": {
+    "1": {
+      "name": "Zappur",
+      "file": "zappur/t1-zappur.png",
+      "source": "https://tatadex.site/tatari/zappur.webp?v=4"
+    },
+    "2": {
+      "name": "Electroar",
+      "file": "zappur/t2-electroar.png",
+      "source": "https://tatadex.site/tatari/electroar.webp?v=4"
+    },
+    "3": {
+      "name": "Blitzmane",
+      "file": "zappur/t3-blitzmane.png",
+      "source": "https://tatadex.site/tatari/blitzmane.webp?v=4"
+    },
+    "4": {
+      "name": "Stormlion",
+      "file": "zappur/t4-stormlion.png",
+      "source": "https://tatadex.site/tatari/stormlion.webp?v=4"
+    }
+  },
+  "Zapuni": {
+    "1": {
+      "name": "Zapuni",
+      "file": "zapuni/t1-zapuni.png",
+      "source": "https://tatadex.site/tatari/zapuni.webp?v=4"
+    },
+    "2": {
+      "name": "Surgehoof",
+      "file": "zapuni/t2-surgehoof.png",
+      "source": "https://tatadex.site/tatari/surgehoof.webp?v=4"
+    },
+    "3": {
+      "name": "Voltmare",
+      "file": "zapuni/t3-voltmare.png",
+      "source": "https://tatadex.site/tatari/voltmare.webp?v=4"
+    },
+    "4": {
+      "name": "Boltallion",
+      "file": "zapuni/t4-boltallion.png",
+      "source": "https://tatadex.site/tatari/boltallion.webp?v=4"
+    }
+  },
+  "Zapup": {
+    "1": {
+      "name": "Zapup",
+      "file": "zapup/t1-zapup.png",
+      "source": "https://tatadex.site/tatari/zapup.webp?v=4"
+    },
+    "2": {
+      "name": "Zapooch",
+      "file": "zapup/t2-zapooch.png",
+      "source": "https://tatadex.site/tatari/zapooch.webp?v=4"
+    }
+  }
+}

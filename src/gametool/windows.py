@@ -169,6 +169,7 @@ class DxcamSource:
         locator: Callable[[], Viewport] | None = None,
     ):
         self.viewport = viewport
+        self.last_backend = "dxcam"
         self.locator = locator
         self.capture_region = viewport.region
         if camera is None:
@@ -292,6 +293,9 @@ class WgcSource:
         self.fallback_running = False
         self.window_valid = True
         self.last_backend: Literal["wgc", "adb"] = "wgc"
+        self.last_capture_reason: (
+            Literal["wgc_frame", "wgc_timeout", "window_mismatch", "window_changed"] | None
+        ) = None
         self.last_input_backend: Literal["window", "adb"] = "window"
         self.normalizer = FrameNormalizer()
         self.raw_width = viewport.w
@@ -327,6 +331,7 @@ class WgcSource:
             self.closed = False
             self.running = True
             self.last_backend = "wgc"
+            self.last_capture_reason = None
             self.last_viewport_check_at = None
         if capture is None:
             return
@@ -363,7 +368,7 @@ class WgcSource:
         if not self.running:
             return None
         if not self.window_valid:
-            return self._fallback_latest()
+            return self._fallback_latest("window_mismatch")
         now = time.monotonic()
         if self.locator is not None and (
             self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
@@ -373,7 +378,7 @@ class WgcSource:
                 if self.fallback is None:
                     _verify_viewport(self.viewport, lambda: current)
                 self.window_valid = False
-                return self._fallback_latest()
+                return self._fallback_latest("window_changed")
             self.last_viewport_check_at = now
         deadline = now + (0.03 if self.fallback_running else 0.15)
         with self.condition:
@@ -389,13 +394,17 @@ class WgcSource:
             captured = self.pending
             self.pending = None
         if captured is None:
-            return self._fallback_latest()
+            return self._fallback_latest("wgc_timeout")
         image, timestamp = captured
         self.index += 1
         self.last_backend = "wgc"
+        self.last_capture_reason = "wgc_frame"
         return Frame(self.normalizer.normalize(image), timestamp, self.index)
 
-    def _fallback_latest(self) -> Frame | None:
+    def _fallback_latest(
+        self, reason: Literal["wgc_timeout", "window_mismatch", "window_changed"]
+    ) -> Frame | None:
+        self.last_capture_reason = reason
         fallback = self.fallback
         if fallback is None:
             return None
