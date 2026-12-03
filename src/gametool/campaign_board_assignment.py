@@ -7,7 +7,12 @@ from typing import TypedDict
 import cv2
 import numpy as np
 
-from gametool.campaign_recall import CampaignBoardDetector, campaign_board_grid
+from gametool.campaign_recall import (
+    CampaignBoardDetector,
+    CampaignSlot,
+    DeployedTatari,
+    campaign_board_grid,
+)
 
 
 class CampaignAssignmentDiagnostics(TypedDict, total=False):
@@ -243,7 +248,10 @@ def assign_families(
              round(float(np.max(matrix[row, :len(positions)])), 3))
             for row, name in enumerate(names)
         ]
-    if any(matrix[row, column] < 0.26 for row, column in assignment if column < len(positions)):
+    if any(
+        matrix[row, column] < (0.2 if grid.intermediate else 0.26)
+        for row, column in assignment if column < len(positions)
+    ):
         return None
     best_score = sum(matrix[row, column] for row, column in assignment)
     gaps: list[tuple[str, float]] = []
@@ -266,3 +274,18 @@ def assign_families(
     if any(gap < 0.02 for _, gap in gaps):
         return None
     return {positions[column]: names[row] for row, column in assignment if column < len(positions)}
+
+
+def suppress_recall_for_complete_board(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    families: set[str],
+    count: int | None,
+    candidates: tuple[tuple[CampaignSlot, DeployedTatari], ...],
+) -> tuple[tuple[CampaignSlot, DeployedTatari], ...]:
+    """Do not recall a unit when the full board verifies every recommended family."""
+    if count == len(families) and candidates:
+        current = assign_families(image, board, families)
+        if current is not None and set(current.values()) == families:
+            return ()
+    return candidates

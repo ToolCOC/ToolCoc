@@ -2,7 +2,11 @@ from pathlib import Path
 
 import cv2
 
-from gametool.campaign_board_assignment import assign_families
+from gametool.campaign_board_assignment import (
+    assign_families,
+    suppress_recall_for_complete_board,
+)
+from gametool.campaign_recall import select_recall_candidates
 from gametool.campaign_runtime import CampaignRuntime
 
 
@@ -59,3 +63,31 @@ def test_campaign_board_assignment_reads_compressed_board_after_camera_zoom():
     assert len(actual) == 14
     assert actual[(2, 2)] == "voltkit"
     assert families - set(actual.values()) == {"clucky"}
+
+
+def test_campaign_board_assignment_reads_intermediate_board_at_stage_35_61():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_top_title.png"))
+    assert image is not None
+    families = {
+        runtime.catalog.find_name(name)[0].family.casefold()
+        for name in (
+            "Blitzmane", "Rockwu", "Serrabloom", "Clangnaga", "Voltverine",
+            "Zapantler", "Charflutter", "Hyphoria", "Cheerspring", "Frostique",
+            "Clucky", "Azurion", "Waveflutter", "Tideon", "Silversear",
+        )
+    }
+
+    actual = assign_families(image, runtime.board, families)
+
+    assert actual is not None
+    assert len(actual) == 15
+    assert actual[(4, 1)] == "clucky"
+    assert set(actual.values()) == families
+    candidates = select_recall_candidates(runtime.board.rank_slots(image, families), families)
+    assert [(slot.row, slot.column, item.tatari.name) for slot, item in candidates] == [
+        (4, 1, "Solaflora")
+    ]
+    assert suppress_recall_for_complete_board(image, runtime.board, families, 15, candidates) == ()
+    assert suppress_recall_for_complete_board(image, runtime.board, families, 14, candidates) == candidates

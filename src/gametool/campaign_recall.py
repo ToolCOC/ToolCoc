@@ -40,22 +40,29 @@ class CampaignSlot:
 @dataclass(frozen=True, slots=True)
 class CampaignBoardGrid:
     compact: bool
+    intermediate: bool = False
 
     def center(self, row: int, column: int) -> Point:
         if self.compact:
             return Point(180 + 45 * (column - 1), 312 + 46 * (row - 1))
+        if self.intermediate:
+            return Point(160 + 54 * (column - 1), 270 + 55 * (row - 1))
         return Point(150 + 60 * (column - 1), 244 + 58 * (row - 1))
 
     @property
     def board_rect(self) -> Rect:
-        return Rect(135, 275, 270, 255) if self.compact else Rect(105, 194, 330, 336)
+        if self.compact:
+            return Rect(135, 275, 270, 255)
+        if self.intermediate:
+            return Rect(115, 220, 310, 310)
+        return Rect(105, 194, 330, 336)
 
 
 def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
     """Infer whether the camera has compressed the five-by-five board."""
     hsv = cv2.cvtColor(image[260:530, 115:420], cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (35, 80, 140), (90, 255, 255))
-    _, _, components, _ = cv2.connectedComponentsWithStats(mask)
+    _, _, components, centers = cv2.connectedComponentsWithStats(mask)
     small = sum(
         55 <= area <= 80 and 11 <= width <= 13 and 11 <= height <= 13
         for _, _, width, height, area in components[1:]
@@ -64,7 +71,19 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
         80 <= area <= 130 and 14 <= width <= 18 and 13 <= height <= 18
         for _, _, width, height, area in components[1:]
     )
-    return CampaignBoardGrid(small >= 2 and small >= large)
+    if small >= 2 and small >= large:
+        return CampaignBoardGrid(True)
+    badge_centers = [
+        (center[0], center[1])
+        for (_, _, width, height, area), center in zip(components[1:], centers[1:])
+        if 55 <= area <= 130 and 11 <= width <= 18 and 11 <= height <= 18
+    ]
+    intermediate_pairs = sum(
+        abs(y - other_y) <= 2 and 52 <= abs(x - other_x) <= 56
+        for index, (x, y) in enumerate(badge_centers)
+        for other_x, other_y in badge_centers[index + 1 :]
+    )
+    return CampaignBoardGrid(False, bool(intermediate_pairs >= 2))
 
 
 def _board_slots(image: np.ndarray | None = None) -> tuple[tuple[int, int, Point], ...]:

@@ -14,7 +14,10 @@ import numpy as np
 
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.campaign_arrange import arrange_formation, start_auto_battle
-from gametool.campaign_board_assignment import assign_families
+from gametool.campaign_board_assignment import (
+    assign_families,
+    suppress_recall_for_complete_board,
+)
 from gametool.campaign_board_memory import (
     infer_inventory_from_board_memory,
     load_board_memory,
@@ -552,6 +555,13 @@ def _campaign_recall(
                     if slot.candidates
                 }
             recall_candidates = select_recall_candidates(slots, recommended, handled_slots)
+            recall_candidates = suppress_recall_for_complete_board(
+                frame.image,
+                runtime.board,
+                recommended,
+                runtime.count.read(frame.image),
+                recall_candidates,
+            )
             matching_ms = round((time.perf_counter() - matching_started) * 1000, 1)
             _campaign_progress(
                 f"Lượt {pass_number}: quét xong, {len(recall_candidates)} ô có thể thu hồi",
@@ -576,6 +586,13 @@ def _campaign_recall(
                 targeted_rescan_ms = round((time.perf_counter() - retry_started) * 1000, 1)
                 recall_candidates = select_recall_candidates(slots, recommended, handled_slots)
                 frame = refreshed
+                recall_candidates = suppress_recall_for_complete_board(
+                    frame.image,
+                    runtime.board,
+                    recommended,
+                    runtime.count.read(frame.image),
+                    recall_candidates,
+                )
                 _campaign_progress(
                     f"Lượt {pass_number}: quét lại xong, {len(recall_candidates)} ô có thể thu hồi",
                     targeted_rescan_ms,

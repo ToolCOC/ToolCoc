@@ -19,6 +19,7 @@ import cv2
 from gametool import __version__
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.campaign_arrange import arrange_formation, start_auto_battle
+from gametool.campaign_board_assignment import suppress_recall_for_complete_board
 from gametool.campaign_board_memory import (
     infer_inventory_from_board_memory,
     load_board_memory,
@@ -1487,11 +1488,14 @@ class GameToolWindow:
                                 candidates = select_recall_candidates(slots, recommended)
                                 frame = retry_frame
                         count_before = runtime.count.read(frame.image)
+                        candidates = suppress_recall_for_complete_board(
+                            frame.image, runtime.board, recommended, count_before, candidates
+                        )
                         diagnosis_path = (
                             runtime.save_diagnosis(
                                 output, frame.image, "no_confident_candidates", slots, recommended
                             )
-                            if not candidates
+                            if not candidates and count_before != target_count
                             else None
                         )
                         recalled = []

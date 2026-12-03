@@ -217,7 +217,7 @@ def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeyp
     recall = next(event for event in events if event["event"] == "campaign_recall")
     assert recall["recalled"] == []
     assert recall["verified"] is True
-    assert recall["diagnosis"].endswith("diagnosis.json")
+    assert recall["diagnosis"] is None
     assert source.stopped
     assert (tmp_path / "campaign/output/events.jsonl").exists()
 

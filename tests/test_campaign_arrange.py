@@ -5,13 +5,19 @@ from math import hypot
 from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
 from gametool import campaign_arrange
 from gametool.campaign_arrange import plan_empty_moves, plan_swaps
-from gametool.campaign_formations import BundledFormationProvider, FormationLookup
+from gametool.campaign_formations import (
+    BundledFormationProvider,
+    CampaignFormation,
+    FormationLookup,
+)
 from gametool.campaign_recall import CampaignBoardGrid, CampaignSlot, DeployedTatari
+from gametool.campaign_runtime import CampaignRuntime
 from gametool.core import Frame, Point, Rect
 from gametool.tatari_assets import TatariCatalog
 
@@ -208,6 +214,44 @@ def test_campaign_arrangement_requires_complete_confident_inventory():
     assert outcome.reason == "incomplete"
     assert controller.drags == []
     assert source.captures == 0
+
+
+def test_campaign_arrangement_verifies_stage_35_61_intermediate_board_without_dragging():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_top_title.png"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    names = (
+        (None, None, None, None, None),
+        ("Blitzmane", "Rockwu", "Serrabloom", "Clangnaga", "Voltverine"),
+        ("Zapantler", "Charflutter", "Hyphoria", "Cheerspring", "Frostique"),
+        ("Clucky", "Azurion", "Waveflutter", "Tideon", None),
+        (None, None, None, "Silversear", None),
+    )
+    lookup = FormationLookup(
+        CampaignFormation(
+            35, (61,), "Lv.768", "test",
+            tuple(tuple(runtime.catalog.find_name(name)[0] if name else None for name in row)
+                  for row in names),
+        ),
+        "test", (),
+    )
+
+    class Controller:
+        def swipe(self, *args):
+            pytest.fail("Already arranged board should not be dragged")
+
+    class Source:
+        def latest(self):
+            pytest.fail("Already arranged board should not need another screenshot")
+
+    outcome = campaign_arrange.arrange_formation(
+        Frame(image, 0, 1), lookup, Source(), Controller(), runtime.board, lambda image: 15
+    )
+
+    assert outcome.verified
+    assert outcome.reason == "complete"
+    assert not outcome.planned
 
 
 def test_campaign_battle_waits_for_deployment_bar_to_disappear(monkeypatch):
