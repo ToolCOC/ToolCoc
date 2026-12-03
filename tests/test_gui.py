@@ -353,38 +353,49 @@ def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
     assert source.stopped
 
 
-def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(tmp_path, monkeypatch):
-    from gametool.campaign_formations import CampaignFormation, FormationLookup
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        (filename, case)
+        for filename, case in json.loads(
+            (Path(__file__).resolve().parent / "campaign_captures/cases.json").read_text(
+                encoding="utf-8"
+            )
+        ).items()
+        if "missing" in case and case["count"] < 15
+    ],
+)
+def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(
+    tmp_path, monkeypatch, filename, expected
+):
     from gametool.campaign_runtime import CampaignRuntime
+    from gametool.vision import normalize_campaign_screenshot
 
     root = Path(__file__).resolve().parents[1]
-    image = cv2.imread(
-        str(root / "tests/fixtures/campaign_stage_35-75_partial_hidden_badges.png")
-    )
-    assert image is not None
+    captured = cv2.imread(str(root / "tests/campaign_captures" / filename))
+    assert captured is not None
+    image = normalize_campaign_screenshot(captured)
     frame = Frame(image, 0.0, 1)
     runtime = CampaignRuntime(root / "assets")
-    names = (
-        (None, None, None, None, None),
-        ("Seaswirl", "Blitzmane", "Serrabloom", "Stoodbeak", None),
-        ("Zapantler", "Cheerspring", "Hyphoria", "Charflutter", "Silversear"),
-        ("Clangnaga", "Frostique", "Tideon", "Waveflutter", "Azurion"),
-        (None, None, "Clucky", None, None),
-    )
-    lookup = FormationLookup(
-        CampaignFormation(
-            35, (75,), "Lv.768", "test",
-            tuple(tuple(runtime.catalog.find_name(name)[0] if name else None for name in row)
-                  for row in names),
-        ),
-        "test", (),
-    )
+    lookup = runtime.formation(expected["stage"])
+    assert lookup.formation is not None
     monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
-    monkeypatch.setattr(
-        runtime.board,
-        "rank_slots",
-        lambda *args: pytest.fail("A verified partial board must skip the full catalog scan"),
-    )
+    if "prior_board" in expected:
+        capture_root = root / "tests/campaign_captures"
+        output = tmp_path / "campaign/output"
+        output.mkdir(parents=True)
+        state = json.loads((capture_root / expected["prior_board"]).read_text(encoding="utf-8"))
+        state["serial"] = "one"
+        (output / "board_state.json").write_text(json.dumps(state), encoding="utf-8")
+        (output / "board_state.png").write_bytes(
+            (capture_root / expected["prior_board"].replace(".json", ".png")).read_bytes()
+        )
+    else:
+        monkeypatch.setattr(
+            runtime.board,
+            "rank_slots",
+            lambda *args: pytest.fail("A verified partial board must skip the full catalog scan"),
+        )
 
     class Adb:
         def __init__(self, path, serial):
@@ -418,8 +429,15 @@ def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(tmp_path,
     def deploy(*args, **kwargs):
         observed.append(kwargs["known_families"])
         window.campaign_control.stop_event.set()
+        expected_missing = set(expected["missing"])
         return SimpleNamespace(
-            frame=frame, deployed=(), missing=("Seaswirl", "Waddledo"),
+            frame=frame,
+            deployed=(),
+            missing=tuple(
+                placement.tatari.name
+                for placement in lookup.positions
+                if placement.tatari.family.casefold() in expected_missing
+            ),
             reason="stopped", attempts=0,
         )
 
@@ -440,11 +458,14 @@ def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(tmp_path,
 
     assert len(observed) == 1
     recommended = {placement.tatari.family.casefold() for placement in lookup.positions}
-    assert recommended - observed[0] == {"sealing", "waddledo"}
+    assert recommended - observed[0] == set(expected["missing"])
     events = list(window.messages.queue)
-    assert next(event for event in events if event["event"] == "campaign_recall")[
-        "diagnosis"
-    ] is None
+    assert next(event for event in events if event["event"] == "campaign_formation")[
+        "stage"
+    ] == int(expected["stage"].split("-")[1])
+    recall = next(event for event in events if event["event"] == "campaign_recall")
+    assert recall["diagnosis"] is None
+    assert recall["deployed_after"] == expected["count"]
     assert any(event["event"] == "campaign_deploy" for event in events)
     assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
     assert source.stopped

@@ -11,7 +11,9 @@ from pathlib import Path
 import cv2
 
 from gametool.campaign_board_assignment import verified_campaign_inventory
+from gametool.campaign_board_memory import CampaignBoardMemory, infer_inventory_from_prior_board
 from gametool.campaign_runtime import CampaignRuntime
+from gametool.vision import normalize_campaign_screenshot
 
 
 def main() -> int:
@@ -51,9 +53,15 @@ def main() -> int:
     full_durations: list[float] = []
     failures = 0
     for path in paths:
-        image = cv2.imread(str(path))
-        if image is None or image.shape[:2] != (960, 540):
-            print(f"{path.name}: SKIP (need a readable 540×960 image)")
+        captured = cv2.imread(str(path))
+        if captured is None:
+            print(f"{path.name}: SKIP (unreadable image)")
+            failures += 1
+            continue
+        try:
+            image = normalize_campaign_screenshot(captured)
+        except ValueError as error:
+            print(f"{path.name}: SKIP ({error})")
             failures += 1
             continue
         stage = args.stage
@@ -85,28 +93,57 @@ def main() -> int:
             )
             method = "verified"
             slots = None
-            if assigned is None:
+            inventory = set(assigned.values()) if assigned is not None else None
+            if inventory is None and expected is not None and "prior_board" in expected:
+                state = json.loads(
+                    (args.folder / expected["prior_board"]).read_text(encoding="utf-8")
+                )
+                prior_image = cv2.imread(str(args.folder / expected["prior_board"].replace(".json", ".png")))
+                if prior_image is not None:
+                    memory = CampaignBoardMemory(
+                        state["stage"],
+                        {(row, column): family for row, column, family in state["positions"]},
+                        prior_image,
+                    )
+                    inventory = infer_inventory_from_prior_board(
+                        memory, image, runtime.board, recommended, preferred_names, count
+                    )
+                    if inventory is not None:
+                        method = "prior_board"
+            if inventory is None:
                 slots = runtime.board.rank_slots(image, recommended)
                 method = "full"
             elapsed = time.perf_counter() - started
             durations.append(elapsed)
-            recognized = len(assigned) if assigned is not None else sum(
-                bool(slot.candidates) for slot in slots or ()
+            recognized = (
+                len(assigned) if assigned is not None
+                else count if inventory is not None
+                else sum(bool(slot.candidates) for slot in slots or ())
             )
-            missing = sorted(recommended - set(assigned.values())) if assigned else []
+            missing = sorted(recommended - inventory) if inventory is not None else []
             matches_expected = expected is None or (
                 stage == expected["stage"]
                 and count == expected["count"]
-                and assigned is not None
-                and missing == sorted(expected["missing"])
+                and (
+                    "missing" not in expected
+                    or (inventory is not None and missing == sorted(expected["missing"]))
+                )
             )
             if not matches_expected:
                 failures += 1
+            if expected is None:
+                check = "unlabeled"
+            elif not matches_expected:
+                check = "MISMATCH"
+            elif "missing" in expected:
+                check = "OK"
+            else:
+                check = "stage/count OK"
             print(
                 f"{path.name} run={run} stage={stage} count={count}/{target_count} "
-                f"method={method} recognized={recognized} time={elapsed:.4f}s "
-                f"check={'unlabeled' if expected is None else 'OK' if matches_expected else 'MISMATCH'}"
-                + (f" missing={','.join(missing)}" if assigned else "")
+                f"method={method} recognized_slots={recognized} time={elapsed:.4f}s "
+                f"check={check}"
+                + (f" missing={','.join(missing)}" if inventory is not None else "")
             )
             if args.compare:
                 started = time.perf_counter()

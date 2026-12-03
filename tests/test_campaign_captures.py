@@ -7,8 +7,12 @@ import cv2
 import pytest
 
 from gametool import campaign_board_assignment
+from gametool.campaign_arrange import arrange_formation
 from gametool.campaign_board_assignment import verified_campaign_inventory
+from gametool.campaign_board_memory import CampaignBoardMemory, infer_inventory_from_prior_board
 from gametool.campaign_runtime import CampaignRuntime
+from gametool.core import Frame
+from gametool.vision import normalize_campaign_screenshot
 
 
 @pytest.fixture(scope="module")
@@ -25,8 +29,10 @@ def runtime():
     ).items(),
 )
 def test_campaign_capture_recognizes_stage_count_and_missing_families(runtime, filename, expected):
-    image = cv2.imread(str(Path(__file__).resolve().parent / "campaign_captures" / filename))
-    assert image is not None, filename
+    captured = cv2.imread(str(Path(__file__).resolve().parent / "campaign_captures" / filename))
+    assert captured is not None, filename
+    image = normalize_campaign_screenshot(captured)
+    assert runtime.home.detect(image) is not None
     stage = runtime.stage.read(image)
     assert stage is not None
     assert f"{stage[0]}-{stage[1]}" == expected["stage"]
@@ -36,10 +42,86 @@ def test_campaign_capture_recognizes_stage_count_and_missing_families(runtime, f
     assert lookup.formation is not None
     families = {placement.tatari.family.casefold() for placement in lookup.positions}
     names = {placement.tatari.name.casefold() for placement in lookup.positions}
-    observed = verified_campaign_inventory(image, runtime.board, families, names, count)
-    assert observed is not None
-    assert len(observed) == count
-    assert sorted(families - set(observed.values())) == sorted(expected["missing"])
+    if "missing" in expected:
+        observed = verified_campaign_inventory(image, runtime.board, families, names, count)
+        if "prior_board" in expected:
+            assert observed is None
+            state = json.loads(
+                (Path(__file__).resolve().parent / "campaign_captures" / expected["prior_board"])
+                .read_text(encoding="utf-8")
+            )
+            prior_image = cv2.imread(
+                str(Path(__file__).resolve().parent / "campaign_captures/board_state_35-61.png")
+            )
+            assert prior_image is not None
+            memory = CampaignBoardMemory(
+                state["stage"],
+                {(row, column): family for row, column, family in state["positions"]},
+                prior_image,
+            )
+            inventory = infer_inventory_from_prior_board(
+                memory, image, runtime.board, families, names, count
+            )
+        else:
+            assert observed is not None
+            assert len(observed) == count
+            inventory = set(observed.values())
+        assert inventory is not None
+        assert sorted(families - inventory) == sorted(expected["missing"])
+
+
+def test_campaign_capture_35_61_can_plan_arrangement(runtime):
+    image = cv2.imread(
+        str(Path(__file__).resolve().parent / "campaign_captures/board_state_35-61.png")
+    )
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    lookup = runtime.formation("35-61")
+    observed = []
+
+    class Source:
+        def latest(self):
+            return frame
+
+    class Controller:
+        def swipe(self, *args):
+            pytest.fail("Planning must not send a swipe")
+
+    outcome = arrange_formation(
+        frame,
+        lookup,
+        Source(),
+        Controller(),
+        runtime.board,
+        runtime.count.read,
+        on_observed_board=lambda board, _: observed.append(board),
+        max_drags=0,
+    )
+    assert outcome.reason == "complete"
+    assert len(observed) == 1
+    assert set(observed[0].values()) == {
+        placement.tatari.family.casefold() for placement in lookup.positions
+    }
+
+
+def test_campaign_capture_rejects_incorrect_prior_board(runtime):
+    root = Path(__file__).resolve().parent / "campaign_captures"
+    image = cv2.imread(str(root / "recall_35-75.png"))
+    prior_image = cv2.imread(str(root / "board_state_35-61.png"))
+    assert image is not None and prior_image is not None
+    state = json.loads((root / "board_state_35-61.json").read_text(encoding="utf-8"))
+    positions = {(row, column): family for row, column, family in state["positions"]}
+    positions[(2, 2)] = positions[(2, 1)]
+    lookup = runtime.formation("35-75")
+
+    assert infer_inventory_from_prior_board(
+        CampaignBoardMemory("35-61", positions, prior_image),
+        image,
+        runtime.board,
+        {placement.tatari.family.casefold() for placement in lookup.positions},
+        {placement.tatari.name.casefold() for placement in lookup.positions},
+        13,
+    ) is None
 
 
 def test_campaign_capture_reuses_verified_board_when_only_roster_changes(monkeypatch):

@@ -661,7 +661,7 @@ def test_campaign_roster_card_centers_follow_horizontal_scroll():
 
 def test_campaign_roster_finds_sealoon_when_card_borders_are_interrupted():
     image = cv2.imread(
-        str(Path(__file__).resolve().parent / "fixtures/campaign_water_sealoon_edge.png")
+        str(Path(__file__).resolve().parent / "campaign_captures/deployment_35-75.png")
     )
     assert image is not None
     cards = _visible_cards(image)

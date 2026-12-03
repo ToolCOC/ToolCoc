@@ -73,6 +73,35 @@ class FrameNormalizer:
         )
 
 
+def normalize_campaign_screenshot(image: np.ndarray) -> np.ndarray:
+    """Normalize a game frame or an LDPlayer window screenshot for offline checks."""
+    if image.ndim != 3 or image.shape[2] != 3:
+        raise ValueError("Expected BGR screenshot")
+    height, width = image.shape[:2]
+    normalizer = FrameNormalizer()
+    if image.shape[:2] == (960, 540) or abs(width / height - 540 / 960) <= 0.015:
+        return normalizer.normalize(image)
+
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    row_mean = gray[:, : round(width * 0.85)].mean(axis=1)
+    top_edges = np.flatnonzero(np.diff(row_mean)[5 : round(height * 0.12)] > 40)
+    if not len(top_edges):
+        raise ValueError("Could not find game below emulator title bar")
+    top = int(top_edges[0]) + 6
+    column_mean = gray[top : round(height * 0.9), :].mean(axis=0)
+    right_start = round(width * 0.75)
+    right_edges = np.flatnonzero(np.diff(column_mean)[right_start:] < -40)
+    if not len(right_edges):
+        raise ValueError("Could not find game beside emulator toolbar")
+    right = min(
+        (int(edge) + right_start + 1 for edge in right_edges),
+        key=lambda candidate: abs(candidate / (height - top) - 540 / 960),
+    )
+    if abs(right / (height - top) - 540 / 960) > 0.015:
+        raise ValueError("Emulator game viewport has an unexpected aspect ratio")
+    return normalizer.normalize_with_viewport(image, Rect(0, top, right, height - top))[0]
+
+
 @dataclass(frozen=True)
 class Quality:
     sharpness: float

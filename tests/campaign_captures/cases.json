@@ -8,5 +8,24 @@
     "stage": "35-75",
     "count": 14,
     "missing": ["sealing"]
+  },
+  "photo_2026-12-03_18-40-33.jpg": {
+    "stage": "35-75",
+    "count": 15
+  },
+  "unknown_stage_35-61.png": {
+    "stage": "35-61",
+    "count": 15
+  },
+  "board_state_35-61.png": {
+    "stage": "35-61",
+    "count": 15,
+    "missing": []
+  },
+  "recall_35-75.png": {
+    "stage": "35-75",
+    "count": 13,
+    "missing": ["sealing", "waddledo"],
+    "prior_board": "board_state_35-61.json"
   }
 }

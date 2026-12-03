@@ -9,7 +9,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from gametool.campaign_board_assignment import CampaignAssignmentDiagnostics, assign_families
+from gametool.campaign_board_assignment import (
+    CampaignAssignmentDiagnostics,
+    assign_families,
+    campaign_board_candidate_positions,
+)
 from gametool.campaign_formations import FormationLookup
 from gametool.campaign_recall import (
     CampaignBoardDetector,
@@ -97,6 +101,49 @@ def infer_inventory_from_board_memory(
     }
     inventory = (retained if len(retained) + len(added) <= count else recognized_old) | added
     return inventory if len(inventory) == count else None
+
+
+def infer_inventory_from_prior_board(
+    memory: CampaignBoardMemory | None,
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    recommended: set[str],
+    preferred_names: set[str],
+    count: int | None,
+) -> set[str] | None:
+    """Use a prior verified team when clear current sprites confirm all but two members."""
+    if memory is None or count is None or image.shape[:2] != (960, 540):
+        return None
+    previous = set(memory.positions.values())
+    retained = previous & recommended
+    if (
+        len(previous) != len(memory.positions)
+        or len(previous) - count > 2
+        or len(retained) != count
+    ):
+        return None
+    visible, hidden = campaign_board_candidate_positions(image, board)
+    if not visible or not 0 <= count - len(visible) <= 3 or len(visible | hidden) != count:
+        return None
+    diagnostics: CampaignAssignmentDiagnostics = {}
+    assign_families(
+        image, board, recommended, diagnostics,
+        count=count, preferred_names=preferred_names, badge_threshold=40,
+        fallback_to_all=False, candidate_positions=visible | hidden,
+    )
+    assigned = diagnostics.get("assigned", ())
+    gaps = dict(diagnostics.get("gaps", ()))
+    if (
+        sum(position is not None for _, position, _ in assigned) != count
+        or len(gaps) != count
+    ):
+        return None
+    clear = {
+        family
+        for family, position, score in assigned
+        if position is not None and score >= 0.32 and gaps.get(family, 0) >= 0.05
+    }
+    return retained if len(clear) >= count - 2 and clear <= retained else None
 
 
 def save_board_memory(

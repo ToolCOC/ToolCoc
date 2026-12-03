@@ -27,6 +27,7 @@ from gametool.campaign_board_assignment import (
 from gametool.campaign_board_memory import (
     CampaignBoardMemory,
     infer_inventory_from_board_memory,
+    infer_inventory_from_prior_board,
     load_board_memory,
     rank_from_board_memory,
     save_board_memory,
@@ -1960,6 +1961,18 @@ class GameToolWindow:
                         if not inventory_ready:
                             recovered = infer_inventory_from_board_memory(
                                 memory, slots, recommended, count_after
+                            )
+                            if recovered is not None:
+                                known_inventory = recovered
+                                inventory_ready = True
+                        if not inventory_ready and verified:
+                            recovered = infer_inventory_from_prior_board(
+                                memory,
+                                after.image,
+                                runtime.board,
+                                recommended,
+                                {placement.tatari.name.casefold() for placement in lookup.positions},
+                                count_after,
                             )
                             if recovered is not None:
                                 known_inventory = recovered

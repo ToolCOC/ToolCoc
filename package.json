@@ -10,6 +10,7 @@
     "test:cozy-farm": "bash scripts/test-cozy-avd.sh",
     "test:fishing": "bash scripts/test-fishing-avd.sh",
     "test:campaign": "bash scripts/test-campaign-avd.sh",
+    "test:campaign-captures": "uv run --extra dev pytest -q tests/test_campaign_captures.py tests/test_gui.py::test_campaign_worker_deploys_from_partial_board_with_hidden_badges tests/test_campaign.py::test_campaign_roster_finds_sealoon_when_card_borders_are_interrupted",
     "test:fishing:once": "bash scripts/test-fishing-avd.sh emulator-5554 --once",
     "test:fishing:ldplayer": "uv run --extra windows gametool run --config config/fishing.yaml --assets assets --backend wgc --input postmessage --window-title LDPlayer --output output/fishing_ldplayer_e2e --forever",
     "test:fishing:ldplayer:once": "uv run --extra windows gametool run --config config/fishing.yaml --assets assets --backend wgc --input postmessage --window-title LDPlayer --output output/fishing_ldplayer_e2e",
