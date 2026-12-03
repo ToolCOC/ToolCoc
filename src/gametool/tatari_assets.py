@@ -87,3 +87,22 @@ class TatariCatalog:
 
     def family(self, family: str) -> tuple[TatariReference, ...]:
         return tuple(self._by_family.get(family.casefold(), {}).values())
+
+    def family_representatives(
+        self, query: str = "", element: str | None = None
+    ) -> tuple[TatariReference, ...]:
+        """List one image per family while searching every form name."""
+        needle = query.strip().casefold()
+        choices = []
+        for tiers in self._by_family.values():
+            forms = tuple(tiers.values())
+            representative = tiers.get(3) or tiers[min(tiers)]
+            if element is not None and representative.element != element:
+                continue
+            if needle and not (
+                needle in representative.family.casefold()
+                or any(needle in form.name.casefold() for form in forms)
+            ):
+                continue
+            choices.append(representative)
+        return tuple(sorted(choices, key=lambda unit: unit.name.casefold()))

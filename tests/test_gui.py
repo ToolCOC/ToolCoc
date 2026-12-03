@@ -442,6 +442,7 @@ def test_campaign_images_and_log_are_visible_together(tmp_path: Path, monkeypatc
         root.update()
 
         assert window.campaign_cells[2][0].cget("image")
+        assert window.campaign_cells[2][0].cget("text") == ""
         assert window.campaign_log.winfo_ismapped()
         assert window.campaign_log.winfo_width() >= 350
         assert window.campaign_log.winfo_height() >= 150
@@ -479,6 +480,79 @@ def test_campaign_cell_explains_why_selection_is_unavailable_before_stage_load(
     window._choose_campaign_cell(0, 0)
 
     assert messages == [("Chưa có đội hình", expected)]
+
+
+def test_campaign_picker_shows_one_image_per_family_and_filters_elements():
+    from tkinter import ttk
+
+    from gametool.campaign_formations import BundledFormationProvider, FormationLookup
+    from gametool.tatari_assets import TatariCatalog
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        GameToolWindow._configure_style(root)
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        catalog = TatariCatalog(assets)
+        editor = CampaignFormationSelection()
+        editor.load(
+            "35-35", FormationLookup(BundledFormationProvider(assets).get(35, 35), "test", ())
+        )
+        editor.manual_enabled = True
+        window = GameToolWindow.__new__(GameToolWindow)
+        window.root = root
+        window.worker = None
+        window._campaign_waiting_for_edit = False
+        window._campaign_editor = editor
+        window._campaign_catalog = catalog
+        window._render_campaign_board = lambda: None
+
+        window._choose_campaign_cell(0, 0)
+        root.update()
+        dialog = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+
+        def descendants(widget):
+            for child in widget.winfo_children():
+                yield child
+                yield from descendants(child)
+
+        def cards():
+            return [
+                widget for widget in descendants(dialog)
+                if isinstance(widget, tk.Frame) and str(widget.cget("highlightthickness")) == "2"
+            ]
+
+        assert len(cards()) == 70
+        water = next(
+            widget for widget in descendants(dialog)
+            if isinstance(widget, tk.Button) and widget.cget("text") == "Nước"
+        )
+        water.invoke()
+        root.update()
+        assert len(cards()) == 14
+        all_filter = next(
+            widget for widget in descendants(dialog)
+            if isinstance(widget, tk.Button) and widget.cget("text") == "Tất cả"
+        )
+        all_filter.invoke()
+        search = next(widget for widget in descendants(dialog) if isinstance(widget, ttk.Entry))
+        search.insert(0, "firecoil")
+        root.update()
+        assert len(cards()) == 1
+        assert any(
+            isinstance(widget, tk.Label) and widget.cget("text") == "Charflutter"
+            for widget in descendants(dialog)
+        )
+        cards()[0].event_generate("<Button-1>")
+        root.update()
+        lookup = editor.active_lookup()
+        assert lookup.formation is not None
+        assert lookup.formation.board[0][0].family == "Ashlarva"
+    finally:
+        root.destroy()
 
 
 def test_cozy_worker_rejects_nonstandard_frame_before_creating_runner(tmp_path: Path, monkeypatch):

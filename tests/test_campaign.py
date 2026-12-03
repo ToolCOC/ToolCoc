@@ -372,6 +372,17 @@ def test_campaign_board_grid_tracks_intermediate_zoom_at_stage_35_61():
     assert grid.center(5, 5) == Point(376, 490)
 
 
+def test_campaign_board_grid_keeps_intermediate_zoom_when_badges_are_covered():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-70_intermediate.png"))
+    assert image is not None
+
+    grid = campaign_board_grid(image)
+
+    assert grid.center(2, 1) == Point(160, 325)
+    assert grid.center(5, 5) == Point(376, 490)
+
+
 def test_campaign_board_grid_keeps_compact_layout_when_effects_hide_badges():
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-60.png"))

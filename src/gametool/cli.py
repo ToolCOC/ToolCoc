@@ -561,6 +561,7 @@ def _campaign_recall(
                 recommended,
                 runtime.count.read(frame.image),
                 recall_candidates,
+                from_verified_memory=memory_used,
             )
             matching_ms = round((time.perf_counter() - matching_started) * 1000, 1)
             _campaign_progress(
@@ -592,6 +593,7 @@ def _campaign_recall(
                     recommended,
                     runtime.count.read(frame.image),
                     recall_candidates,
+                    from_verified_memory=memory_used,
                 )
                 _campaign_progress(
                     f"Lượt {pass_number}: quét lại xong, {len(recall_candidates)} ô có thể thu hồi",

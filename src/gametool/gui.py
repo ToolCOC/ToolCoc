@@ -90,6 +90,88 @@ from gametool.windows import (
 )
 
 
+def _draw_rounded_rectangle(
+    canvas: tk.Canvas,
+    left: int,
+    top: int,
+    right: int,
+    bottom: int,
+    radius: int,
+    fill: str,
+    tag: str,
+) -> None:
+    for x, y in (
+        (left, top),
+        (right - radius * 2, top),
+        (left, bottom - radius * 2),
+        (right - radius * 2, bottom - radius * 2),
+    ):
+        canvas.create_oval(x, y, x + radius * 2, y + radius * 2, fill=fill, outline=fill, tags=tag)
+    canvas.create_rectangle(
+        left + radius, top, right - radius, bottom, fill=fill, outline=fill, tags=tag
+    )
+    canvas.create_rectangle(
+        left, top + radius, right, bottom - radius, fill=fill, outline=fill, tags=tag
+    )
+
+
+class RoundedButton(tk.Canvas):
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        text: str,
+        command: Callable[[], None],
+        width: int,
+        height: int,
+        radius: int,
+        fill: str,
+        hover_fill: str,
+        foreground: str,
+        background: str,
+        font: tuple[str, int, str],
+    ) -> None:
+        super().__init__(
+            parent,
+            width=width,
+            height=height,
+            background=background,
+            borderwidth=0,
+            highlightthickness=0,
+            cursor="hand2",
+            takefocus=True,
+        )
+        self._command = command
+        self._width = width
+        self._height = height
+        self._radius = radius
+        self._fill = fill
+        self._hover_fill = hover_fill
+        self._foreground = foreground
+        self._font = font
+        self._text = text
+        self._paint(fill)
+        self.bind("<Enter>", lambda _event: self._paint(self._hover_fill))
+        self.bind("<Leave>", lambda _event: self._paint(self._fill))
+        self.bind("<Button-1>", lambda _event: self.invoke())
+        self.bind("<Return>", lambda _event: self.invoke())
+        self.bind("<space>", lambda _event: self.invoke())
+
+    def _paint(self, fill: str) -> None:
+        self.delete("all")
+        _draw_rounded_rectangle(self, 0, 0, self._width, self._height, self._radius, fill, "button")
+        self.create_text(
+            self._width // 2,
+            self._height // 2,
+            text=self._text,
+            fill=self._foreground,
+            font=self._font,
+        )
+
+    def invoke(self) -> None:
+        self._command()
+
+
 class GameToolWindow:
     @staticmethod
     def _configure_style(root: tk.Tk) -> None:
@@ -270,10 +352,28 @@ class GameToolWindow:
         self._pending_update: tuple[str, Any] | None = None
         self._update_blocked = False
         self._restarting = False
+        self._donate_popup: tk.Toplevel | None = None
+        self._donate_popup_seen = False
 
         content = ttk.Frame(root, padding=20)
         content.pack(fill="both", expand=True)
-        ttk.Label(content, text="GameTool", style="Title.TLabel").pack(anchor="w")
+        title_row = ttk.Frame(content)
+        title_row.pack(fill="x")
+        ttk.Label(title_row, text="GameTool", style="Title.TLabel").pack(side="left")
+        self.donate_button = RoundedButton(
+            title_row,
+            text="💗 Donate",
+            command=self.show_donate_popup,
+            width=110,
+            height=36,
+            radius=18,
+            fill="#ec5f83",
+            hover_fill="#f27696",
+            foreground="#ffffff",
+            background="#f4f7fb",
+            font=("Segoe UI", 10, "bold"),
+        )
+        self.donate_button.pack(side="left", padx=(14, 0))
         self.standard_label = ttk.Label(
             content, text="LDPlayer · 1080 × 1920 · 480 DPI", style="Muted.TLabel"
         )
@@ -533,6 +633,169 @@ class GameToolWindow:
         root.after(100, self.poll)
         if PUBLIC_KEYS:
             self.root.after(0, lambda: self.check_updates(manual=False))
+        self.root.after(700, self._show_initial_donate_popup)
+
+    def _show_initial_donate_popup(self) -> None:
+        if not self._donate_popup_seen:
+            self.show_donate_popup()
+
+    def show_donate_popup(self) -> None:
+        self._donate_popup_seen = True
+        existing = getattr(self, "_donate_popup", None)
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            existing.focus_set()
+            return
+
+        popup = tk.Toplevel(self.root)
+        self._donate_popup = popup
+        popup.title("Ủng hộ GameTool")
+        popup.configure(background="#f4f7fb")
+        popup.resizable(False, False)
+        popup.transient(self.root)
+
+        def close_popup() -> None:
+            popup.grab_release()
+            popup.destroy()
+            self._donate_popup = None
+
+        popup.protocol("WM_DELETE_WINDOW", close_popup)
+        popup.bind("<Escape>", lambda _event: close_popup())
+
+        panel = tk.Frame(
+            popup, background="#ffffff", highlightbackground="#d4dfed", highlightthickness=1
+        )
+        panel.pack(fill="both", expand=True, padx=14, pady=8)
+
+        close_row = tk.Frame(panel, background="#ffffff")
+        close_row.pack(fill="x", padx=16, pady=(4, 0))
+        RoundedButton(
+            close_row,
+            text="✕",
+            command=close_popup,
+            width=34,
+            height=34,
+            radius=17,
+            fill="#f3e8ed",
+            hover_fill="#f9dce5",
+            foreground="#9d4761",
+            background="#ffffff",
+            font=("Segoe UI", 14, "bold"),
+        ).pack(side="right")
+
+        self._donate_cat_image = tk.PhotoImage(
+            file=str(resource_root() / "assets" / "donate_cat.png")
+        ).subsample(8)
+        tk.Label(panel, image=self._donate_cat_image, background="#ffffff").pack(pady=(0, 4))
+        tk.Label(
+            panel,
+            text="Mình xin 1 ly trà sữa nhé? 🧋",
+            background="#ffffff",
+            foreground="#17263d",
+            font=("Segoe UI", 18, "bold"),
+        ).pack(padx=12)
+        tk.Label(
+            panel,
+            text=(
+                "Nếu GameTool giúp được bạn, ủng hộ mình một ly trà sữa nhé. "
+                "Mình sẽ cố gắng cập nhật thường xuyên ạ 💗"
+            ),
+            background="#ffffff",
+            foreground="#65758b",
+            font=("Segoe UI", 10),
+            wraplength=370,
+            justify="center",
+        ).pack(padx=18, pady=(6, 7))
+
+        qr_frame = tk.Frame(
+            panel, background="#ffffff", highlightbackground="#f0a6b9", highlightthickness=2
+        )
+        qr_frame.pack(padx=24)
+        self._donate_qr_image = tk.PhotoImage(
+            file=str(resource_root() / "assets" / "donate_qr.png")
+        ).subsample(2)
+        tk.Label(qr_frame, image=self._donate_qr_image, background="#ffffff").pack(padx=8, pady=4)
+
+        bank_card = tk.Canvas(
+            panel,
+            width=370,
+            height=88,
+            background="#ffffff",
+            borderwidth=0,
+            highlightthickness=0,
+            takefocus=True,
+        )
+        bank_card.pack(padx=20, pady=(8, 8))
+        _draw_rounded_rectangle(bank_card, 0, 0, 370, 88, 20, "#213047", "bank_card")
+        bank_card.create_text(
+            20, 17, text="Ngân hàng Vietcombank", anchor="w", fill="#ffffff", font=("Segoe UI", 10)
+        )
+        account_item = bank_card.create_text(
+            20, 44, text="9347665645", anchor="w", fill="#ffffff", font=("Segoe UI", 14, "bold")
+        )
+        bank_card.create_text(
+            20, 70, text="TRUONG TIEN THINH", anchor="w", fill="#ffffff", font=("Segoe UI", 10)
+        )
+        _draw_rounded_rectangle(bank_card, 262, 24, 356, 64, 20, "#8bc5aa", "copy")
+        copy_text = bank_card.create_text(
+            309,
+            44,
+            text="Sao chép",
+            fill="#21493b",
+            font=("Segoe UI", 10, "bold"),
+            tags="copy",
+        )
+
+        def copy_account(_event: tk.Event | None = None) -> None:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(bank_card.itemcget(account_item, "text"))  # type: ignore[no-untyped-call]
+            bank_card.itemconfigure(copy_text, text="Đã chép")
+
+        bank_card.tag_bind("copy", "<Button-1>", copy_account)
+        bank_card.bind("<Return>", copy_account)
+        bank_card.bind("<space>", copy_account)
+        bank_card.tag_bind("copy", "<Enter>", lambda _event: bank_card.configure(cursor="hand2"))
+        bank_card.tag_bind("copy", "<Leave>", lambda _event: bank_card.configure(cursor=""))
+
+        def thank_donor() -> None:
+            close_popup()
+            messagebox.showinfo("Cảm ơn bạn!", "Cảm ơn bạn đã ủng hộ GameTool 💖", parent=self.root)
+
+        RoundedButton(
+            panel,
+            text="Thôi được, cho nè 💖",
+            command=thank_donor,
+            width=250,
+            height=48,
+            radius=24,
+            fill="#ec5f83",
+            hover_fill="#f27696",
+            foreground="#ffffff",
+            background="#ffffff",
+            font=("Segoe UI", 12, "bold"),
+        ).pack()
+        RoundedButton(
+            panel,
+            text="Để lần sau nhé",
+            command=close_popup,
+            width=170,
+            height=32,
+            radius=16,
+            fill="#ffffff",
+            hover_fill="#fff0f4",
+            foreground="#65758b",
+            background="#ffffff",
+            font=("Segoe UI", 10, "bold"),
+        ).pack(pady=(5, 6))
+
+        popup.update_idletasks()
+        width = popup.winfo_reqwidth()
+        height = popup.winfo_reqheight()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - height) // 2
+        popup.geometry(f"+{max(0, x)}+{max(0, y)}")
+        popup.grab_set()
+        popup.focus_set()
 
     @staticmethod
     def _make_log(parent: ttk.LabelFrame, height: int = 14) -> ttk.Treeview:
@@ -804,9 +1067,7 @@ class GameToolWindow:
                     image = self._campaign_images[unit.image_path]
                 self.campaign_cells[row][column].configure(
                     image=image,
-                    text=f"T{unit.tier}"
-                    if unit
-                    else ("+" if self._campaign_editor.manual_enabled else "·"),
+                    text="" if unit else ("+" if self._campaign_editor.manual_enabled else "·"),
                 )
 
     def _show_campaign_cell(self, row: int, column: int, _event: tk.Event) -> None:
@@ -818,7 +1079,7 @@ class GameToolWindow:
             return
         unit = lookup.formation.board[row][column]
         self.campaign_hover_var.set(
-            f"Ô {row + 1}-{column + 1}: {unit.name} · T{unit.tier}"
+            f"Ô {row + 1}-{column + 1}: {unit.name}"
             if unit
             else f"Ô {row + 1}-{column + 1}: trống"
         )
@@ -870,38 +1131,77 @@ class GameToolWindow:
         if self._campaign_catalog is None:
             self._campaign_catalog = TatariCatalog(resource_root() / "assets")
         catalog = self._campaign_catalog
+        lookup = self._campaign_editor.active_lookup()
+        if lookup.formation is None:
+            return
         dialog = tk.Toplevel(self.root)
         dialog.title(f"Tatari · ô {row + 1}-{column + 1}")
-        dialog.geometry("390x460")
+        dialog.geometry("680x600")
+        dialog.minsize(640, 480)
         dialog.transient(self.root)
         dialog.grab_set()
-        content = ttk.Frame(dialog, padding=12)
+        content = ttk.Frame(dialog, padding=14)
         content.pack(fill="both", expand=True)
-        ttk.Label(content, text="Tìm Tatari theo tên hoặc hệ").pack(anchor="w")
+        ttk.Label(content, text="Chọn Tatari", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            content, text=f"Ô {row + 1}-{column + 1} · bấm vào hình để chọn", style="Muted.TLabel"
+        ).pack(anchor="w", pady=(0, 10))
+        ttk.Label(content, text="Tìm tên Tatari", style="Muted.TLabel").pack(
+            anchor="w", pady=(0, 4)
+        )
         search = tk.StringVar()
         search_entry = ttk.Entry(content, textvariable=search)
-        search_entry.pack(fill="x", pady=(4, 8))
-        list_frame = ttk.Frame(content)
-        list_frame.pack(fill="both", expand=True)
-        options = tk.Listbox(list_frame, exportselection=False)
-        options.pack(side="left", fill="both", expand=True)
-        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=options.yview)
-        options.configure(yscrollcommand=scroll.set)
-        scroll.pack(side="right", fill="y")
-        matches: list[TatariReference] = []
+        search_entry.pack(fill="x", pady=(0, 10))
+        filters = tk.Frame(content, background="#f4f7fb")
+        filters.pack(fill="x", pady=(0, 10))
+        selected_element = tk.StringVar(value="all")
+        filter_buttons: dict[str, tk.Button] = {}
+        for key, label, color in (
+            ("all", "Tất cả", "#30264f"),
+            ("water", "Nước", "#1684df"),
+            ("fire", "Lửa", "#e83d58"),
+            ("grass", "Lá", "#49ad38"),
+            ("rock", "Đá", "#956637"),
+            ("lightning", "Điện", "#d49a0b"),
+        ):
+            button = tk.Button(
+                filters,
+                text=label,
+                background=color,
+                foreground="white",
+                activebackground=color,
+                activeforeground="white",
+                borderwidth=1,
+                relief="flat",
+                font=("Segoe UI", 9, "bold"),
+                padx=10,
+                pady=5,
+                command=lambda value=key: select_element(value),
+            )
+            button.pack(side="left", padx=(0, 6))
+            filter_buttons[key] = button
 
-        def refresh(*_: object) -> None:
-            needle = search.get().strip().casefold()
-            matches[:] = [
-                unit
-                for unit in sorted(catalog.entries, key=lambda item: item.name)
-                if needle in unit.name.casefold()
-                or needle in unit.family.casefold()
-                or needle in unit.element.casefold()
-            ]
-            options.delete(0, tk.END)
-            for unit in matches:
-                options.insert(tk.END, f"{unit.name} · T{unit.tier} · {unit.element}")
+        gallery = ttk.Frame(content)
+        gallery.pack(fill="both", expand=True)
+        canvas = tk.Canvas(gallery, background="#f4f7fb", highlightthickness=0)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(gallery, orient="vertical", command=canvas.yview)
+        scrollbar.pack(side="right", fill="y")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        cards = tk.Frame(canvas, background="#f4f7fb")
+        canvas_window = canvas.create_window((0, 0), window=cards, anchor="nw")
+        cards.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(canvas_window, width=event.width))
+        for index in range(4):
+            cards.grid_columnconfigure(index, weight=1)
+        photos: dict[Path, tk.PhotoImage] = {}
+        placed = {unit.tatari.family.casefold(): unit.tatari for unit in lookup.positions}
+        current = lookup.formation.board[row][column]
+
+        def scroll_cards(event: tk.Event) -> None:
+            canvas.yview_scroll(-3 if event.delta > 0 else 3, "units")
+
+        canvas.bind("<MouseWheel>", scroll_cards)
 
         def apply_selection(unit: TatariReference | None) -> None:
             try:
@@ -912,18 +1212,67 @@ class GameToolWindow:
             self._render_campaign_board()
             dialog.destroy()
 
-        def choose() -> None:
-            selected = options.curselection()  # type: ignore[no-untyped-call]
-            if selected:
-                apply_selection(matches[selected[0]])
+        def refresh(*_: object) -> None:
+            for widget in cards.winfo_children():
+                widget.destroy()
+            choices = catalog.family_representatives(
+                query=search.get(),
+                element=None if selected_element.get() == "all" else selected_element.get(),
+            )
+            for index, representative in enumerate(choices):
+                unit = placed.get(representative.family.casefold(), representative)
+                active = current is not None and unit.family.casefold() == current.family.casefold()
+                background = {
+                    "water": "#e9f5ff", "fire": "#fff0f2", "grass": "#edf9e9",
+                    "rock": "#f7f0e8", "lightning": "#fff8df",
+                }[unit.element]
+                card = tk.Frame(
+                    cards, width=136, height=122, background=background,
+                    highlightthickness=2,
+                    highlightbackground="#2469d8" if active else "#d9e3ef",
+                )
+                card.grid(row=index // 4, column=index % 4, padx=5, pady=5, sticky="nsew")
+                card.pack_propagate(False)
+                if unit.image_path not in photos:
+                    original = tk.PhotoImage(master=dialog, file=str(unit.image_path))
+                    factor = max(1, (max(original.width(), original.height()) + 71) // 72)
+                    photos[unit.image_path] = original.subsample(factor)
+                portrait = tk.Label(card, image=photos[unit.image_path], background=background)
+                portrait.pack(expand=True, pady=(3, 0))
+                name = tk.Label(
+                    card, text=unit.name, background=background, foreground="#26374f",
+                    font=("Segoe UI", 9, "bold"), wraplength=120,
+                )
+                name.pack(pady=(0, 4))
+                for widget in (card, portrait, name):
+                    widget.bind("<Button-1>", lambda _, choice=unit: apply_selection(choice))
+                    widget.bind("<MouseWheel>", scroll_cards)
+                if unit.family.casefold() in placed:
+                    check = tk.Label(
+                        card, text="✓", background="#2da66f", foreground="white",
+                        font=("Segoe UI", 9, "bold"), padx=3,
+                    )
+                    check.place(relx=1, x=-4, y=4, anchor="ne")
+                    check.bind("<Button-1>", lambda _, choice=unit: apply_selection(choice))
+            if not choices:
+                tk.Label(
+                    cards, text="Không tìm thấy Tatari", background="#f4f7fb",
+                    foreground="#65758b", font=("Segoe UI", 10),
+                ).grid(row=0, column=0, columnspan=4, pady=32)
+            canvas.yview_moveto(0)
+
+        def select_element(value: str) -> None:
+            selected_element.set(value)
+            for key, button in filter_buttons.items():
+                button.configure(relief="sunken" if key == value else "flat")
+            refresh()
 
         actions = ttk.Frame(content)
         actions.pack(fill="x", pady=(8, 0))
         ttk.Button(actions, text="Bỏ trống", command=lambda: apply_selection(None)).pack(
             side="left"
         )
-        ttk.Button(actions, text="Chọn", command=choose).pack(side="right")
-        options.bind("<Double-1>", lambda _: choose())
+        ttk.Button(actions, text="Đóng", command=dialog.destroy).pack(side="right")
         search.trace_add("write", refresh)
         refresh()
         search_entry.focus_set()
@@ -1489,7 +1838,8 @@ class GameToolWindow:
                                 frame = retry_frame
                         count_before = runtime.count.read(frame.image)
                         candidates = suppress_recall_for_complete_board(
-                            frame.image, runtime.board, recommended, count_before, candidates
+                            frame.image, runtime.board, recommended, count_before, candidates,
+                            from_verified_memory=memory_used,
                         )
                         diagnosis_path = (
                             runtime.save_diagnosis(

@@ -71,19 +71,21 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
         80 <= area <= 130 and 14 <= width <= 18 and 13 <= height <= 18
         for _, _, width, height, area in components[1:]
     )
-    if small >= 2 and small >= large:
-        return CampaignBoardGrid(True)
     badge_centers = [
-        (center[0], center[1])
+        (center[0] + 115, center[1] + 260)
         for (_, _, width, height, area), center in zip(components[1:], centers[1:])
         if 55 <= area <= 130 and 11 <= width <= 18 and 11 <= height <= 18
     ]
-    intermediate_pairs = sum(
-        abs(y - other_y) <= 2 and 52 <= abs(x - other_x) <= 56
-        for index, (x, y) in enumerate(badge_centers)
-        for other_x, other_y in badge_centers[index + 1 :]
+    intermediate_badges = sum(
+        any(
+            abs(x - (145 + 54 * column)) <= 3 and abs(y - (256 + 55 * row)) <= 3
+            for row in range(5) for column in range(5)
+        )
+        for x, y in badge_centers
     )
-    return CampaignBoardGrid(False, bool(intermediate_pairs >= 2))
+    if intermediate_badges >= 2:
+        return CampaignBoardGrid(False, True)
+    return CampaignBoardGrid(small >= 2 and small >= large)
 
 
 def _board_slots(image: np.ndarray | None = None) -> tuple[tuple[int, int, Point], ...]:

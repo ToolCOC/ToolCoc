@@ -2,13 +2,14 @@ from pathlib import Path
 
 import cv2
 
-from gametool.campaign_board_assignment import assign_families
+from gametool.campaign_board_assignment import assign_families, suppress_recall_for_complete_board
 from gametool.campaign_board_memory import (
     CampaignBoardMemory,
     infer_inventory_from_board_memory,
     rank_from_board_memory,
     verified_retained_positions,
 )
+from gametool.campaign_recall import select_recall_candidates
 from gametool.campaign_runtime import CampaignRuntime
 
 
@@ -38,6 +39,49 @@ def test_campaign_board_memory_recognizes_survivors_after_camera_zoom():
     assert len(found) == 14
     assert "capywata" not in found
     assert "waddledo" in found
+
+
+def test_campaign_board_memory_recalls_old_units_on_intermediate_stage_35_70():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    previous = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_board_memory.png"))
+    current = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-70_intermediate.png"))
+    assert previous is not None and current is not None
+    names = (
+        ("Blitzmane", "Rockwu", "Serrabloom", "Clangnaga", "Voltverine"),
+        ("Zapantler", "Charflutter", "Hyphoria", "Cheerspring", "Frostique"),
+        ("Clucky", "Azurion", "Waveflutter", "Tideon", None),
+        (None, None, None, "Silversear", None),
+    )
+    memory = CampaignBoardMemory(
+        "35-61",
+        {
+            (row + 2, column + 1): runtime.catalog.find_name(name)[0].family.casefold()
+            for row, cells in enumerate(names)
+            for column, name in enumerate(cells)
+            if name is not None
+        },
+        previous,
+    )
+    recommended = {
+        runtime.catalog.find_name(name)[0].family.casefold()
+        for name in (
+            "Sonarbat", "Voltmare", "Blitzmane", "Voltverine", "Clangnaga",
+            "Zapantler", "Cheerspring", "Zapup", "Silversear", "Charflutter",
+            "Hyphoria", "Frostique", "Azurion", "Waveflutter", "Tideon",
+        )
+    }
+
+    slots = rank_from_board_memory(current, 15, memory, runtime)
+
+    assert slots is not None
+    candidates = select_recall_candidates(slots, recommended)
+    assert {(slot.row, slot.column) for slot, _ in candidates} == {
+        (2, 2), (2, 3), (4, 1)
+    }
+    assert suppress_recall_for_complete_board(
+        current, runtime.board, recommended, 15, candidates, from_verified_memory=True
+    ) == candidates
 
 
 def test_campaign_board_memory_recovers_partial_team_after_two_additions():

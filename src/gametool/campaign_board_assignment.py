@@ -282,9 +282,11 @@ def suppress_recall_for_complete_board(
     families: set[str],
     count: int | None,
     candidates: tuple[tuple[CampaignSlot, DeployedTatari], ...],
+    *,
+    from_verified_memory: bool = False,
 ) -> tuple[tuple[CampaignSlot, DeployedTatari], ...]:
-    """Do not recall a unit when the full board verifies every recommended family."""
-    if count == len(families) and candidates:
+    """Trust a verified prior board; otherwise guard against false sprite matches."""
+    if not from_verified_memory and count == len(families) and candidates:
         current = assign_families(image, board, families)
         if current is not None and set(current.values()) == families:
             return ()

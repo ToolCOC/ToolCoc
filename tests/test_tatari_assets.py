@@ -49,6 +49,25 @@ def test_catalog_resolves_every_copied_image():
     assert catalog.get("unknown", 1) is None
 
 
+def test_catalog_lists_one_searchable_representative_per_family():
+    catalog = TatariCatalog(Path(__file__).resolve().parents[1] / "assets")
+
+    choices = catalog.family_representatives()
+
+    assert len(choices) == 70
+    assert len({unit.family for unit in choices}) == len(choices)
+    assert next(unit for unit in choices if unit.family == "Ashlarva").name == "Charflutter"
+    assert next(unit for unit in choices if unit.family == "Clucky").name == "Clucky"
+    assert [unit.name for unit in catalog.family_representatives(query="firecoil")] == [
+        "Charflutter"
+    ]
+    assert [unit.name for unit in catalog.family_representatives(query="ASHLARVA")] == [
+        "Charflutter"
+    ]
+    assert all(unit.element == "water" for unit in catalog.family_representatives(element="water"))
+    assert len(catalog.family_representatives(element="water")) == 14
+
+
 def test_catalog_rejects_path_outside_tatari_directory(tmp_path: Path):
     directory = tmp_path / "tatari"
     directory.mkdir()
