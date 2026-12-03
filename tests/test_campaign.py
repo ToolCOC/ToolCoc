@@ -659,6 +659,24 @@ def test_campaign_roster_card_centers_follow_horizontal_scroll():
     assert [point.x for point in _visible_cards(shifted)[:5]] == [97, 186, 275, 364, 453]
 
 
+def test_campaign_roster_finds_sealoon_when_card_borders_are_interrupted():
+    image = cv2.imread(
+        str(Path(__file__).resolve().parent / "fixtures/campaign_water_sealoon_edge.png")
+    )
+    assert image is not None
+    cards = _visible_cards(image)
+
+    assert any(abs(point.x - 232) <= 5 and point.y == 645 for point in cards)
+    assert any(abs(point.x - 410) <= 5 and point.y == 645 for point in cards)
+    sealoon = next(
+        (point for point in cards if abs(point.x - 499) <= 5 and point.y == 645), None
+    )
+    assert sealoon is not None
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    tatari = _identify_roster_card(image, sealoon, runtime.board, "water")
+    assert tatari is not None and tatari.family == "Sealing"
+
+
 def test_campaign_roster_identifies_sprite_inside_tier_background():
     assets = Path(__file__).resolve().parents[1] / "assets"
     image = cv2.imread(

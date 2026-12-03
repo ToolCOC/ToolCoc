@@ -60,14 +60,24 @@ def _same_roster(first: np.ndarray, second: np.ndarray) -> bool:
 
 
 def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
-    """Read card centers from their top borders after any horizontal scroll offset."""
+    """Recover card centers even when level labels break their top borders."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     dark = gray[594, :] < 70
     runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
-    centers = [
+    anchors = [
         (int(left) + int(right)) // 2
         for left, right in runs
         if right - left >= 55 and left >= 10 and right <= 500
+    ]
+    if len(anchors) < 2:
+        return tuple(Point(x, y) for y in (645, 745) for x in anchors)
+    first = anchors[0]
+    while first - 89 >= 35:
+        first -= 89
+    centers = [
+        x
+        for x in range(first, image.shape[1] - 34, 89)
+        if int(np.count_nonzero(dark[x - 35 : x + 35])) >= 15
     ]
     return tuple(Point(x, y) for y in (645, 745) for x in centers)
 

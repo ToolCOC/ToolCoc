@@ -475,18 +475,23 @@ class CampaignBoardDetector:
             if name not in selected_names:
                 continue
             height, width = color.shape[:2]
-            scores = cv2.matchTemplate(board_image, color, cv2.TM_CCOEFF_NORMED, mask=mask)
-            scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+            max_left = board_image.shape[1] - width + 1
+            max_top = board_image.shape[0] - height + 1
+            if max_left <= 0 or max_top <= 0:
+                continue
             for index, (_, _, center) in enumerate(slots):
                 if name not in shortlisted[index]:
                     continue
                 left = max(0, center.x - board.x - width // 2 - 24)
                 top = max(0, center.y - board.y - height // 2 - 24)
-                right = min(scores.shape[1], center.x - board.x - width // 2 + 25)
-                bottom = min(scores.shape[0], center.y - board.y - height // 2 + 25)
+                right = min(max_left, center.x - board.x - width // 2 + 25)
+                bottom = min(max_top, center.y - board.y - height // 2 + 25)
                 if left >= right or top >= bottom:
                     continue
-                _, score, _, location = cv2.minMaxLoc(scores[top:bottom, left:right])
+                search = board_image[top : bottom + height - 1, left : right + width - 1]
+                scores = cv2.matchTemplate(search, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+                scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                _, score, _, location = cv2.minMaxLoc(scores)
                 current = ranked[index].get(name)
                 if current is None or score > current.score:
                     ranked[index][name] = DeployedTatari(
