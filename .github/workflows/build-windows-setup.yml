@@ -12,6 +12,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-2025
+    env:
+      UV_NO_DEV: '1'
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -31,15 +33,6 @@ jobs:
           $adbPath = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
           if (!(Test-Path $adbPath)) { throw "adb.exe not found at $adbPath" }
           Add-Content -Path $env:GITHUB_ENV -Value "ADB_PATH=$adbPath"
-
-      - name: Test
-        run: bun run test
-
-      - name: Lint
-        run: bun run lint
-
-      - name: Typecheck
-        run: bun run typecheck
 
       - name: Build installer
         run: bun run package:setup

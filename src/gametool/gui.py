@@ -21,6 +21,7 @@ from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.campaign_arrange import arrange_formation, start_auto_battle
 from gametool.campaign_board_assignment import (
     suppress_recall_for_complete_board,
+    verified_partial_recommended_inventory,
     verified_recommended_inventory,
 )
 from gametool.campaign_board_memory import (
@@ -670,22 +671,6 @@ class GameToolWindow:
             popup, background="#ffffff", highlightbackground="#d4dfed", highlightthickness=1
         )
         panel.pack(fill="both", expand=True, padx=14, pady=8)
-
-        close_row = tk.Frame(panel, background="#ffffff")
-        close_row.pack(fill="x", padx=16, pady=(4, 0))
-        RoundedButton(
-            close_row,
-            text="✕",
-            command=close_popup,
-            width=34,
-            height=34,
-            radius=17,
-            fill="#f3e8ed",
-            hover_fill="#f9dce5",
-            foreground="#9d4761",
-            background="#ffffff",
-            font=("Segoe UI", 14, "bold"),
-        ).pack(side="right")
 
         self._donate_cat_image = tk.PhotoImage(
             file=str(resource_root() / "assets" / "donate_cat.png")
@@ -1889,13 +1874,10 @@ class GameToolWindow:
                             frame.image, runtime.board, recommended, count_before, candidates,
                             from_verified_memory=memory_used,
                         )
-                        diagnosis_path = (
-                            runtime.save_diagnosis(
-                                output, frame.image, "no_confident_candidates", slots, recommended
-                            )
-                            if not candidates and count_before != target_count and verified_board is None
-                            else None
+                        needs_recall_diagnosis = (
+                            not candidates and count_before != target_count and verified_board is None
                         )
+                        diagnosis_path = None
                         scan_ms = round((time.perf_counter() - scan_started) * 1000, 1)
                         recalled = []
                         if not detector.deployment_bar_visible(frame.image):
@@ -1953,20 +1935,6 @@ class GameToolWindow:
                         output.mkdir(parents=True, exist_ok=True)
                         if not cv2.imwrite(str(screenshot), after.image):
                             raise OSError(f"Could not save screenshot: {screenshot}")
-                        emit(
-                            {
-                                "event": "campaign_recall",
-                                "recalled": recalled,
-                                "deployed_before": count_before,
-                                "deployed_after": count_after,
-                                "verified": verified,
-                                "count_readings": readings,
-                                "frame": str(screenshot),
-                                "diagnosis": str(diagnosis_path) if diagnosis_path else None,
-                                "scan_ms": scan_ms,
-                                "capture_backend": scan_backend,
-                            }
-                        )
                         last_frame = after
                         arrange_ready = verified and count_after == target_count
                         known_inventory = (
@@ -1996,6 +1964,40 @@ class GameToolWindow:
                             if recovered is not None:
                                 known_inventory = recovered
                                 inventory_ready = True
+                        if (
+                            not inventory_ready
+                            and verified
+                            and count_after is not None
+                            and count_after < target_count
+                        ):
+                            partial_board = verified_partial_recommended_inventory(
+                                after.image,
+                                runtime.board,
+                                recommended,
+                                {placement.tatari.name.casefold() for placement in lookup.positions},
+                                count_after,
+                            )
+                            if partial_board is not None:
+                                known_inventory = set(partial_board.values())
+                                inventory_ready = True
+                        if needs_recall_diagnosis and not inventory_ready and diagnosis_path is None:
+                            diagnosis_path = runtime.save_diagnosis(
+                                output, frame.image, "no_confident_candidates", slots, recommended
+                            )
+                        emit(
+                            {
+                                "event": "campaign_recall",
+                                "recalled": recalled,
+                                "deployed_before": count_before,
+                                "deployed_after": count_after,
+                                "verified": verified,
+                                "count_readings": readings,
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis_path) if diagnosis_path else None,
+                                "scan_ms": scan_ms,
+                                "capture_backend": scan_backend,
+                            }
+                        )
                         if (
                             verified
                             and count_after is not None

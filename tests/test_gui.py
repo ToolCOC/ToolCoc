@@ -353,6 +353,99 @@ def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
     assert source.stopped
 
 
+def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(tmp_path, monkeypatch):
+    from gametool.campaign_formations import CampaignFormation, FormationLookup
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(
+        str(root / "tests/fixtures/campaign_stage_35-75_partial_hidden_badges.png")
+    )
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    runtime = CampaignRuntime(root / "assets")
+    names = (
+        (None, None, None, None, None),
+        ("Seaswirl", "Blitzmane", "Serrabloom", "Stoodbeak", None),
+        ("Zapantler", "Cheerspring", "Hyphoria", "Charflutter", "Silversear"),
+        ("Clangnaga", "Frostique", "Tideon", "Waveflutter", "Azurion"),
+        (None, None, "Clucky", None, None),
+    )
+    lookup = FormationLookup(
+        CampaignFormation(
+            35, (75,), "Lv.768", "test",
+            tuple(tuple(runtime.catalog.find_name(name)[0] if name else None for name in row)
+                  for row in names),
+        ),
+        "test", (),
+    )
+    monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
+    monkeypatch.setattr(runtime.board, "rank_slots", lambda *args: ())
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            self.stopped = False
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return frame
+
+        def stop(self):
+            self.stopped = True
+
+    source = Source(None)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    observed = []
+
+    def deploy(*args, **kwargs):
+        observed.append(kwargs["known_families"])
+        window.campaign_control.stop_event.set()
+        return SimpleNamespace(
+            frame=frame, deployed=(), missing=("Seaswirl", "Waddledo"),
+            reason="stopped", attempts=0,
+        )
+
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda assets: SimpleNamespace(get=lambda: runtime),
+    )
+    monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
+
+    window.run_campaign_worker()
+
+    assert len(observed) == 1
+    recommended = {placement.tatari.family.casefold() for placement in lookup.positions}
+    assert recommended - observed[0] == {"sealing", "waddledo"}
+    events = list(window.messages.queue)
+    assert next(event for event in events if event["event"] == "campaign_recall")[
+        "diagnosis"
+    ] is None
+    assert any(event["event"] == "campaign_deploy" for event in events)
+    assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
+    assert source.stopped
+
+
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})

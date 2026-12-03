@@ -8,3 +8,15 @@ In repositories indexed by CodeGraph (a `.codegraph/` directory exists at the re
 
 If there is no `.codegraph/` directory, skip CodeGraph entirely — indexing is the user's decision.
 <!-- CODEGRAPH_END -->
+
+## Kiểm tra trước khi hoàn tất
+
+Trước khi báo một task đã hoàn tất, AI agent phải chạy tại máy làm việc và đạt tất cả lệnh sau:
+
+```bash
+rtk bun run test
+rtk bun run lint
+rtk bun run typecheck
+```
+
+Chỉ báo "done" khi mọi lệnh trả về mã 0. Nếu môi trường không chạy được một lệnh, nêu rõ lệnh và lý do; không được báo kiểm tra đã pass. GitHub Actions build không chạy hoặc cài các gói chỉ phục vụ kiểm thử.

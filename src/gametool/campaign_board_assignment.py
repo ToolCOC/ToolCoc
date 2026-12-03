@@ -372,6 +372,52 @@ def verified_recommended_inventory(
     return assigned if confident(assigned, diagnostics) else None
 
 
+def verified_partial_recommended_inventory(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    families: set[str],
+    preferred_names: set[str],
+    count: int | None,
+) -> dict[tuple[int, int], str] | None:
+    """Verify a partial recommended team even when up to two badges are hidden."""
+    if (
+        image.shape[:2] != (960, 540)
+        or count is None
+        or not 0 < count < len(families)
+        or not hasattr(board, "templates")
+        or not hasattr(board, "_badge_pixels")
+    ):
+        return None
+    grid = campaign_board_grid(image)
+    visible = {
+        (row, column)
+        for row in range(1, 6)
+        for column in range(1, 6)
+        if board._badge_pixels(image, grid.center(row, column)) >= 40
+    }
+    if not visible or not 0 <= count - len(visible) <= 2:
+        return None
+    diagnostics: CampaignAssignmentDiagnostics = {}
+    assigned = assign_families(
+        image, board, families, diagnostics,
+        count=count, preferred_names=preferred_names, badge_threshold=40,
+        fallback_to_all=False,
+    )
+    scores = [score for _, position, score in diagnostics.get("assigned", ()) if position]
+    gaps = diagnostics.get("gaps", ())
+    if (
+        assigned is None
+        or len(assigned) != count
+        or not visible <= assigned.keys()
+        or len(scores) != count
+        or len(gaps) != count
+        or any(score < 0.4 for score in scores)
+        or any(gap < 0.1 for _, gap in gaps)
+    ):
+        return None
+    return assigned
+
+
 def suppress_recall_for_complete_board(
     image: np.ndarray,
     board: CampaignBoardDetector,

@@ -5,6 +5,7 @@ import cv2
 from gametool.campaign_board_assignment import (
     assign_families,
     suppress_recall_for_complete_board,
+    verified_partial_recommended_inventory,
     verified_recommended_inventory,
 )
 from gametool.campaign_recall import select_recall_candidates
@@ -145,3 +146,32 @@ def test_campaign_board_assignment_accepts_wgc_frame_with_one_covered_badge():
     assert len(observed) == 14
     assert families - set(observed.values()) == {"zapup"}
     assert observed[(2, 4)] == "zappur"
+
+
+def test_campaign_board_assignment_verifies_stage_35_75_partial_team_with_hidden_badges():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(
+        str(root / "tests/fixtures/campaign_stage_35-75_partial_hidden_badges.png")
+    )
+    assert image is not None
+    names = {
+        "Seaswirl", "Blitzmane", "Serrabloom", "Stoodbeak", "Zapantler",
+        "Cheerspring", "Hyphoria", "Charflutter", "Silversear", "Clangnaga",
+        "Frostique", "Tideon", "Waveflutter", "Azurion", "Clucky",
+    }
+    families = {runtime.catalog.find_name(name)[0].family.casefold() for name in names}
+    preferred_names = {name.casefold() for name in names}
+
+    observed = verified_partial_recommended_inventory(
+        image, runtime.board, families, preferred_names, 13
+    )
+
+    assert observed is not None
+    assert len(observed) == 13
+    assert families - set(observed.values()) == {"sealing", "waddledo"}
+    assert observed[(2, 4)] == "zappur"
+    assert observed[(5, 5)] == "clucky"
+    assert verified_partial_recommended_inventory(
+        image, runtime.board, families, preferred_names, 14
+    ) is None
