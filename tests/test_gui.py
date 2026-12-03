@@ -238,9 +238,10 @@ def test_campaign_worker_recognizes_home_without_tapping(
     assert (tmp_path / "campaign/output/events.jsonl").exists()
 
 
+@pytest.mark.parametrize("retry_not_found", [False, True])
 @pytest.mark.parametrize("windows", [False, True])
 def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
-    tmp_path: Path, monkeypatch, windows
+    tmp_path: Path, monkeypatch, windows, retry_not_found
 ):
     from gametool.campaign_runtime import CampaignRuntime
     from gametool.windows import Viewport, WindowOrAdbInput
@@ -295,6 +296,10 @@ def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
 
     def deploy(*args, **kwargs):
         observed.append((kwargs["known_families"], args[5]))
+        if retry_not_found:
+            return SimpleNamespace(
+                frame=frame, deployed=(), missing=("Zapup",), reason="not_found", attempts=0
+            )
         window.campaign_control.stop_event.set()
         return SimpleNamespace(
             frame=frame, deployed=(), missing=("Zapup",), reason="stopped", attempts=0
@@ -328,6 +333,16 @@ def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
 
     events = list(window.messages.queue)
     assert observed and len(observed[0][0]) == 14
+    assert len(observed) == (2 if retry_not_found else 1)
+    if retry_not_found:
+        assert observed[1][0] == observed[0][0]
+        assert [event["retrying"] for event in events if event["event"] == "campaign_deploy"] == [
+            True, False
+        ]
+        assert any(
+            event["event"] == "campaign_deploy_progress" and "quét lại" in event["message"]
+            for event in events
+        )
     assert "zapup" not in observed[0][0]
     assert isinstance(observed[0][1], WindowOrAdbInput) is windows
     assert any(event["event"] == "campaign_deploy" for event in events), events

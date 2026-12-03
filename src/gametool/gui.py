@@ -2004,37 +2004,69 @@ class GameToolWindow:
                             and not self.campaign_control.stop_event.is_set()
                             and detector.deployment_bar_visible(after.image)
                         ):
-                            deployment = deploy_missing(
-                                after,
-                                lookup,
-                                slots,
-                                {(slot.row, slot.column) for slot, _ in candidates},
-                                source,
-                                controller,
-                                runtime.board,
-                                runtime.count,
-                                known_families=known_inventory,
-                                can_act=detector.deployment_bar_visible,
-                                should_stop=self.campaign_control.stop_event.is_set,
-                                on_progress=lambda message: emit(
-                                    {"event": "campaign_deploy_progress", "message": message}
-                                ),
-                                card_cache=CampaignCardCache(output / "card_cache", serial),
-                            )
-                            last_frame = deployment.frame
-                            screenshot = output / "deployment_after.png"
-                            if not cv2.imwrite(str(screenshot), deployment.frame.image):
-                                raise OSError(f"Could not save screenshot: {screenshot}")
-                            emit(
-                                {
-                                    "event": "campaign_deploy",
-                                    "deployed": deployment.deployed,
-                                    "missing": deployment.missing,
-                                    "reason": deployment.reason,
-                                    "attempts": deployment.attempts,
-                                    "frame": str(screenshot),
+                            card_cache = CampaignCardCache(output / "card_cache", serial)
+                            for scan in range(2):
+                                deployment = deploy_missing(
+                                    after,
+                                    lookup,
+                                    slots,
+                                    {(slot.row, slot.column) for slot, _ in candidates},
+                                    source,
+                                    controller,
+                                    runtime.board,
+                                    runtime.count,
+                                    known_families=known_inventory,
+                                    can_act=detector.deployment_bar_visible,
+                                    should_stop=self.campaign_control.stop_event.is_set,
+                                    on_progress=lambda message: emit(
+                                        {"event": "campaign_deploy_progress", "message": message}
+                                    ),
+                                    card_cache=card_cache,
+                                )
+                                last_frame = deployment.frame
+                                still_missing = {
+                                    placement.tatari.family.casefold()
+                                    for placement in lookup.positions
+                                    if placement.tatari.name in deployment.missing
                                 }
-                            )
+                                retrying = (
+                                    deployment.reason == "not_found"
+                                    and bool(still_missing)
+                                    and scan == 0
+                                    and not self.campaign_control.stop_event.is_set()
+                                    and runtime.count.read(deployment.frame.image)
+                                    == target_count - len(still_missing)
+                                )
+                                screenshot = output / (
+                                    "deployment_after.png"
+                                    if scan == 0 else "deployment_retry_after.png"
+                                )
+                                if not cv2.imwrite(str(screenshot), deployment.frame.image):
+                                    raise OSError(f"Could not save screenshot: {screenshot}")
+                                emit(
+                                    {
+                                        "event": "campaign_deploy",
+                                        "deployed": deployment.deployed,
+                                        "missing": deployment.missing,
+                                        "reason": deployment.reason,
+                                        "attempts": deployment.attempts,
+                                        "frame": str(screenshot),
+                                        "scan": scan + 1,
+                                        "retrying": retrying,
+                                    }
+                                )
+                                if not retrying:
+                                    break
+                                known_inventory = recommended - still_missing
+                                after = deployment.frame
+                                emit(
+                                    {
+                                        "event": "campaign_deploy_progress",
+                                        "message": "Chưa tìm thấy "
+                                        + ", ".join(deployment.missing)
+                                        + "; đang quét lại thẻ một lượt",
+                                    }
+                                )
                             arrange_ready = (
                                 deployment.reason in ("complete", "capacity")
                                 and runtime.count.read(deployment.frame.image) == target_count
@@ -2261,13 +2293,19 @@ class GameToolWindow:
                         self.append_log("Triển khai", event["message"], module="campaign")
                     case "campaign_deploy":
                         self.campaign_status_var.set(
-                            f"Đã thêm {len(event['deployed'])} Tatari · "
+                            f"Chưa tìm thấy {', '.join(event['missing'])}; đang quét lại thẻ"
+                            if event.get("retrying")
+                            else f"Dừng: chưa tìm thấy {', '.join(event['missing'])} "
+                            f"sau {event.get('scan', 1)} lượt quét thẻ"
+                            if event["reason"] == "not_found"
+                            else f"Đã thêm {len(event['deployed'])} Tatari · "
                             f"còn thiếu {len(event['missing'])} · {event['reason']}"
                         )
                         self.append_log(
                             "Triển khai",
                             f"Đã thêm: {', '.join(event['deployed']) or 'không có'}; "
-                            f"còn thiếu: {', '.join(event['missing']) or 'không có'}",
+                            f"còn thiếu: {', '.join(event['missing']) or 'không có'} · "
+                            f"{event['reason']} · lượt {event.get('scan', 1)}",
                             module="campaign",
                         )
                     case "campaign_arrange_progress":
