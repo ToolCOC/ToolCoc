@@ -19,7 +19,10 @@ import cv2
 from gametool import __version__
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.campaign_arrange import arrange_formation, start_auto_battle
-from gametool.campaign_board_assignment import suppress_recall_for_complete_board
+from gametool.campaign_board_assignment import (
+    suppress_recall_for_complete_board,
+    verified_recommended_inventory,
+)
 from gametool.campaign_board_memory import (
     infer_inventory_from_board_memory,
     load_board_memory,
@@ -1680,7 +1683,19 @@ class GameToolWindow:
             emit({"event": "device", "title": title, "serial": serial})
             adb = AdbClient(str(adb_path), serial)
             density = adb.display_density()
-            source = AdbFrameSource(adb)
+            fast_capture = sys.platform == "win32"
+            source: AdbFrameSource | WgcSource
+            controller: InputController
+            if fast_capture:
+                viewport = locate_viewport()
+                fallback = AdbFrameSource(adb)
+                source = WgcSource(viewport, locator=locate_viewport, fallback=fallback)
+                controller = WindowOrAdbInput(
+                    source, PostMessageInput(viewport, delay_s=0.01), AdbInput(adb, fallback)
+                )
+            else:
+                source = AdbFrameSource(adb)
+                controller = AdbInput(adb, source)
             cache = getattr(self, "campaign_runtime_cache", None)
             if cache is None:
                 cache = CampaignRuntimeCache(resource_root() / "assets")
@@ -1704,7 +1719,8 @@ class GameToolWindow:
                         self.campaign_control.stop_event.wait(0.05)
                         continue
                     last_frame = frame
-                    check_resolution(source.raw_width, source.raw_height)
+                    if not fast_capture:
+                        check_resolution(source.raw_width, source.raw_height)
                     check_density(density)
                     if not detector.deployment_bar_visible(frame.image):
                         observed_stage = stage_reader.read(frame.image)
@@ -1716,7 +1732,7 @@ class GameToolWindow:
                         retry = retry_if_defeated(
                             frame,
                             source,
-                            AdbInput(adb, source),
+                            controller,
                             runtime.retry_button.detect,
                             detector.deployment_bar_visible,
                             stage_reader.read,
@@ -1741,14 +1757,14 @@ class GameToolWindow:
                             if battle_stage is not None:
                                 loss_tracker.clear(battle_stage)
                                 battle_stage = None
-                            AdbInput(adb, source).tap(continue_point)
+                            controller.tap(continue_point)
                             emit({"event": "campaign_continue"})
                             continue_clicked = True
                         elif continue_point is None:
                             continue_clicked = False
                         boss_point = runtime.boss.detect(frame.image)
                         if continue_point is None and boss_point is not None and not boss_clicked:
-                            AdbInput(adb, source).tap(boss_point)
+                            controller.tap(boss_point)
                             emit({"event": "campaign_boss_entry"})
                             boss_clicked = True
                         elif boss_point is None:
@@ -1831,15 +1847,28 @@ class GameToolWindow:
                             placement.tatari.family.casefold() for placement in lookup.positions
                         }
                         target_count = len(lookup.positions)
+                        scan_started = time.perf_counter()
+                        scan_backend = getattr(source, "last_backend", "adb")
                         memory = load_board_memory(output, serial, runtime)
-                        slots = rank_from_board_memory(
-                            frame.image, runtime.count.read(frame.image), memory, runtime
+                        count_before = runtime.count.read(frame.image)
+                        verified_board = verified_recommended_inventory(
+                            frame.image,
+                            runtime.board,
+                            recommended,
+                            {placement.tatari.name.casefold() for placement in lookup.positions},
+                            count_before,
                         )
-                        memory_used = slots is not None
+                        slots = () if verified_board is not None else rank_from_board_memory(
+                            frame.image, count_before, memory, runtime
+                        )
+                        memory_used = slots is not None and verified_board is None
                         if slots is None:
                             slots = runtime.board.rank_slots(frame.image, recommended)
-                        candidates = select_recall_candidates(slots, recommended)
-                        if not candidates and not memory_used:
+                        candidates = (
+                            () if verified_board is not None
+                            else select_recall_candidates(slots, recommended)
+                        )
+                        if not candidates and not memory_used and verified_board is None:
                             retry_frame = source.latest()
                             if (
                                 retry_frame is not None
@@ -1859,11 +1888,11 @@ class GameToolWindow:
                             runtime.save_diagnosis(
                                 output, frame.image, "no_confident_candidates", slots, recommended
                             )
-                            if not candidates and count_before != target_count
+                            if not candidates and count_before != target_count and verified_board is None
                             else None
                         )
+                        scan_ms = round((time.perf_counter() - scan_started) * 1000, 1)
                         recalled = []
-                        controller = AdbInput(adb, source)
                         if not detector.deployment_bar_visible(frame.image):
                             emit({"event": "campaign_waiting_for_bar"})
                             return
@@ -1929,21 +1958,27 @@ class GameToolWindow:
                                 "count_readings": readings,
                                 "frame": str(screenshot),
                                 "diagnosis": str(diagnosis_path) if diagnosis_path else None,
+                                "scan_ms": scan_ms,
+                                "capture_backend": scan_backend,
                             }
                         )
                         last_frame = after
                         arrange_ready = verified and count_after == target_count
-                        known_inventory = {
-                            slot.candidates[0].tatari.family.casefold()
-                            for slot in slots
-                            if slot.candidates
-                            and (slot.row, slot.column)
-                            not in {(selected.row, selected.column) for selected, _ in candidates}
-                            and (
-                                memory_used
-                                or recall_slot_reason(slot, recommended) == "recommended"
-                            )
-                        }
+                        known_inventory = (
+                            set(verified_board.values())
+                            if verified_board is not None
+                            else {
+                                slot.candidates[0].tatari.family.casefold()
+                                for slot in slots
+                                if slot.candidates
+                                and (slot.row, slot.column)
+                                not in {(selected.row, selected.column) for selected, _ in candidates}
+                                and (
+                                    memory_used
+                                    or recall_slot_reason(slot, recommended) == "recommended"
+                                )
+                            }
+                        )
                         inventory_ready = (
                             count_after is not None
                             and len(known_inventory) == count_after

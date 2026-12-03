@@ -289,6 +289,43 @@ def assign_families(
     return {positions[column]: names[row] for row, column in assignment if column < len(positions)}
 
 
+def verified_recommended_inventory(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    families: set[str],
+    preferred_names: set[str],
+    count: int | None,
+) -> dict[tuple[int, int], str] | None:
+    """Accept a recommended team only when every occupied cell has a distinct clear match."""
+    if (
+        image.shape[:2] != (960, 540)
+        or count is None
+        or not hasattr(board, "templates")
+        or not hasattr(board, "_badge_pixels")
+    ):
+        return None
+    grid = campaign_board_grid(image)
+    occupied = {
+        (row, column)
+        for row in range(1, 6)
+        for column in range(1, 6)
+        if board._badge_pixels(image, grid.center(row, column)) >= 50
+    }
+    if len(occupied) != count:
+        return None
+    diagnostics: CampaignAssignmentDiagnostics = {}
+    assigned = assign_families(
+        image, board, families, diagnostics, count=count, preferred_names=preferred_names
+    )
+    if assigned is None or set(assigned) != occupied:
+        return None
+    if any(score < 0.35 for _, position, score in diagnostics.get("assigned", ()) if position):
+        return None
+    if any(gap < 0.1 for _, gap in diagnostics.get("gaps", ())):
+        return None
+    return assigned
+
+
 def suppress_recall_for_complete_board(
     image: np.ndarray,
     board: CampaignBoardDetector,

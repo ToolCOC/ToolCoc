@@ -41,6 +41,30 @@ def test_campaign_board_memory_recognizes_survivors_after_camera_zoom():
     assert "waddledo" in found
 
 
+def test_campaign_board_memory_excludes_missing_unit_from_partial_inventory():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    previous = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_top_title.png"))
+    current = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_missing_zapup.png"))
+    assert previous is not None and current is not None
+    lookup = runtime.formation("35-70")
+    recommended = {placement.tatari.family.casefold() for placement in lookup.positions}
+    memory = CampaignBoardMemory(
+        "35-70",
+        {
+            (placement.row, placement.column): placement.tatari.family.casefold()
+            for placement in lookup.positions
+        },
+        previous,
+    )
+
+    slots = rank_from_board_memory(current, 14, memory, runtime)
+    assert slots is not None
+    inventory = infer_inventory_from_board_memory(memory, slots, recommended, 14)
+
+    assert inventory == recommended - {"zapup"}
+
+
 def test_campaign_board_memory_recalls_old_units_on_intermediate_stage_35_70():
     root = Path(__file__).resolve().parents[1]
     runtime = CampaignRuntime(root / "assets")

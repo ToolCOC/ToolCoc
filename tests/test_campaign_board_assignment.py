@@ -5,6 +5,7 @@ import cv2
 from gametool.campaign_board_assignment import (
     assign_families,
     suppress_recall_for_complete_board,
+    verified_recommended_inventory,
 )
 from gametool.campaign_recall import select_recall_candidates
 from gametool.campaign_runtime import CampaignRuntime
@@ -110,3 +111,20 @@ def test_campaign_board_assignment_prefers_formation_variants_after_battle():
         set(expected.values()),
         preferred_names={placement.tatari.name.casefold() for placement in lookup.positions},
     ) == expected
+
+
+def test_campaign_board_assignment_recovers_missing_zapup_without_full_recall_scan():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_missing_zapup.png"))
+    assert image is not None
+    lookup = runtime.formation("35-70")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+    names = {placement.tatari.name.casefold() for placement in lookup.positions}
+
+    observed = verified_recommended_inventory(image, runtime.board, families, names, 14)
+
+    assert observed is not None
+    assert len(observed) == 14
+    assert families - set(observed.values()) == {"zapup"}
+    assert observed[(4, 5)] == "zaplet"

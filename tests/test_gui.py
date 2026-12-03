@@ -108,7 +108,10 @@ def test_module_worker_error_is_saved_separately(
 
 
 @pytest.mark.parametrize("manual", [False, True])
-def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeypatch, manual):
+@pytest.mark.parametrize("windows", [False, True])
+def test_campaign_worker_recognizes_home_without_tapping(
+    tmp_path: Path, monkeypatch, manual, windows
+):
     from gametool.campaign import CampaignHomeDetector, CampaignStageReader
     from gametool.campaign_formations import resolve_campaign_positions
     from gametool.campaign_selection import CampaignFormationSelection
@@ -144,6 +147,18 @@ def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeyp
             self.stopped = True
 
     source = Source(None)
+    monkeypatch.setattr("gametool.gui.sys.platform", "win32" if windows else "darwin")
+    wgc_created = []
+    if windows:
+        from gametool.windows import Viewport
+
+        monkeypatch.setattr(
+            "gametool.gui.locate_viewport", lambda: Viewport(2, "LDPlayer", 0, 0, 540, 960)
+        )
+        monkeypatch.setattr(
+            "gametool.gui.WgcSource",
+            lambda viewport, locator, fallback: wgc_created.append(viewport) or source,
+        )
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr(
         "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
@@ -219,7 +234,99 @@ def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeyp
     assert recall["verified"] is True
     assert recall["diagnosis"] is None
     assert source.stopped
+    assert bool(wgc_created) is windows
     assert (tmp_path / "campaign/output/events.jsonl").exists()
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
+    tmp_path: Path, monkeypatch, windows
+):
+    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.windows import Viewport, WindowOrAdbInput
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_missing_zapup.png"))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    runtime = CampaignRuntime(root / "assets")
+    lookup = runtime.formation("35-70")
+    monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
+    monkeypatch.setattr(
+        runtime.board,
+        "rank_slots",
+        lambda *args, **kwargs: pytest.fail("Clear recommended board should skip full recall scan"),
+    )
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            self.stopped = False
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return frame
+
+        def stop(self):
+            self.stopped = True
+
+    source = Source(None)
+    source.last_backend = "wgc" if windows else "adb"
+    observed = []
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+
+    def deploy(*args, **kwargs):
+        observed.append((kwargs["known_families"], args[5]))
+        window.campaign_control.stop_event.set()
+        return SimpleNamespace(
+            frame=frame, deployed=(), missing=("Zapup",), reason="stopped", attempts=0
+        )
+
+    monkeypatch.setattr("gametool.gui.sys.platform", "win32" if windows else "darwin")
+    if windows:
+        monkeypatch.setattr(
+            "gametool.gui.locate_viewport", lambda: Viewport(2, "LDPlayer", 0, 0, 540, 960)
+        )
+        monkeypatch.setattr(
+            "gametool.gui.WgcSource", lambda viewport, locator, fallback: source
+        )
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda assets: SimpleNamespace(get=lambda: runtime),
+    )
+    monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
+
+    window.run_campaign_worker()
+
+    events = list(window.messages.queue)
+    assert observed and len(observed[0][0]) == 14
+    assert "zapup" not in observed[0][0]
+    assert isinstance(observed[0][1], WindowOrAdbInput) is windows
+    assert any(event["event"] == "campaign_deploy" for event in events), events
+    assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
+    recall = next(event for event in events if event["event"] == "campaign_recall")
+    assert recall["capture_backend"] == ("wgc" if windows else "adb")
+    assert recall["scan_ms"] >= 0
+    assert source.stopped
 
 
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):

@@ -95,7 +95,7 @@ def infer_inventory_from_board_memory(
             or slot.candidates[0].score - slot.candidates[1].score >= 0.08
         )
     }
-    inventory = retained | added
+    inventory = (retained if len(retained) + len(added) <= count else recognized_old) | added
     return inventory if len(inventory) == count else None
 
 
