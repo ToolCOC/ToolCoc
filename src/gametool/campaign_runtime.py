@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from gametool.campaign import (
+    CampaignAutoBattleDetector,
     CampaignBossEntryDetector,
     CampaignContinueDetector,
     CampaignHomeDetector,
@@ -67,6 +68,9 @@ class CampaignRuntime:
         self.home = CampaignHomeDetector(asset_root / "campaign/home_reference.png")
         self.game_home_battle = GameHomeBattleDetector(
             asset_root / "campaign/game_home_swords.png"
+        )
+        self.auto_battle = CampaignAutoBattleDetector(
+            asset_root / "campaign/auto_battle_x4.png"
         )
         self.boss = CampaignBossEntryDetector(asset_root / "campaign/boss_button.png")
         self.continue_button = CampaignContinueDetector(asset_root / "campaign/continue_button.png")

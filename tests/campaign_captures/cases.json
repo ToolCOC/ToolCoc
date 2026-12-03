@@ -61,5 +61,9 @@
   "avd_35-80_from_game_home.png": {
     "stage": "35-80",
     "count": 15
+  },
+  "chapter_36-1_after_transition.png": {
+    "stage": "36-1",
+    "count": 15
   }
 }

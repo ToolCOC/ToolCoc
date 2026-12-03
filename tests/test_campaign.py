@@ -99,6 +99,25 @@ def test_campaign_stage_reader_handles_next_stage_opened_from_game_home():
     assert CampaignStageReader(root / "assets").read(image) == (35, 80)
 
 
+def test_campaign_stage_reader_handles_first_stage_after_chapter_transition():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/chapter_36-1_after_transition.png"))
+    assert image is not None
+
+    assert CampaignStageReader(root / "assets").read(image) == (36, 1)
+
+
+def test_campaign_auto_battle_detector_does_not_match_deployment():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    battle = cv2.imread(str(root / "tests/campaign_captures/chapter_35-80_auto_battle.png"))
+    deployment = cv2.imread(str(root / "tests/campaign_captures/chapter_36-1_after_transition.png"))
+    assert battle is not None and deployment is not None
+
+    assert runtime.auto_battle.detect(battle)
+    assert not runtime.auto_battle.detect(deployment)
+
+
 def test_campaign_continue_detector_uses_button_only():
     root = Path(__file__).resolve().parents[1]
     detector = CampaignContinueDetector(root / "assets/campaign/continue_button.png")
@@ -148,6 +167,58 @@ def test_campaign_wait_clicks_continue_before_next_deployment(monkeypatch):
     assert result is next_frame
     assert len(tapped) == 1
     assert 390 <= tapped[0].x <= 460
+
+
+def test_campaign_wait_polls_every_half_second_and_limits_transition_to_one_minute(monkeypatch):
+    clock = [0.0]
+    sleeps = []
+    victory = np.full((960, 540, 3), 1, np.uint8)
+    transition = np.full((960, 540, 3), 2, np.uint8)
+    taps = []
+    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(cli.time, "sleep", sleep)
+    with pytest.raises(TimeoutError, match="Deployment bar"):
+        cli._wait_for_deployment_bar(
+            SimpleNamespace(latest=lambda: Frame(transition, clock[0], len(sleeps))),
+            Frame(victory, 0, 0),
+            lambda image: False,
+            continue_button=lambda image: Point(400, 900) if image is victory else None,
+            controller=SimpleNamespace(tap=taps.append),
+        )
+
+    assert taps == [Point(400, 900)]
+    assert clock[0] == pytest.approx(60)
+    assert sleeps and all(seconds == pytest.approx(0.5) for seconds in sleeps)
+
+
+def test_campaign_wait_resets_transition_timeout_while_auto_battle_is_visible(monkeypatch):
+    clock = [0.0]
+    victory = np.full((960, 540, 3), 1, np.uint8)
+    battle = np.full((960, 540, 3), 2, np.uint8)
+    deployment = np.full((960, 540, 3), 3, np.uint8)
+    taps = []
+    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+
+    result = cli._wait_for_deployment_bar(
+        SimpleNamespace(
+            latest=lambda: Frame(battle if clock[0] < 80 else deployment, clock[0], 1)
+        ),
+        Frame(victory, 0, 0),
+        lambda image: image is deployment,
+        continue_button=lambda image: Point(400, 900) if image is victory else None,
+        auto_battle=lambda image: image is battle,
+        controller=SimpleNamespace(tap=taps.append),
+    )
+
+    assert result.image is deployment
+    assert taps == [Point(400, 900)]
+    assert clock[0] == pytest.approx(80)
 
 
 def test_campaign_unlock_detector_finds_only_the_expected_control():

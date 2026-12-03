@@ -640,6 +640,93 @@ def test_campaign_worker_opens_campaign_from_game_home(tmp_path, monkeypatch):
     assert any(event["event"] == "campaign_game_home_entry" for event in window.messages.queue)
 
 
+@pytest.mark.parametrize("battle_until", [0, 80])
+def test_campaign_worker_limits_transition_wait_and_resets_for_auto_battle(
+    tmp_path, monkeypatch, battle_until
+):
+    from gametool import gui
+    from gametool.core import Point
+
+    clock = [0.0]
+    waits = []
+    taps = []
+    victory = np.full((960, 540, 3), 1, np.uint8)
+    battle = np.full((960, 540, 3), 2, np.uint8)
+    transition = np.full((960, 540, 3), 3, np.uint8)
+
+    class StopEvent:
+        def is_set(self):
+            return clock[0] >= 160
+
+        def wait(self, seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+            return False
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            image = victory if not taps else battle if clock[0] < battle_until else transition
+            return Frame(image, clock[0], len(waits))
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(
+            detect=lambda image: Point(400, 900) if image is victory else None
+        ),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: image is battle),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = SimpleNamespace(stop_event=StopEvent())
+    monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", Source)
+    monkeypatch.setattr(
+        "gametool.gui.AdbInput",
+        lambda adb, source: SimpleNamespace(tap=taps.append),
+    )
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda assets: SimpleNamespace(get=lambda: runtime),
+    )
+    monkeypatch.setattr("gametool.gui.retry_if_defeated", lambda *args, **kwargs: None)
+
+    window.run_campaign_worker()
+
+    assert taps == [Point(400, 900)]
+    assert battle_until + 59.5 <= clock[0] <= battle_until + 60
+    assert waits and all(seconds == pytest.approx(0.5) for seconds in waits)
+    assert any(
+        event["event"] == "campaign_deployment_timeout" for event in window.messages.queue
+    )
+
+
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})

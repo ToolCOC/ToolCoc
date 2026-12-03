@@ -1698,7 +1698,8 @@ class GameToolWindow:
             loss_tracker = CampaignLossTracker(output / "losses.json", serial)
             source.start()
             try:
-                deadline = time.monotonic() + 10
+                capture_deadline = time.monotonic() + 10
+                transition_deadline: float | None = None
                 next_wait_notice = 0.0
                 boss_clicked = False
                 game_home_clicked = False
@@ -1707,10 +1708,11 @@ class GameToolWindow:
                 while not self.campaign_control.stop_event.is_set():
                     frame = source.latest()
                     if frame is None:
-                        if time.monotonic() >= deadline:
+                        if time.monotonic() >= capture_deadline:
                             break
                         self.campaign_control.stop_event.wait(0.05)
                         continue
+                    capture_deadline = time.monotonic() + 10
                     last_frame = frame
                     if not fast_capture:
                         check_resolution(source.raw_width, source.raw_height)
@@ -1727,8 +1729,13 @@ class GameToolWindow:
                             controller.tap(home_point)
                             emit({"event": "campaign_game_home_entry"})
                             game_home_clicked = True
-                            self.campaign_control.stop_event.wait(0.6)
+                            transition_deadline = time.monotonic() + 60
+                            self.campaign_control.stop_event.wait(0.5)
                             continue
+                        auto_battle = getattr(runtime, "auto_battle", None)
+                        now = time.monotonic()
+                        if auto_battle is not None and auto_battle.detect(frame.image):
+                            transition_deadline = now + 60
                         observed_stage = stage_reader.read(frame.image)
                         if observed_stage is not None:
                             observed = f"{observed_stage[0]}-{observed_stage[1]}"
@@ -1757,6 +1764,7 @@ class GameToolWindow:
                             if retry.reason != "retry":
                                 return
                             battle_stage = retry.stage
+                            transition_deadline = time.monotonic() + 60
                             continue
                         continue_point = runtime.continue_button.detect(frame.image)
                         if continue_point is not None and not continue_clicked:
@@ -1766,6 +1774,7 @@ class GameToolWindow:
                             controller.tap(continue_point)
                             emit({"event": "campaign_continue"})
                             continue_clicked = True
+                            transition_deadline = time.monotonic() + 60
                         elif continue_point is None:
                             continue_clicked = False
                         boss_point = runtime.boss.detect(frame.image)
@@ -1773,14 +1782,30 @@ class GameToolWindow:
                             controller.tap(boss_point)
                             emit({"event": "campaign_boss_entry"})
                             boss_clicked = True
+                            transition_deadline = time.monotonic() + 60
                         elif boss_point is None:
                             boss_clicked = False
                         now = time.monotonic()
+                        if transition_deadline is not None and now >= transition_deadline:
+                            screenshot = output / "deployment_timeout.png"
+                            output.mkdir(parents=True, exist_ok=True)
+                            if not cv2.imwrite(str(screenshot), frame.image):
+                                raise OSError(f"Could not save screenshot: {screenshot}")
+                            diagnosis = runtime.save_diagnosis(
+                                output, frame.image, "deployment_timeout"
+                            )
+                            emit({
+                                "event": "campaign_deployment_timeout",
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis),
+                            })
+                            return
                         if now >= next_wait_notice:
                             emit({"event": "campaign_waiting_for_bar"})
                             next_wait_notice = now + 10
-                        self.campaign_control.stop_event.wait(2)
+                        self.campaign_control.stop_event.wait(0.5)
                         continue
+                    transition_deadline = None
                     score = detector.detect(frame.image)
                     if score is not None:
                         emit({"event": "campaign_home", "score": score})
@@ -2197,8 +2222,6 @@ class GameToolWindow:
                                 if battle.started:
                                     continue
                         return
-                    if time.monotonic() >= deadline:
-                        break
                 if self.campaign_control.stop_event.is_set():
                     emit({"event": "stopped"})
                 else:
@@ -2293,6 +2316,10 @@ class GameToolWindow:
                     case "campaign_stage_unknown":
                         self.campaign_status_var.set("Chưa đọc được mã màn Chiến dịch")
                         self.append_log("Mã màn", event["frame"], module="campaign")
+                        self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_deployment_timeout":
+                        self.campaign_status_var.set("Hết 1 phút chờ màn xếp đội")
+                        self.append_log("Chờ đội hình", event["frame"], module="campaign")
                         self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
                     case "campaign_formation_missing":
                         code = f"{event['chapter']}-{event['stage']}"

@@ -67,6 +67,21 @@ class GameHomeBattleDetector:
         return match.rect.center if match is not None else None
 
 
+class CampaignAutoBattleDetector:
+    """Recognize the x4 speed control shown during automatic battles."""
+
+    def __init__(self, reference_path: Path):
+        self.speed_control = TemplateMatcher.from_file(
+            reference_path,
+            (0.97, 1.0, 1.03),
+            0.82,
+            roi=Rect(450, 735, 90, 90),
+        )
+
+    def detect(self, image: np.ndarray) -> bool:
+        return image.shape[:2] == (960, 540) and self.speed_control.match(image) is not None
+
+
 class CampaignBossEntryDetector:
     """Recognize the chapter map's Trùm button before deployment opens."""
 
@@ -247,11 +262,12 @@ class CampaignStageReader:
             for x, y, width, height, area in components[1:]
             if area >= dash_area and width >= 4 and height <= 3
         ]
-        if len(glyphs) not in (4, 5) or len(dashes) != 1:
+        if len(glyphs) not in (3, 4, 5) or len(dashes) != 1:
             return None
         dash = dashes[0]
         before_dash = sum(x + width <= dash for x, _, width, _ in glyphs)
-        if before_dash not in (2, 3) or len(glyphs) - before_dash != 2:
+        stage_digits = len(glyphs) - before_dash
+        if before_dash not in (2, 3) or stage_digits not in (1, 2):
             return None
         values: list[str] = []
         for x, y, width, height in glyphs:
@@ -264,7 +280,8 @@ class CampaignStageReader:
                 )
                 for digit, templates in self.digits.items()
             )
-            if scores[-1][0] < minimum_score or scores[-1][0] - scores[-2][0] < minimum_gap:
+            gap = minimum_gap if stage_digits == 2 else min(minimum_gap, 0.015)
+            if scores[-1][0] < minimum_score or scores[-1][0] - scores[-2][0] < gap:
                 return None
             values.append(scores[-1][1])
         return int("".join(values[:before_dash])), int("".join(values[before_dash:]))

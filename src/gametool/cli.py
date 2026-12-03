@@ -256,6 +256,7 @@ def _wait_for_deployment_bar(
     visible: Callable[[np.ndarray], bool],
     *,
     game_home_battle: Callable[[np.ndarray], Point | None] | None = None,
+    auto_battle: Callable[[np.ndarray], bool] | None = None,
     boss_entry: Callable[[np.ndarray], Point | None] | None = None,
     continue_button: Callable[[np.ndarray], Point | None] | None = None,
     unlock_button: Callable[[np.ndarray], Point | None] | None = None,
@@ -270,6 +271,7 @@ def _wait_for_deployment_bar(
     timeout_s: float = 180,
 ) -> Frame:
     deadline = time.monotonic() + timeout_s
+    transition_deadline: float | None = None
     next_notice = 0.0
     boss_clicked = False
     game_home_clicked = False
@@ -278,7 +280,12 @@ def _wait_for_deployment_bar(
     last_stage = stage_hint
     while not visible(frame.image):
         now = time.monotonic()
-        if now >= deadline:
+        if auto_battle is not None and auto_battle(frame.image):
+            deadline = now + timeout_s
+            transition_deadline = now + 60
+        if now >= deadline or (
+            transition_deadline is not None and now >= transition_deadline
+        ):
             raise TimeoutError("Deployment bar did not appear before the wait limit")
         home_point = game_home_battle(frame.image) if game_home_battle is not None else None
         if home_point is None:
@@ -287,6 +294,7 @@ def _wait_for_deployment_bar(
             _campaign_progress("Đã thấy hai thanh kiếm; đang mở Chiến dịch...")
             controller.tap(home_point)
             game_home_clicked = True
+            transition_deadline = time.monotonic() + 60
             time.sleep(0.5)
             refreshed = source.latest()
             if refreshed is None:
@@ -316,6 +324,7 @@ def _wait_for_deployment_bar(
             if battle_point is not None:
                 controller.tap(battle_point)
                 unlock_phase = "waiting_deployment"
+                transition_deadline = time.monotonic() + 60
         if (
             unlock_phase is None
             and retry_button is not None
@@ -354,18 +363,20 @@ def _wait_for_deployment_bar(
                 _campaign_progress("Đã thấy nút Tiếp Tục; đang mở màn kế tiếp...")
                 controller.tap(continue_point)
                 continue_clicked = True
+                transition_deadline = time.monotonic() + 60
             elif continue_point is None:
                 continue_clicked = False
             if continue_point is None and boss_point is not None and controller is not None and not boss_clicked:
                 _campaign_progress("Đã thấy nút Trùm; đang mở màn xếp đội hình...")
                 controller.tap(boss_point)
                 boss_clicked = True
+                transition_deadline = time.monotonic() + 60
             elif boss_point is None:
                 boss_clicked = False
         if now >= next_notice:
             _campaign_progress("Đang chờ thanh số lượng đội hình; không thao tác khi chiến đấu...")
             next_notice = now + 10
-        time.sleep(min(2, deadline - now))
+        time.sleep(0.5)
         refreshed = source.latest()
         if refreshed is None:
             raise RuntimeError("AVD did not provide a screenshot while waiting")
@@ -391,6 +402,7 @@ def _campaign_arrange_command(args: argparse.Namespace) -> int:
             game_home_battle=(
                 runtime.game_home_battle.detect if hasattr(runtime, "game_home_battle") else None
             ),
+            auto_battle=runtime.auto_battle.detect if hasattr(runtime, "auto_battle") else None,
             boss_entry=runtime.boss.detect,
             continue_button=runtime.continue_button.detect,
             unlock_button=runtime.unlock.unlock_button,
@@ -505,6 +517,7 @@ def _campaign_recall(
             game_home_battle=(
                 runtime.game_home_battle.detect if hasattr(runtime, "game_home_battle") else None
             ),
+            auto_battle=runtime.auto_battle.detect if hasattr(runtime, "auto_battle") else None,
             boss_entry=runtime.boss.detect,
             continue_button=runtime.continue_button.detect,
             unlock_button=runtime.unlock.unlock_button,
@@ -933,6 +946,10 @@ def _campaign_recall(
                             game_home_battle=(
                                 runtime.game_home_battle.detect
                                 if hasattr(runtime, "game_home_battle") else None
+                            ),
+                            auto_battle=(
+                                runtime.auto_battle.detect
+                                if hasattr(runtime, "auto_battle") else None
                             ),
                             boss_entry=runtime.boss.detect,
                             continue_button=runtime.continue_button.detect,
