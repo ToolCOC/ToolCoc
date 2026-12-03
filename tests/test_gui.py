@@ -380,7 +380,11 @@ def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(tmp_path,
         "test", (),
     )
     monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
-    monkeypatch.setattr(runtime.board, "rank_slots", lambda *args: ())
+    monkeypatch.setattr(
+        runtime.board,
+        "rank_slots",
+        lambda *args: pytest.fail("A verified partial board must skip the full catalog scan"),
+    )
 
     class Adb:
         def __init__(self, path, serial):

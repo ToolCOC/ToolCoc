@@ -1,6 +1,6 @@
 {
   "name": "gametool-workspace",
-  "version": "2.1.11",
+  "version": "2.1.12",
   "private": true,
   "scripts": {
     "build": "uv build",
@@ -31,6 +31,7 @@
     "icon:build": "uv run python scripts/make_icon.py",
     "diagnose": "uv run gametool diagnose",
     "bench": "uv run gametool bench",
+    "bench:campaign-scan": "uv run python -u scripts/bench_campaign_scan.py",
     "package:check": "bun build scripts/package-win.ts scripts/package-setup.ts scripts/release-win.ts scripts/version-tag.ts --target=bun --outdir output/packager-check",
     "package:win": "bun run icon:build && bun scripts/package-win.ts",
     "package:setup": "bun run package:win && bun scripts/package-setup.ts",

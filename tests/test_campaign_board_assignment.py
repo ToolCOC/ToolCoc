@@ -175,3 +175,22 @@ def test_campaign_board_assignment_verifies_stage_35_75_partial_team_with_hidden
     assert verified_partial_recommended_inventory(
         image, runtime.board, families, preferred_names, 14
     ) is None
+
+
+def test_campaign_board_assignment_verifies_stage_35_75_after_waddledo_deployment():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_water_sealoon_edge.png"))
+    assert image is not None
+    lookup = runtime.formation("35-75")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+    names = {placement.tatari.name.casefold() for placement in lookup.positions}
+
+    observed = verified_partial_recommended_inventory(
+        image, runtime.board, families, names, 14
+    )
+
+    assert observed is not None
+    assert len(observed) == 14
+    assert observed[(3, 1)] == "waddledo"
+    assert families - set(observed.values()) == {"sealing"}

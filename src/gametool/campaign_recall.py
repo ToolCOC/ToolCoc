@@ -373,6 +373,11 @@ class CampaignBoardDetector:
     def __init__(self, asset_root: Path, catalog: TatariCatalog | None = None):
         self._assignment_features: dict[str, list[np.ndarray]] = {}
         self._roster_feature_matcher: CampaignCardFeatureMatcher | None = None
+        self._verified_inventory_cache: tuple[
+            tuple[frozenset[str], frozenset[str], int],
+            np.ndarray,
+            dict[tuple[int, int], str],
+        ] | None = None
         self.templates: list[
             tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
         ] = []

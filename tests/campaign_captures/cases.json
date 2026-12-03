@@ -1,0 +1,12 @@
+{
+  "diagnosis_35-75.png": {
+    "stage": "35-75",
+    "count": 13,
+    "missing": ["sealing", "waddledo"]
+  },
+  "deployment_35-75.png": {
+    "stage": "35-75",
+    "count": 14,
+    "missing": ["sealing"]
+  }
+}

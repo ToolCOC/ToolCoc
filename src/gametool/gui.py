@@ -21,8 +21,8 @@ from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.campaign_arrange import arrange_formation, start_auto_battle
 from gametool.campaign_board_assignment import (
     suppress_recall_for_complete_board,
+    verified_campaign_inventory,
     verified_partial_recommended_inventory,
-    verified_recommended_inventory,
 )
 from gametool.campaign_board_memory import (
     CampaignBoardMemory,
@@ -1836,7 +1836,7 @@ class GameToolWindow:
                         scan_started = time.perf_counter()
                         scan_backend = getattr(source, "last_backend", "adb")
                         count_before = runtime.count.read(frame.image)
-                        verified_board = verified_recommended_inventory(
+                        verified_board = verified_campaign_inventory(
                             frame.image,
                             runtime.board,
                             recommended,

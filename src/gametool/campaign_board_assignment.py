@@ -158,6 +158,7 @@ def assign_families(
     preferred_names: set[str] | None = None,
     badge_threshold: int = 50,
     fallback_to_all: bool = True,
+    candidate_positions: set[tuple[int, int]] | None = None,
 ) -> dict[tuple[int, int], str] | None:
     """Use global uniqueness to resolve overlapping sprites and tier variants."""
     if image.shape[:2] != (960, 540) or not 1 <= len(families) <= 15:
@@ -205,11 +206,18 @@ def assign_families(
         len(occupied) < count - 2 and len(anchors) < count - 3
     ):
         return None
-    positions = (
-        occupied
-        if len(occupied) == count and all(position in occupied for position in anchors)
-        else [(row, column) for row in range(1, 6) for column in range(1, 6)]
-    )
+    if (
+        candidate_positions is not None
+        and len(candidate_positions) == count
+        and set(occupied) <= candidate_positions
+        and set(anchors) <= candidate_positions
+        and all(1 <= row <= 5 and 1 <= column <= 5 for row, column in candidate_positions)
+    ):
+        positions = sorted(candidate_positions)
+    elif len(occupied) == count and all(position in occupied for position in anchors):
+        positions = occupied
+    else:
+        positions = [(row, column) for row in range(1, 6) for column in range(1, 6)]
     matrix = np.zeros((len(names), len(positions) + len(names) - count), dtype=float)
     if count < len(names):
         matrix[:, len(positions) :] = 10
@@ -397,24 +405,71 @@ def verified_partial_recommended_inventory(
     }
     if not visible or not 0 <= count - len(visible) <= 2:
         return None
-    diagnostics: CampaignAssignmentDiagnostics = {}
-    assigned = assign_families(
-        image, board, families, diagnostics,
-        count=count, preferred_names=preferred_names, badge_threshold=40,
-        fallback_to_all=False,
-    )
-    scores = [score for _, position, score in diagnostics.get("assigned", ()) if position]
-    gaps = diagnostics.get("gaps", ())
-    if (
-        assigned is None
-        or len(assigned) != count
-        or not visible <= assigned.keys()
-        or len(scores) != count
-        or len(gaps) != count
-        or any(score < 0.4 for score in scores)
-        or any(gap < 0.1 for _, gap in gaps)
-    ):
+    hidden = set()
+    for row in range(1, 6):
+        for column in range(1, 6):
+            if (row, column) in visible:
+                continue
+            center = grid.center(row, column)
+            portrait = image[center.y - 25 : center.y + 25, center.x - 25 : center.x + 25]
+            gray = cv2.cvtColor(portrait, cv2.COLOR_BGR2GRAY)
+            if float(np.std(gray)) > 35 and cv2.countNonZero(cv2.Canny(gray, 60, 120)) > 250:
+                hidden.add((row, column))
+
+    def verify(candidate_positions: set[tuple[int, int]] | None) -> dict[tuple[int, int], str] | None:
+        diagnostics: CampaignAssignmentDiagnostics = {}
+        assigned = assign_families(
+            image, board, families, diagnostics,
+            count=count, preferred_names=preferred_names, badge_threshold=40,
+            fallback_to_all=False, candidate_positions=candidate_positions,
+        )
+        scores = [score for _, position, score in diagnostics.get("assigned", ()) if position]
+        gaps = diagnostics.get("gaps", ())
+        if (
+            assigned is None
+            or len(assigned) != count
+            or not visible <= assigned.keys()
+            or len(scores) != count
+            or len(gaps) != count
+            or any(score < (0.32 if candidate_positions is not None else 0.4) for score in scores)
+            or any(gap < 0.1 for _, gap in gaps)
+        ):
+            return None
+        return assigned
+
+    if len(visible | hidden) == count:
+        assigned = verify(visible | hidden)
+        if assigned is not None:
+            return assigned
+    return verify(None)
+
+
+def verified_campaign_inventory(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    families: set[str],
+    preferred_names: set[str],
+    count: int | None,
+) -> dict[tuple[int, int], str] | None:
+    """Reuse a verified board when only the roster or other UI outside it changes."""
+    if image.shape[:2] != (960, 540) or count is None:
         return None
+    board_image = campaign_board_grid(image).board_rect.crop(image)
+    key = (frozenset(families), frozenset(preferred_names), count)
+    cache: tuple[
+        tuple[frozenset[str], frozenset[str], int],
+        np.ndarray,
+        dict[tuple[int, int], str],
+    ] | None = getattr(board, "_verified_inventory_cache", None)
+    if cache is not None and cache[0] == key and np.array_equal(cache[1], board_image):
+        return cache[2].copy()
+    assigned = verified_recommended_inventory(image, board, families, preferred_names, count)
+    if assigned is None and count < len(families):
+        assigned = verified_partial_recommended_inventory(
+            image, board, families, preferred_names, count
+        )
+    if assigned is not None:
+        board._verified_inventory_cache = (key, board_image.copy(), assigned.copy())
     return assigned
 
 
