@@ -1,3 +1,4 @@
+import gc
 import json
 import tkinter as tk
 from datetime import UTC, datetime, timedelta, timezone
@@ -105,9 +106,12 @@ def test_module_worker_error_is_saved_separately(
     assert not (output / "events.jsonl").exists()
 
 
-def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("manual", [False, True])
+def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeypatch, manual):
     from gametool.campaign import CampaignHomeDetector, CampaignStageReader
     from gametool.campaign_formations import resolve_campaign_positions
+    from gametool.campaign_selection import CampaignFormationSelection
+    from gametool.tatari_assets import TatariCatalog
 
     reference = Path(__file__).resolve().parents[1] / "assets/campaign/home_reference.png"
     assets = reference.parent.parent
@@ -149,7 +153,7 @@ def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeyp
     monkeypatch.setattr(
         "gametool.gui.arrange_formation",
         lambda *args, **kwargs: (
-            arrangement_calls.append(True)
+            arrangement_calls.append(args[1].formation.board[2][0].name)
             or SimpleNamespace(
                 frame=frame,
                 planned=(),
@@ -177,11 +181,18 @@ def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeyp
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
     window.campaign_control = DesktopControl()
+    if manual:
+        window._campaign_editor = CampaignFormationSelection()
+        window._campaign_editor.load("35-35", runtime.formation("35-35"))
+        window._campaign_editor.manual_enabled = True
+        window._campaign_editor.set_cell(3, 1, TatariCatalog(assets).get("Manteeny", 1))
+        window._campaign_resume = Event()
+        window._campaign_resume.set()
 
     window.run_campaign_worker()
 
     events = list(window.messages.queue)
-    assert [event["event"] for event in events] == [
+    expected = [
         "device",
         "campaign_home",
         "campaign_formation",
@@ -190,15 +201,22 @@ def test_campaign_worker_recognizes_home_without_tapping(tmp_path: Path, monkeyp
         "campaign_arrange",
         "worker_done",
     ]
-    assert arrangement_calls == [True]
-    assert events[5]["reason"] == "board_unverified"
+    if manual:
+        expected.insert(3, "campaign_manual_ready")
+    assert [event["event"] for event in events] == expected
+    assert arrangement_calls == ["Manteeny" if manual else "Serrabloom"]
+    assert (
+        next(event for event in events if event["event"] == "campaign_arrange")["reason"]
+        == "board_unverified"
+    )
     assert events[1]["score"] > 0.9
     assert events[2]["chapter"] == 35
     assert events[2]["stage"] == 35
     assert events[2]["board"][2][0] == "Serrabloom T3"
-    assert events[3]["recalled"] == []
-    assert events[3]["verified"] is True
-    assert events[3]["diagnosis"].endswith("diagnosis.json")
+    recall = next(event for event in events if event["event"] == "campaign_recall")
+    assert recall["recalled"] == []
+    assert recall["verified"] is True
+    assert recall["diagnosis"].endswith("diagnosis.json")
     assert source.stopped
     assert (tmp_path / "campaign/output/events.jsonl").exists()
 
@@ -364,8 +382,9 @@ def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):
         assert window.cozy_start_button.cget("text") == "Start"
         assert window.cozy_save_button.cget("text") == "Lưu cấu hình"
         assert window.cozy_stop_button.instate(["disabled"])
-        assert window.campaign_start_button.cget("text") == "Hoàn thiện đội hình"
+        assert window.campaign_start_button.cget("text") == "Start"
         assert window.campaign_stop_button.instate(["disabled"])
+        assert window.campaign_customize_button.cget("text") == "Tùy chỉnh"
         assert window.campaign_stage_var.get() == "Đội hình đề xuất: chưa đọc mã màn"
         assert window.cozy_uid_text.get("1.0", "end").strip() == "33212285,30623618,12200354"
         assert window.cozy_growth_var.get() == "220"
@@ -399,6 +418,40 @@ def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):
         assert len(window.cozy_log.get_children()) == 2
     finally:
         root.destroy()
+
+
+def test_campaign_images_and_log_are_visible_together(tmp_path: Path, monkeypatch):
+    from gametool.campaign_formations import resolve_campaign_positions
+
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("Tk display unavailable")
+    root.withdraw()
+    try:
+        window = GameToolWindow(root)
+        root.geometry("940x760")
+        window.notebook.select(window.notebook.tabs()[3])
+        assets = Path(__file__).resolve().parents[1] / "assets"
+        window._campaign_editor.load("35-35", resolve_campaign_positions("35-35", assets))
+        window._render_campaign_board()
+        root.deiconify()
+        root.update()
+
+        assert window.campaign_cells[2][0].cget("image")
+        assert window.campaign_log.winfo_ismapped()
+        assert window.campaign_log.winfo_width() >= 350
+        assert window.campaign_log.winfo_height() >= 150
+        window.campaign_customize_button.invoke()
+        assert window.campaign_customize_button.cget("text") == "Dùng đề xuất"
+        assert window._campaign_editor.manual_enabled
+    finally:
+        window._campaign_images.clear()
+        del window
+        root.destroy()
+        gc.collect()
 
 
 def test_cozy_worker_rejects_nonstandard_frame_before_creating_runner(tmp_path: Path, monkeypatch):

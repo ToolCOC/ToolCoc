@@ -103,12 +103,18 @@ Có thể dùng `uv run gametool diagnose --config config/cozy_farm.yaml --image
 ## Chiến dịch — thu hồi, bổ sung và xếp đội hình
 
 Mở màn triển khai đội hình Chiến dịch trên LDPlayer như ảnh mẫu, chọn tab **Chiến dịch**
-và bấm **Thu hồi Tatari dư**. Tool kiểm tra độ phân giải 1080×1920, 480 DPI, rồi đối
+và bấm **Start**. Tool kiểm tra độ phân giải 1080×1920, 480 DPI, rồi đối
 chiếu thanh **Đã triển khai** cùng hai nút **Triển Khai Nhanh** và **Tự Động Chiến Đấu**.
 Kết quả hiển thị trong tab và log riêng tại `%LOCALAPPDATA%\GameTool\campaign\output`.
-Nếu không nhận diện được sau 10 giây, tool lưu ảnh `unrecognized_home.png` để hiệu chỉnh.
 Tool đọc mã màn bằng ảnh mẫu và nhận diện chữ số, rồi lấy đội hình tham khảo 5 × 5 từ
 [Critter Formations](https://critterformations.com/chapter/35/).
+Ảnh Tatari của đội hình đề xuất hiện trên ma trận 5 × 5; đưa chuột lên ô để xem tên đầy đủ.
+Muốn thay đội hình, bấm **Tùy chỉnh** trước **Start**. Khi tool nạp đội hình và tạm dừng,
+bấm ô cần đổi, tìm Tatari theo tên hoặc hệ, chọn Tatari rồi bấm **Start** lần nữa để tiếp tục.
+Nút **Dùng đề xuất** chuyển lại đội hình mặc định. Chỉnh sửa được giữ cho cùng mã màn
+trong phiên chạy hiện tại; sang màn khác sẽ nạp đội hình của màn mới.
+Nếu trạng thái báo chưa nhận diện được thanh số lượng Tatari dù màn triển khai đang mở,
+bấm **Stop**, chụp ảnh màn game và lấy `events.jsonl` trong thư mục log để kiểm tra mẫu nhận diện.
 Nếu không đọc được mã màn, tool lưu `unknown_stage.png`. Dữ liệu đội hình có
 trong `assets/campaign/formations.json`. Tab nhận diện Tatari trên bàn, click những Tatari ngoài đội hình đề
 xuất khi điểm khớp đủ chắc chắn, rồi đọc lại số lượng đã triển khai. Sau bước thu hồi,
@@ -134,7 +140,7 @@ Tool chỉ thao tác khi thanh **Đã triển khai** hiện trên màn xếp đ�
 sau trận, tool bấm để trở về bản đồ. Khi đang tự động chiến đấu, tool chỉ chờ. Danh sách thẻ được so sau khi đã hết hiệu ứng đàn hồi ở mép, tránh vuốt
 lặp lại khi không còn thẻ mới.
 Nếu trận thất bại, tool ghi số lần thua theo AVD và mã ải vào `losses.json`, bấm **Thử Lại**
-và áp dụng lại đội hình đề xuất. Tool dừng ở màn thất bại khi cùng một ải đã thua 3 lần;
+và áp dụng lại đội hình đang chọn. Tool dừng ở màn thất bại khi cùng một ải đã thua 3 lần;
 khi sang ải mới, số lần thua của ải trước được xóa. Lệnh `bun run test:campaign` theo dõi
 trận sau khi vào Tự Động Chiến Đấu để xử lý luồng này.
 Mỗi lượt thêm giới hạn mặc định 12 thẻ thử và 120 giây; CLI cho phép điều chỉnh bằng
