@@ -1156,6 +1156,13 @@ class GameToolWindow:
         filters.pack(fill="x", pady=(0, 10))
         selected_element = tk.StringVar(value="all")
         filter_buttons: dict[str, tk.Button] = {}
+
+        def filter_command(value: str) -> Callable[[], None]:
+            def choose() -> None:
+                select_element(value)
+
+            return choose
+
         for key, label, color in (
             ("all", "Tất cả", "#30264f"),
             ("water", "Nước", "#1684df"),
@@ -1176,7 +1183,7 @@ class GameToolWindow:
                 font=("Segoe UI", 9, "bold"),
                 padx=10,
                 pady=5,
-                command=lambda value=key: select_element(value),
+                command=filter_command(key),
             )
             button.pack(side="left", padx=(0, 6))
             filter_buttons[key] = button
@@ -1212,6 +1219,12 @@ class GameToolWindow:
             self._render_campaign_board()
             dialog.destroy()
 
+        def selection_click(choice: TatariReference) -> Callable[[tk.Event], None]:
+            def choose(_event: tk.Event) -> None:
+                apply_selection(choice)
+
+            return choose
+
         def refresh(*_: object) -> None:
             for widget in cards.winfo_children():
                 widget.destroy()
@@ -1244,8 +1257,9 @@ class GameToolWindow:
                     font=("Segoe UI", 9, "bold"), wraplength=120,
                 )
                 name.pack(pady=(0, 4))
+                choose_card = selection_click(unit)
                 for widget in (card, portrait, name):
-                    widget.bind("<Button-1>", lambda _, choice=unit: apply_selection(choice))
+                    widget.bind("<Button-1>", choose_card)
                     widget.bind("<MouseWheel>", scroll_cards)
                 if unit.family.casefold() in placed:
                     check = tk.Label(
@@ -1253,7 +1267,7 @@ class GameToolWindow:
                         font=("Segoe UI", 9, "bold"), padx=3,
                     )
                     check.place(relx=1, x=-4, y=4, anchor="ne")
-                    check.bind("<Button-1>", lambda _, choice=unit: apply_selection(choice))
+                    check.bind("<Button-1>", choose_card)
             if not choices:
                 tk.Label(
                     cards, text="Không tìm thấy Tatari", background="#f4f7fb",
