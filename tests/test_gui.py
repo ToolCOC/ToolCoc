@@ -471,6 +471,110 @@ def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(
     assert source.stopped
 
 
+def test_campaign_worker_continues_recall_when_an_extra_unit_remains(tmp_path, monkeypatch):
+    from gametool.campaign_recall import CampaignSlot, DeployedTatari
+    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.core import Rect
+    from gametool.vision import normalize_campaign_screenshot
+
+    root = Path(__file__).resolve().parents[1]
+    captures = root / "tests/campaign_captures"
+    images = [
+        normalize_campaign_screenshot(cv2.imread(str(captures / "photo_2026-12-03_18-40-33.jpg"))),
+        cv2.imread(str(captures / "restart_35-75_extra.png")),
+        cv2.imread(str(captures / "recall_35-75.png")),
+    ]
+    assert all(image is not None for image in images)
+    runtime = CampaignRuntime(root / "assets")
+    lookup = runtime.formation("35-75")
+    assert lookup.formation is not None
+    monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
+    state = json.loads((captures / "board_state_35-61.json").read_text(encoding="utf-8"))
+    state["serial"] = "one"
+    output = tmp_path / "campaign/output"
+    output.mkdir(parents=True)
+    (output / "board_state.json").write_text(json.dumps(state), encoding="utf-8")
+    (output / "board_state.png").write_bytes(
+        (captures / "board_state_35-61.png").read_bytes()
+    )
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        index = 0
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(images[self.index], 0.0, self.index)
+
+        def stop(self):
+            pass
+
+    source = Source(None)
+    taps = []
+
+    class Input:
+        def __init__(self, adb, capture):
+            pass
+
+        def tap(self, point):
+            taps.append(point)
+            source.index += 1
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def slots(image, *args):
+        name = "Voltmare" if source.index == 0 else "Synthhog"
+        tatari = runtime.catalog.find_name(name)[0]
+        return (
+            CampaignSlot(4, 5, (DeployedTatari(tatari, 0.9, Rect(355, 410, 40, 40)),), 100),
+        )
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    deployed = []
+
+    def deploy(*args, **kwargs):
+        deployed.append(kwargs["known_families"])
+        window.campaign_control.stop_event.set()
+        return SimpleNamespace(
+            frame=source.latest(), deployed=(), missing=(), reason="stopped", attempts=0
+        )
+
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
+    monkeypatch.setattr("gametool.gui.AdbInput", Input)
+    monkeypatch.setattr("gametool.gui.CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+    monkeypatch.setattr("gametool.gui.rank_from_board_memory", lambda *args: None)
+    monkeypatch.setattr("gametool.gui.verified_campaign_inventory", lambda *args: None)
+    monkeypatch.setattr("gametool.gui.suppress_recall_for_complete_board", lambda image, board, names, count, candidates, **kwargs: candidates)
+    monkeypatch.setattr(runtime.board, "rank_slots", slots)
+    monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
+
+    window.run_campaign_worker()
+
+    assert len(taps) == 2, list(window.messages.queue)
+    assert len(deployed) == 1
+    assert len(deployed[0]) == 13
+    events = list(window.messages.queue)
+    assert [event["deployed_after"] for event in events if event["event"] == "campaign_recall"] == [14, 13]
+    assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
+
+
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})

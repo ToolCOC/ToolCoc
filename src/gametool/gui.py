@@ -35,7 +35,9 @@ from gametool.campaign_board_memory import (
 from gametool.campaign_card_cache import CampaignCardCache
 from gametool.campaign_deploy import deploy_missing
 from gametool.campaign_recall import (
+    campaign_board_grid,
     confirm_recall_count,
+    confirm_recall_with_adb_retry,
     recall_slot_reason,
     select_recall_candidates,
 )
@@ -1673,12 +1675,15 @@ class GameToolWindow:
             fast_capture = sys.platform == "win32"
             source: AdbFrameSource | WgcSource
             controller: InputController
+            fallback_source: AdbFrameSource | None = None
+            fallback_input: AdbInput | None = None
             if fast_capture:
                 viewport = locate_viewport()
-                fallback = AdbFrameSource(adb)
-                source = WgcSource(viewport, locator=locate_viewport, fallback=fallback)
+                fallback_source = AdbFrameSource(adb)
+                fallback_input = AdbInput(adb, fallback_source)
+                source = WgcSource(viewport, locator=locate_viewport, fallback=fallback_source)
                 controller = WindowOrAdbInput(
-                    source, PostMessageInput(viewport, delay_s=0.01), AdbInput(adb, fallback)
+                    source, PostMessageInput(viewport, delay_s=0.01), fallback_input
                 )
             else:
                 source = AdbFrameSource(adb)
@@ -1875,6 +1880,7 @@ class GameToolWindow:
                             frame.image, runtime.board, recommended, count_before, candidates,
                             from_verified_memory=memory_used,
                         )
+                        candidates = candidates[:1]
                         needs_recall_diagnosis = (
                             not candidates and count_before != target_count and verified_board is None
                         )
@@ -1897,21 +1903,40 @@ class GameToolWindow:
                             if count_before is None:
                                 raise RuntimeError("Chưa đọc được số triển khai trước khi thu hồi")
                             expected = count_before - len(recalled)
-                            confirmation = confirm_recall_count(
-                                source,
-                                runtime.count,
-                                expected,
-                                timeout_s=12,
-                                should_stop=self.campaign_control.stop_event.is_set,
-                                on_read=lambda value, elapsed: emit(
-                                    {
-                                        "event": "campaign_count_progress",
-                                        "count": value,
-                                        "expected": expected,  # noqa: B023 - synchronous callback
-                                        "elapsed_ms": round(elapsed, 1),
-                                    }
-                                ),
+                            on_read = lambda value, elapsed, expected=expected: emit(
+                                {
+                                    "event": "campaign_count_progress",
+                                    "count": value,
+                                    "expected": expected,
+                                    "elapsed_ms": round(elapsed, 1),
+                                }
                             )
+                            if (
+                                fallback_source is not None
+                                and fallback_input is not None
+                                and getattr(source, "last_input_backend", None) == "window"
+                            ):
+                                slot = candidates[0][0]
+                                confirmation = confirm_recall_with_adb_retry(
+                                    source, runtime.count, expected, count_before,
+                                    fallback_source, fallback_input,
+                                    campaign_board_grid(frame.image).center(slot.row, slot.column),
+                                    timeout_s=2, retry_timeout_s=5,
+                                    should_stop=self.campaign_control.stop_event.is_set,
+                                    on_read=on_read,
+                                    on_retry=lambda: emit({
+                                        "event": "campaign_recall_retry",
+                                        "row": slot.row,  # noqa: B023 - synchronous callback
+                                        "column": slot.column,  # noqa: B023 - synchronous callback
+                                        "backend": "adb",
+                                    }),
+                                )
+                            else:
+                                confirmation = confirm_recall_count(
+                                    source, runtime.count, expected, timeout_s=12,
+                                    should_stop=self.campaign_control.stop_event.is_set,
+                                    on_read=on_read,
+                                )
                             if confirmation.stopped:
                                 emit({"event": "stopped"})
                                 return
@@ -2087,6 +2112,9 @@ class GameToolWindow:
                                 and runtime.count.read(deployment.frame.image) == target_count
                             )
                         elif verified and count_after is not None and count_after < target_count:
+                            if recalled:
+                                emit({"event": "campaign_recall_progress", "count": count_after})
+                                continue
                             emit({"event": "campaign_inventory_unverified"})
                         if arrange_ready and not self.campaign_control.stop_event.is_set():
                             emit({"event": "campaign_arrange_progress"})

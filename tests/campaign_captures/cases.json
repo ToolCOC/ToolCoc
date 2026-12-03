@@ -27,5 +27,17 @@
     "count": 13,
     "missing": ["sealing", "waddledo"],
     "prior_board": "board_state_35-61.json"
+  },
+  "restart_35-75_extra.png": {
+    "stage": "35-75",
+    "count": 14
+  },
+  "avd_35-75_extra_voltmare.png": {
+    "stage": "35-75",
+    "count": 14
+  },
+  "avd_35-75_after_recall.png": {
+    "stage": "35-75",
+    "count": 13
   }
 }

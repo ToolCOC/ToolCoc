@@ -139,11 +139,17 @@ def infer_inventory_from_prior_board(
     ):
         return None
     clear = {
-        family
+        (position, family)
         for family, position, score in assigned
         if position is not None and score >= 0.32 and gaps.get(family, 0) >= 0.05
     }
-    return retained if len(clear) >= count - 2 and clear <= retained else None
+    return (
+        retained
+        if len(clear) >= count - 2
+        and visible <= {position for position, _ in clear}
+        and {family for _, family in clear} <= retained
+        else None
+    )
 
 
 def save_board_memory(

@@ -1201,6 +1201,97 @@ def test_campaign_count_confirmation_reports_unmet_target_after_timeout():
     assert result.readings == (12,)
 
 
+def test_campaign_count_confirmation_does_not_repeat_unchanged_readings():
+    class Source:
+        def latest(self):
+            return Frame(np.full((960, 540, 3), 14, np.uint8), 0.0, 1)
+
+    class Reader:
+        def read(self, image):
+            return int(image[0, 0, 0])
+
+    observed = []
+    result = campaign_recall.confirm_recall_count(
+        Source(), Reader(), 13, timeout_s=0.02,
+        on_read=lambda value, elapsed: observed.append(value),
+    )
+
+    assert result.verified is False
+    assert result.readings == (14,)
+    assert observed == [14]
+
+
+def test_campaign_recall_retries_unregistered_window_tap_through_adb():
+    class Source:
+        def __init__(self, value):
+            self.value = value
+            self.started = False
+            self.stopped = False
+
+        def start(self):
+            self.started = True
+
+        def latest(self):
+            return Frame(np.full((960, 540, 3), self.value, np.uint8), 0.0, 1)
+
+        def stop(self):
+            self.stopped = True
+
+    class Reader:
+        def read(self, image):
+            return int(image[0, 0, 0])
+
+    window = Source(14)
+    adb = Source(14)
+    taps = []
+    point = Point(376, 435)
+
+    class Input:
+        def tap(self, target):
+            taps.append(target)
+            adb.value = 13
+
+    result = campaign_recall.confirm_recall_with_adb_retry(
+        window, Reader(), 13, 14, adb, Input(), point,
+        timeout_s=0.01, retry_timeout_s=0.01,
+    )
+
+    assert result.verified is True
+    assert result.count == 13
+    assert taps == [point]
+    assert adb.started and adb.stopped
+
+
+def test_campaign_recall_does_not_retry_when_adb_already_sees_expected_count():
+    class Source:
+        def __init__(self, value):
+            self.value = value
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.full((960, 540, 3), self.value, np.uint8), 0.0, 1)
+
+        def stop(self):
+            pass
+
+    class Reader:
+        def read(self, image):
+            return int(image[0, 0, 0])
+
+    taps = []
+    result = campaign_recall.confirm_recall_with_adb_retry(
+        Source(14), Reader(), 13, 14, Source(13),
+        SimpleNamespace(tap=taps.append), Point(376, 435),
+        timeout_s=0.01, retry_timeout_s=0.01,
+    )
+
+    assert result.verified is True
+    assert result.count == 13
+    assert taps == []
+
+
 def test_campaign_recall_never_selects_an_already_handled_board_slot():
     assets = Path(__file__).resolve().parents[1] / "assets"
     tatari = TatariCatalog(assets).get("Pyropup", 3)

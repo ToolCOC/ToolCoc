@@ -10,6 +10,7 @@ from gametool import campaign_board_assignment
 from gametool.campaign_arrange import arrange_formation
 from gametool.campaign_board_assignment import verified_campaign_inventory
 from gametool.campaign_board_memory import CampaignBoardMemory, infer_inventory_from_prior_board
+from gametool.campaign_recall import select_recall_candidates
 from gametool.campaign_runtime import CampaignRuntime
 from gametool.core import Frame
 from gametool.vision import normalize_campaign_screenshot
@@ -118,6 +119,43 @@ def test_campaign_capture_rejects_incorrect_prior_board(runtime):
         CampaignBoardMemory("35-61", positions, prior_image),
         image,
         runtime.board,
+        {placement.tatari.family.casefold() for placement in lookup.positions},
+        {placement.tatari.name.casefold() for placement in lookup.positions},
+        13,
+    ) is None
+
+
+def test_campaign_avd_capture_finds_voltmare_after_first_recall(runtime):
+    image = cv2.imread(
+        str(Path(__file__).resolve().parent / "campaign_captures/avd_35-75_extra_voltmare.png")
+    )
+    assert image is not None
+    lookup = runtime.formation("35-75")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+
+    slots = runtime.board.rank_slots(image, families)
+    candidates = select_recall_candidates(slots, families)
+
+    assert [(slot.row, slot.column, item.tatari.name) for slot, item in candidates] == [
+        (2, 3, "Voltmare")
+    ]
+
+
+def test_campaign_avd_capture_rejects_ambiguous_prior_inventory(runtime):
+    root = Path(__file__).resolve().parent / "campaign_captures"
+    image = cv2.imread(str(root / "avd_35-75_after_recall.png"))
+    prior_image = cv2.imread(str(root / "board_state_35-61.png"))
+    assert image is not None and prior_image is not None
+    state = json.loads((root / "board_state_35-61.json").read_text(encoding="utf-8"))
+    memory = CampaignBoardMemory(
+        state["stage"],
+        {(row, column): family for row, column, family in state["positions"]},
+        prior_image,
+    )
+    lookup = runtime.formation("35-75")
+
+    assert infer_inventory_from_prior_board(
+        memory, image, runtime.board,
         {placement.tatari.family.casefold() for placement in lookup.positions},
         {placement.tatari.name.casefold() for placement in lookup.positions},
         13,

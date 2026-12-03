@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
-from gametool.core import Frame, FrameSource, Point, Rect
+from gametool.core import Frame, FrameSource, InputController, Point, Rect
 from gametool.tatari_assets import TatariCatalog, TatariReference
 
 if TYPE_CHECKING:
@@ -351,9 +351,11 @@ def confirm_recall_count(
         if frame is not None:
             last_frame = frame
             last_count = reader.read(frame.image)
-            readings.append(last_count)
+            changed = not readings or readings[-1] != last_count
+            if changed:
+                readings.append(last_count)
             elapsed_ms = (time.monotonic() - started) * 1000
-            if on_read is not None:
+            if on_read is not None and changed:
                 on_read(last_count, elapsed_ms)
             if last_count == expected:
                 return CampaignCountConfirmation(
@@ -365,6 +367,69 @@ def confirm_recall_count(
             )
         if frame is None:
             time.sleep(0.05)
+        else:
+            time.sleep(0.02)
+
+
+def confirm_recall_with_adb_retry(
+    source: FrameSource,
+    reader: CampaignDeploymentCountReader,
+    expected: int,
+    before: int,
+    adb_source: FrameSource,
+    adb_input: InputController,
+    retry_point: Point,
+    *,
+    timeout_s: float,
+    retry_timeout_s: float,
+    on_read: Callable[[int | None, float], None] | None = None,
+    on_retry: Callable[[], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> CampaignCountConfirmation:
+    """Retry an unchanged window click through ADB after checking the Android frame."""
+    started = time.monotonic()
+    first = confirm_recall_count(
+        source, reader, expected, timeout_s=timeout_s,
+        on_read=on_read, should_stop=should_stop,
+    )
+    if first.verified or first.stopped or first.count != before:
+        return first
+    if should_stop is not None and should_stop():
+        return CampaignCountConfirmation(
+            first.frame, first.count, first.readings, False, True,
+            (time.monotonic() - started) * 1000,
+        )
+    started_adb = not getattr(adb_source, "running", False)
+    if started_adb:
+        adb_source.start()
+    try:
+        frame = adb_source.latest()
+        if frame is None:
+            return first
+        current = reader.read(frame.image)
+        if current == expected:
+            return CampaignCountConfirmation(
+                frame, current, (*first.readings, current), True, False,
+                (time.monotonic() - started) * 1000,
+            )
+        if current != before:
+            return first
+        if on_retry is not None:
+            on_retry()
+        adb_input.tap(retry_point)
+        second = confirm_recall_count(
+            adb_source, reader, expected, timeout_s=retry_timeout_s,
+            on_read=on_read, should_stop=should_stop,
+        )
+        return CampaignCountConfirmation(
+            second.frame, second.count,
+            (*first.readings, *(value for value in second.readings if value != before)),
+            second.verified, second.stopped,
+            (time.monotonic() - started) * 1000,
+        )
+    finally:
+        if started_adb:
+            adb_source.stop()
 
 
 class CampaignBoardDetector:
@@ -505,6 +570,41 @@ class CampaignBoardDetector:
                         Rect(
                             board.x + left + location[0], board.y + top + location[1], width, height
                         ),
+                    )
+        weak = [
+            index for index, candidates in enumerate(ranked)
+            if occupied[index] >= 50
+            and (not candidates or max(item.score for item in candidates.values()) < 0.5)
+        ]
+        for tatari, _, color, mask, _ in self.templates:
+            name = tatari.name.casefold()
+            height, width = color.shape[:2]
+            max_left = board_image.shape[1] - width + 1
+            max_top = board_image.shape[0] - height + 1
+            if max_left <= 0 or max_top <= 0:
+                continue
+            for index in weak:
+                if name in shortlisted[index]:
+                    continue
+                center = slots[index][2]
+                left = max(0, center.x - board.x - width // 2 - 24)
+                top = max(0, center.y - board.y - height // 2 - 24)
+                right = min(max_left, center.x - board.x - width // 2 + 25)
+                bottom = min(max_top, center.y - board.y - height // 2 + 25)
+                if left >= right or top >= bottom:
+                    continue
+                search = board_image[top : bottom + height - 1, left : right + width - 1]
+                scores = cv2.matchTemplate(search, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+                scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                _, score, _, location = cv2.minMaxLoc(scores)
+                if score < 0.5:
+                    continue
+                current = ranked[index].get(name)
+                if current is None or score > current.score:
+                    ranked[index][name] = DeployedTatari(
+                        tatari,
+                        float(score),
+                        Rect(board.x + left + location[0], board.y + top + location[1], width, height),
                     )
         return tuple(
             CampaignSlot(

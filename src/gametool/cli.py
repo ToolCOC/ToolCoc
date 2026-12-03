@@ -20,6 +20,7 @@ from gametool.campaign_board_assignment import (
 )
 from gametool.campaign_board_memory import (
     infer_inventory_from_board_memory,
+    infer_inventory_from_prior_board,
     load_board_memory,
     rank_from_board_memory,
     save_board_memory,
@@ -786,6 +787,23 @@ def _campaign_recall(
             and len(known_inventory) == count_ready
             and known_inventory <= recommended
         )
+        if not inventory_ready and count_ready is not None and count_ready < target_count:
+            recovered = infer_inventory_from_prior_board(
+                memory,
+                frame.image,
+                runtime.board,
+                recommended,
+                {placement.tatari.name.casefold() for placement in lookup.positions},
+                count_ready,
+            )
+            if recovered is not None:
+                known_inventory = recovered
+                report["missing"] = [
+                    placement.tatari.name
+                    for placement in lookup.positions
+                    if placement.tatari.family.casefold() not in recovered
+                ]
+                inventory_ready = True
         arrange_ready = (
             not args.dry_run
             and report["stopped_reason"] == "no_confident_candidates"
