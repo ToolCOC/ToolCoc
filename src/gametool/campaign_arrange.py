@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from gametool.campaign_board_assignment import assign_families, verified_recommended_inventory
+from gametool.campaign_board_assignment import assign_families, verified_campaign_inventory
 from gametool.campaign_board_memory import CampaignBoardMemory, verified_retained_positions
 from gametool.campaign_formations import FormationLookup
 from gametool.campaign_recall import (
@@ -182,13 +182,17 @@ def arrange_formation(
     recommended = set(targets)
     preferred_names = {placement.tatari.name.casefold() for placement in lookup.positions}
     if hasattr(board, "templates"):
-        current = assign_families(
-            frame.image,
-            board,
-            recommended,
-            anchors=verified_retained_positions(frame.image, prior_board, recommended),
-            preferred_names=preferred_names,
+        current = verified_campaign_inventory(
+            frame.image, board, recommended, preferred_names, len(targets)
         )
+        if current is None:
+            current = assign_families(
+                frame.image,
+                board,
+                recommended,
+                anchors=verified_retained_positions(frame.image, prior_board, recommended),
+                preferred_names=preferred_names,
+            )
         for _ in range(2):
             if current is not None:
                 break
@@ -197,13 +201,17 @@ def arrange_formation(
             if refreshed is None:
                 break
             frame = refreshed
-            current = assign_families(
-                frame.image,
-                board,
-                recommended,
-                anchors=verified_retained_positions(frame.image, prior_board, recommended),
-                preferred_names=preferred_names,
+            current = verified_campaign_inventory(
+                frame.image, board, recommended, preferred_names, len(targets)
             )
+            if current is None:
+                current = assign_families(
+                    frame.image,
+                    board,
+                    recommended,
+                    anchors=verified_retained_positions(frame.image, prior_board, recommended),
+                    preferred_names=preferred_names,
+                )
     else:
         current = _board_map(board.rank_slots(frame.image, recommended), recommended)
     if current is None or set(current.values()) != set(targets):
@@ -256,7 +264,7 @@ def arrange_formation(
             observed_count = read_count(captured.image)
             if observed_count == len(targets):
                 if hasattr(board, "templates"):
-                    current = verified_recommended_inventory(
+                    current = verified_campaign_inventory(
                         current_frame.image,
                         board,
                         recommended,

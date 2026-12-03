@@ -24,9 +24,7 @@
   },
   "recall_35-75.png": {
     "stage": "35-75",
-    "count": 13,
-    "missing": ["sealing", "waddledo"],
-    "prior_board": "board_state_35-61.json"
+    "count": 13
   },
   "restart_35-75_extra.png": {
     "stage": "35-75",
@@ -39,5 +37,29 @@
   "avd_35-75_after_recall.png": {
     "stage": "35-75",
     "count": 13
+  },
+  "ldplayer_35-75_hidden_extras.png": {
+    "stage": "35-75",
+    "count": 13
+  },
+  "ldplayer_35-75_hidden_extras_animation.png": {
+    "stage": "35-75",
+    "count": 13
+  },
+  "avd_35-75_hidden_extras_compact.png": {
+    "stage": "35-75",
+    "count": 13
+  },
+  "avd_35-75_ready_to_arrange.png": {
+    "stage": "35-75",
+    "count": 15
+  },
+  "avd_35-75_arranged.png": {
+    "stage": "35-75",
+    "count": 15
+  },
+  "avd_35-80_from_game_home.png": {
+    "stage": "35-80",
+    "count": 15
   }
 }

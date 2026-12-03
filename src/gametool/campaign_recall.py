@@ -35,6 +35,7 @@ class CampaignSlot:
     column: int
     candidates: tuple[DeployedTatari, ...]
     badge_pixels: int = 0
+    hidden: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +104,7 @@ def recall_slot_reason(
 ) -> str:
     if handled_slots is not None and (slot.row, slot.column) in handled_slots:
         return "already_handled"
-    if slot.badge_pixels < 50:
+    if slot.badge_pixels < 50 and not slot.hidden:
         return "empty_slot"
     if not slot.candidates:
         return "no_match"
@@ -115,6 +116,11 @@ def recall_slot_reason(
             seen_families.add(family)
             candidates.append(item)
     best = candidates[0]
+    if slot.hidden and (
+        best.score < 0.6
+        or (len(candidates) > 1 and best.score - candidates[1].score < 0.1)
+    ):
+        return "ambiguous_match"
     if best.score < 0.5:
         return "low_score"
     if best.score >= 0.6 and all(
@@ -446,6 +452,9 @@ class CampaignBoardDetector:
         self.templates: list[
             tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
         ] = []
+        self._compact_hidden_templates: list[
+            tuple[TatariReference, np.ndarray, np.ndarray]
+        ] | None = None
         self.color_ratios: dict[str, float] = {}
         for tatari in (catalog or TatariCatalog(asset_root)).entries:
             sprite = cv2.imread(str(tatari.image_path), cv2.IMREAD_UNCHANGED)
@@ -478,10 +487,22 @@ class CampaignBoardDetector:
     ) -> tuple[CampaignSlot, ...]:
         if image.shape[:2] != (960, 540):
             raise ValueError("Campaign board detection requires a 540×960 frame")
-        board = campaign_board_grid(image).board_rect
+        grid = campaign_board_grid(image)
+        board = grid.board_rect
         board_image = board.crop(image)
         slots = _board_slots(image)
         occupied = [self._badge_pixels(image, center) for _, _, center in slots]
+        hidden = []
+        for index, (_, _, center) in enumerate(slots):
+            if occupied[index] >= 50:
+                hidden.append(False)
+                continue
+            portrait = image[center.y - 25 : center.y + 25, center.x - 25 : center.x + 25]
+            gray = cv2.cvtColor(portrait, cv2.COLOR_BGR2GRAY)
+            hidden.append(
+                float(np.std(gray)) > 35
+                and cv2.countNonZero(cv2.Canny(gray, 60, 120)) > 250
+            )
         recommended_names = {
             tatari.name.casefold()
             for tatari, _, _, _, _ in self.templates
@@ -496,7 +517,7 @@ class CampaignBoardDetector:
                 raise ValueError("Previous campaign scan has a different board size")
             shortlisted = [
                 {item.tatari.name.casefold() for item in slot.candidates} | recommended_names
-                if occupied[index] >= 50
+                if occupied[index] >= 50 or hidden[index]
                 else set()
                 for index, slot in enumerate(previous_slots)
             ]
@@ -511,7 +532,7 @@ class CampaignBoardDetector:
                 scores = cv2.matchTemplate(coarse_board, gray, cv2.TM_CCOEFF_NORMED, mask=mask)
                 scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
                 for index, (_, _, center) in enumerate(slots):
-                    if occupied[index] < 50:
+                    if occupied[index] < 50 and not hidden[index]:
                         continue
                     center_x = round((center.x - board.x) / 2)
                     center_y = round((center.y - board.y) / 2)
@@ -534,7 +555,7 @@ class CampaignBoardDetector:
                     ),
                     *recommended_names,
                 }
-                if occupied[index] >= 50
+                if occupied[index] >= 50 or hidden[index]
                 else set()
                 for index, names in enumerate(coarse)
             ]
@@ -573,7 +594,7 @@ class CampaignBoardDetector:
                     )
         weak = [
             index for index, candidates in enumerate(ranked)
-            if occupied[index] >= 50
+            if (occupied[index] >= 50 or hidden[index])
             and (not candidates or max(item.score for item in candidates.values()) < 0.5)
         ]
         for tatari, _, color, mask, _ in self.templates:
@@ -606,6 +627,57 @@ class CampaignBoardDetector:
                         float(score),
                         Rect(board.x + left + location[0], board.y + top + location[1], width, height),
                     )
+        if grid.compact and any(hidden):
+            if self._compact_hidden_templates is None:
+                self._compact_hidden_templates = []
+                unique = {tatari.name.casefold(): tatari for tatari, *_ in self.templates}
+                for tatari in unique.values():
+                    sprite = cv2.imread(str(tatari.image_path), cv2.IMREAD_UNCHANGED)
+                    if sprite is None:
+                        continue
+                    for scale in (0.15, 0.17):
+                        resized = cv2.resize(
+                            sprite,
+                            (round(sprite.shape[1] * scale), round(sprite.shape[0] * scale)),
+                            interpolation=cv2.INTER_AREA,
+                        )
+                        mask = cv2.erode(
+                            np.where(resized[:, :, 3] > 128, 255, 0).astype(np.uint8),
+                            np.ones((3, 3), np.uint8),
+                        )
+                        if cv2.countNonZero(mask) >= 100:
+                            self._compact_hidden_templates.append((tatari, resized[:, :, :3], mask))
+            for tatari, color, mask in self._compact_hidden_templates:
+                height, width = color.shape[:2]
+                max_left = board_image.shape[1] - width + 1
+                max_top = board_image.shape[0] - height + 1
+                if max_left <= 0 or max_top <= 0:
+                    continue
+                for index, is_hidden in enumerate(hidden):
+                    if not is_hidden:
+                        continue
+                    center = slots[index][2]
+                    left = max(0, center.x - board.x - width // 2 - 24)
+                    top = max(0, center.y - board.y - height // 2 - 24)
+                    right = min(max_left, center.x - board.x - width // 2 + 25)
+                    bottom = min(max_top, center.y - board.y - height // 2 + 25)
+                    if left >= right or top >= bottom:
+                        continue
+                    search = board_image[top : bottom + height - 1, left : right + width - 1]
+                    scores = cv2.matchTemplate(search, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+                    scores = np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                    _, score, _, location = cv2.minMaxLoc(scores)
+                    name = tatari.name.casefold()
+                    current = ranked[index].get(name)
+                    if current is None or score > current.score:
+                        ranked[index][name] = DeployedTatari(
+                            tatari,
+                            float(score),
+                            Rect(
+                                board.x + left + location[0], board.y + top + location[1],
+                                width, height,
+                            ),
+                        )
         return tuple(
             CampaignSlot(
                 row + 1,
@@ -614,6 +686,7 @@ class CampaignBoardDetector:
                     sorted(ranked[index].values(), key=lambda item: item.score, reverse=True)[:5]
                 ),
                 occupied[index],
+                hidden[index],
             )
             for index, (row, column, center) in enumerate(slots)
         )

@@ -123,7 +123,7 @@ def infer_inventory_from_prior_board(
     ):
         return None
     visible, hidden = campaign_board_candidate_positions(image, board)
-    if not visible or not 0 <= count - len(visible) <= 3 or len(visible | hidden) != count:
+    if not visible or not 0 <= count - len(visible) <= 2 or len(visible | hidden) != count:
         return None
     diagnostics: CampaignAssignmentDiagnostics = {}
     assign_families(

@@ -482,7 +482,7 @@ def test_campaign_worker_continues_recall_when_an_extra_unit_remains(tmp_path, m
     images = [
         normalize_campaign_screenshot(cv2.imread(str(captures / "photo_2026-12-03_18-40-33.jpg"))),
         cv2.imread(str(captures / "restart_35-75_extra.png")),
-        cv2.imread(str(captures / "recall_35-75.png")),
+        cv2.imread(str(captures / "diagnosis_35-75.png")),
     ]
     assert all(image is not None for image in images)
     runtime = CampaignRuntime(root / "assets")
@@ -534,6 +534,8 @@ def test_campaign_worker_continues_recall_when_an_extra_unit_remains(tmp_path, m
             return 480
 
     def slots(image, *args):
+        if source.index >= 2:
+            return ()
         name = "Voltmare" if source.index == 0 else "Synthhog"
         tatari = runtime.catalog.find_name(name)[0]
         return (
@@ -573,6 +575,69 @@ def test_campaign_worker_continues_recall_when_an_extra_unit_remains(tmp_path, m
     events = list(window.messages.queue)
     assert [event["deployed_after"] for event in events if event["event"] == "campaign_recall"] == [14, 13]
     assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
+
+
+def test_campaign_worker_opens_campaign_from_game_home(tmp_path, monkeypatch):
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/game_home_avd.png"))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    runtime = CampaignRuntime(root / "assets")
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    taps = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        captures = 0
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            self.captures += 1
+            if self.captures >= 2 and not taps:
+                window.campaign_control.stop_event.set()
+            return frame
+
+        def stop(self):
+            pass
+
+    class Input:
+        def __init__(self, adb, source):
+            pass
+
+        def tap(self, point):
+            taps.append(point)
+            window.campaign_control.stop_event.set()
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", Source)
+    monkeypatch.setattr("gametool.gui.AdbInput", Input)
+    monkeypatch.setattr("gametool.gui.CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+
+    window.run_campaign_worker()
+
+    assert len(taps) == 1
+    assert 30 <= taps[0].x <= 90
+    assert any(event["event"] == "campaign_game_home_entry" for event in window.messages.queue)
 
 
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):

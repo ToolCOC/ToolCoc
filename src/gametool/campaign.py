@@ -49,6 +49,24 @@ class CampaignHomeDetector:
         return image.shape[:2] == (960, 540) and self.anchors[0].match(image) is not None
 
 
+class GameHomeBattleDetector:
+    """Find the crossed swords on the game's main screen."""
+
+    def __init__(self, reference_path: Path):
+        self.swords = TemplateMatcher.from_file(
+            reference_path,
+            (0.75, 0.8, 0.85),
+            0.8,
+            roi=Rect(0, 820, 120, 140),
+        )
+
+    def detect(self, image: np.ndarray) -> Point | None:
+        if image.shape[:2] != (960, 540):
+            return None
+        match = self.swords.match(image)
+        return match.rect.center if match is not None else None
+
+
 class CampaignBossEntryDetector:
     """Recognize the chapter map's Trùm button before deployment opens."""
 

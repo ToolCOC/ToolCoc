@@ -19,6 +19,7 @@ from gametool.campaign import (
     CampaignRetryDetector,
     CampaignStageReader,
     CampaignUnlockDetector,
+    GameHomeBattleDetector,
 )
 from gametool.campaign_formations import (
     BundledFormationProvider,
@@ -64,6 +65,9 @@ class CampaignRuntime:
             self.bundled, CritterFormationsProvider(asset_root, tatari=self.catalog)
         )
         self.home = CampaignHomeDetector(asset_root / "campaign/home_reference.png")
+        self.game_home_battle = GameHomeBattleDetector(
+            asset_root / "campaign/game_home_swords.png"
+        )
         self.boss = CampaignBossEntryDetector(asset_root / "campaign/boss_button.png")
         self.continue_button = CampaignContinueDetector(asset_root / "campaign/continue_button.png")
         self.retry_button = CampaignRetryDetector(asset_root / "campaign/retry_button.png")

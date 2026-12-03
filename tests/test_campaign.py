@@ -47,6 +47,58 @@ from gametool.core import Frame, Point, Rect
 from gametool.tatari_assets import TatariCatalog
 
 
+@pytest.mark.parametrize("filename", ["game_home_avd.png", "game_home_avd_night.png"])
+def test_campaign_battle_icon_detects_game_home_only(filename):
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    game_home = cv2.imread(str(root / "tests/campaign_captures" / filename))
+    deployment = cv2.imread(str(root / "tests/campaign_captures/avd_35-75_arranged.png"))
+    assert game_home is not None and deployment is not None
+
+    point = runtime.game_home_battle.detect(game_home)
+
+    assert point is not None
+    assert 30 <= point.x <= 90
+    assert 860 <= point.y <= 930
+    assert runtime.game_home_battle.detect(deployment) is None
+
+
+def test_campaign_wait_opens_battle_icon_from_game_home(monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    game_home = cv2.imread(str(root / "tests/campaign_captures/game_home_avd.png"))
+    deployment = cv2.imread(str(root / "tests/campaign_captures/avd_35-75_arranged.png"))
+    assert game_home is not None and deployment is not None
+    images = [game_home, deployment]
+    taps = []
+    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
+
+    class Controller:
+        def tap(self, point):
+            taps.append(point)
+            images.pop(0)
+
+    result = cli._wait_for_deployment_bar(
+        SimpleNamespace(latest=lambda: Frame(images[0], 0, 1)),
+        Frame(game_home, 0, 0),
+        runtime.home.deployment_bar_visible,
+        game_home_battle=runtime.game_home_battle.detect,
+        controller=Controller(),
+    )
+
+    assert result.image is deployment
+    assert len(taps) == 1
+    assert 30 <= taps[0].x <= 90
+
+
+def test_campaign_stage_reader_handles_next_stage_opened_from_game_home():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/avd_35-80_from_game_home.png"))
+    assert image is not None
+
+    assert CampaignStageReader(root / "assets").read(image) == (35, 80)
+
+
 def test_campaign_continue_detector_uses_button_only():
     root = Path(__file__).resolve().parents[1]
     detector = CampaignContinueDetector(root / "assets/campaign/continue_button.png")
@@ -1364,6 +1416,25 @@ def test_campaign_slot_diagnosis_explains_why_recall_is_withheld():
         campaign_recall.recall_slot_reason(CampaignSlot(2, 5, (first,), 100), set())
         == "recall_candidate"
     )
+
+
+def test_campaign_hidden_slot_needs_a_clear_sprite_match():
+    catalog = TatariCatalog(Path(__file__).resolve().parents[1] / "assets")
+    voltling = catalog.find_name("Voltling")[0]
+    dolphie = catalog.find_name("Dolphie")[0]
+    clear = DeployedTatari(voltling, 0.877, Rect(350, 300, 40, 40))
+    alternative = DeployedTatari(dolphie, 0.504, Rect(350, 300, 40, 40))
+    weak = DeployedTatari(voltling, 0.58, Rect(350, 300, 40, 40))
+
+    assert campaign_recall.recall_slot_reason(
+        CampaignSlot(2, 5, (clear, alternative), 17, True), set()
+    ) == "recall_candidate"
+    assert campaign_recall.recall_slot_reason(
+        CampaignSlot(2, 5, (weak, alternative), 17, True), set()
+    ) == "ambiguous_match"
+    assert campaign_recall.recall_slot_reason(
+        CampaignSlot(2, 5, (clear, alternative), 17, True), {"voltkit"}
+    ) == "recommended"
 
 
 def test_campaign_recall_keeps_a_close_recommended_alternative():

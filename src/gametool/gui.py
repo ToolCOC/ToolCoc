@@ -1701,6 +1701,7 @@ class GameToolWindow:
                 deadline = time.monotonic() + 10
                 next_wait_notice = 0.0
                 boss_clicked = False
+                game_home_clicked = False
                 continue_clicked = False
                 battle_stage: str | None = None
                 while not self.campaign_control.stop_event.is_set():
@@ -1715,6 +1716,19 @@ class GameToolWindow:
                         check_resolution(source.raw_width, source.raw_height)
                     check_density(density)
                     if not detector.deployment_bar_visible(frame.image):
+                        game_home_battle = getattr(runtime, "game_home_battle", None)
+                        home_point = (
+                            game_home_battle.detect(frame.image)
+                            if game_home_battle is not None else None
+                        )
+                        if home_point is None:
+                            game_home_clicked = False
+                        elif not game_home_clicked:
+                            controller.tap(home_point)
+                            emit({"event": "campaign_game_home_entry"})
+                            game_home_clicked = True
+                            self.campaign_control.stop_event.wait(0.6)
+                            continue
                         observed_stage = stage_reader.read(frame.image)
                         if observed_stage is not None:
                             observed = f"{observed_stage[0]}-{observed_stage[1]}"
@@ -2266,6 +2280,9 @@ class GameToolWindow:
                             self.append_log(
                                 "Ảnh lỗi", f"{event['reason']} · {event['trace']}", module="fishing"
                             )
+                    case "campaign_game_home_entry":
+                        self.campaign_status_var.set("Đang mở Chiến dịch")
+                        self.append_log("Trang chính", "Đã bấm hai thanh kiếm", module="campaign")
                     case "campaign_home":
                         self.campaign_status_var.set("Đã nhận diện trang chủ Chiến dịch")
                         self.append_log(

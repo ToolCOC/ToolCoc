@@ -255,6 +255,7 @@ def _wait_for_deployment_bar(
     frame: Frame,
     visible: Callable[[np.ndarray], bool],
     *,
+    game_home_battle: Callable[[np.ndarray], Point | None] | None = None,
     boss_entry: Callable[[np.ndarray], Point | None] | None = None,
     continue_button: Callable[[np.ndarray], Point | None] | None = None,
     unlock_button: Callable[[np.ndarray], Point | None] | None = None,
@@ -271,6 +272,7 @@ def _wait_for_deployment_bar(
     deadline = time.monotonic() + timeout_s
     next_notice = 0.0
     boss_clicked = False
+    game_home_clicked = False
     continue_clicked = False
     unlock_phase: Literal["close", "battle", "waiting_deployment"] | None = None
     last_stage = stage_hint
@@ -278,6 +280,19 @@ def _wait_for_deployment_bar(
         now = time.monotonic()
         if now >= deadline:
             raise TimeoutError("Deployment bar did not appear before the wait limit")
+        home_point = game_home_battle(frame.image) if game_home_battle is not None else None
+        if home_point is None:
+            game_home_clicked = False
+        elif controller is not None and not game_home_clicked:
+            _campaign_progress("Đã thấy hai thanh kiếm; đang mở Chiến dịch...")
+            controller.tap(home_point)
+            game_home_clicked = True
+            time.sleep(0.5)
+            refreshed = source.latest()
+            if refreshed is None:
+                raise RuntimeError("AVD did not provide a screenshot after opening campaign")
+            frame = refreshed
+            continue
         if read_stage is not None and (observed_stage := read_stage(frame.image)) is not None:
             observed = f"{observed_stage[0]}-{observed_stage[1]}"
             if last_stage is not None and observed != last_stage and loss_tracker is not None:
@@ -373,6 +388,9 @@ def _campaign_arrange_command(args: argparse.Namespace) -> int:
             source,
             frame,
             runtime.home.deployment_bar_visible,
+            game_home_battle=(
+                runtime.game_home_battle.detect if hasattr(runtime, "game_home_battle") else None
+            ),
             boss_entry=runtime.boss.detect,
             continue_button=runtime.continue_button.detect,
             unlock_button=runtime.unlock.unlock_button,
@@ -484,6 +502,9 @@ def _campaign_recall(
             source,
             frame,
             runtime.home.deployment_bar_visible,
+            game_home_battle=(
+                runtime.game_home_battle.detect if hasattr(runtime, "game_home_battle") else None
+            ),
             boss_entry=runtime.boss.detect,
             continue_button=runtime.continue_button.detect,
             unlock_button=runtime.unlock.unlock_button,
@@ -909,6 +930,10 @@ def _campaign_recall(
                             source,
                             battle.frame,
                             runtime.home.deployment_bar_visible,
+                            game_home_battle=(
+                                runtime.game_home_battle.detect
+                                if hasattr(runtime, "game_home_battle") else None
+                            ),
                             boss_entry=runtime.boss.detect,
                             continue_button=runtime.continue_button.detect,
                             unlock_button=runtime.unlock.unlock_button,

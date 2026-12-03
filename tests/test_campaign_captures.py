@@ -125,6 +125,26 @@ def test_campaign_capture_rejects_incorrect_prior_board(runtime):
     ) is None
 
 
+def test_campaign_capture_rejects_prior_board_with_hidden_extras(runtime):
+    root = Path(__file__).resolve().parent / "campaign_captures"
+    image = cv2.imread(str(root / "recall_35-75.png"))
+    prior_image = cv2.imread(str(root / "board_state_35-61.png"))
+    assert image is not None and prior_image is not None
+    state = json.loads((root / "board_state_35-61.json").read_text(encoding="utf-8"))
+    lookup = runtime.formation("35-75")
+
+    assert infer_inventory_from_prior_board(
+        CampaignBoardMemory(
+            state["stage"],
+            {(row, column): family for row, column, family in state["positions"]},
+            prior_image,
+        ),
+        image, runtime.board,
+        {placement.tatari.family.casefold() for placement in lookup.positions},
+        {placement.tatari.name.casefold() for placement in lookup.positions}, 13,
+    ) is None
+
+
 def test_campaign_avd_capture_finds_voltmare_after_first_recall(runtime):
     image = cv2.imread(
         str(Path(__file__).resolve().parent / "campaign_captures/avd_35-75_extra_voltmare.png")
@@ -137,7 +157,8 @@ def test_campaign_avd_capture_finds_voltmare_after_first_recall(runtime):
     candidates = select_recall_candidates(slots, families)
 
     assert [(slot.row, slot.column, item.tatari.name) for slot, item in candidates] == [
-        (2, 3, "Voltmare")
+        (2, 3, "Voltmare"),
+        (2, 5, "Voltling"),
     ]
 
 
@@ -160,6 +181,136 @@ def test_campaign_avd_capture_rejects_ambiguous_prior_inventory(runtime):
         {placement.tatari.name.casefold() for placement in lookup.positions},
         13,
     ) is None
+
+
+def test_campaign_ldplayer_capture_finds_hidden_extra(runtime):
+    root = Path(__file__).resolve().parent / "campaign_captures"
+    image = cv2.imread(str(root / "ldplayer_35-75_hidden_extras.png"))
+    assert image is not None
+    lookup = runtime.formation("35-75")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+    state = json.loads((root / "board_state_35-61.json").read_text(encoding="utf-8"))
+    memory = CampaignBoardMemory(
+        state["stage"],
+        {(row, column): family for row, column, family in state["positions"]},
+        cv2.imread(str(root / "board_state_35-61.png")),
+    )
+
+    slots = runtime.board.rank_slots(image, families)
+    candidates = select_recall_candidates(slots, families)
+
+    assert (2, 5, "Voltling") in [
+        (slot.row, slot.column, item.tatari.name) for slot, item in candidates
+    ]
+    assert (3, 5, "Dozy") in [
+        (slot.row, slot.column, item.tatari.name) for slot, item in candidates
+    ]
+    assert infer_inventory_from_prior_board(
+        memory, image, runtime.board, families,
+        {placement.tatari.name.casefold() for placement in lookup.positions}, 13,
+    ) is None
+
+
+def test_campaign_ldplayer_animation_still_finds_hidden_extra(runtime):
+    image = cv2.imread(str(
+        Path(__file__).resolve().parent
+        / "campaign_captures/ldplayer_35-75_hidden_extras_animation.png"
+    ))
+    assert image is not None
+    lookup = runtime.formation("35-75")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+
+    slots = runtime.board.rank_slots(image, families)
+
+    assert (3, 5, "Dozy") in [
+        (slot.row, slot.column, item.tatari.name)
+        for slot, item in select_recall_candidates(slots, families)
+    ]
+
+
+def test_campaign_avd_compact_capture_finds_hidden_extras(runtime):
+    image = cv2.imread(str(
+        Path(__file__).resolve().parent
+        / "campaign_captures/avd_35-75_hidden_extras_compact.png"
+    ))
+    assert image is not None
+    lookup = runtime.formation("35-75")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+
+    slots = runtime.board.rank_slots(image, families)
+
+    assert [
+        (slot.row, slot.column, item.tatari.name)
+        for slot, item in select_recall_candidates(slots, families)
+    ] == [(2, 5, "Voltling"), (3, 5, "Zapooch")]
+
+
+@pytest.mark.parametrize("filename,stage", [
+    ("diagnosis_35-75.png", "35-75"),
+])
+def test_campaign_hidden_slot_scan_keeps_recommended_units(runtime, filename, stage):
+    image = cv2.imread(str(Path(__file__).resolve().parent / "campaign_captures" / filename))
+    assert image is not None
+    lookup = runtime.formation(stage)
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+
+    assert select_recall_candidates(runtime.board.rank_slots(image, families), families) == ()
+
+
+def test_campaign_avd_capture_can_plan_arrangement_after_deploy(runtime):
+    image = cv2.imread(str(
+        Path(__file__).resolve().parent
+        / "campaign_captures/avd_35-75_ready_to_arrange.png"
+    ))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    lookup = runtime.formation("35-75")
+    observed = []
+
+    class Source:
+        def latest(self):
+            return frame
+
+    class Controller:
+        def swipe(self, *args):
+            pytest.fail("Planning must not send a swipe")
+
+    outcome = arrange_formation(
+        frame, lookup, Source(), Controller(), runtime.board, runtime.count.read,
+        on_observed_board=lambda board, _: observed.append(board), max_drags=0,
+    )
+
+    assert outcome.reason == "move_limit"
+    assert len(observed) == 1
+    assert set(observed[0].values()) == {
+        placement.tatari.family.casefold() for placement in lookup.positions
+    }
+
+
+def test_campaign_avd_capture_verifies_final_arrangement(runtime):
+    image = cv2.imread(str(
+        Path(__file__).resolve().parent / "campaign_captures/avd_35-75_arranged.png"
+    ))
+    assert image is not None
+    lookup = runtime.formation("35-75")
+    frame = Frame(image, 0.0, 1)
+
+    class Source:
+        def latest(self):
+            return frame
+
+    class Controller:
+        def swipe(self, *args):
+            pytest.fail("Already arranged board must not send a swipe")
+
+    outcome = arrange_formation(
+        frame, lookup, Source(), Controller(), runtime.board, runtime.count.read,
+        max_drags=0,
+    )
+
+    assert outcome.reason == "complete"
+    assert outcome.verified
+    assert outcome.sent == ()
 
 
 def test_campaign_capture_reuses_verified_board_when_only_roster_changes(monkeypatch):
