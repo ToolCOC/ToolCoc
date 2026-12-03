@@ -156,6 +156,8 @@ def assign_families(
     count: int | None = None,
     anchors: dict[tuple[int, int], str] | None = None,
     preferred_names: set[str] | None = None,
+    badge_threshold: int = 50,
+    fallback_to_all: bool = True,
 ) -> dict[tuple[int, int], str] | None:
     """Use global uniqueness to resolve overlapping sprites and tier variants."""
     if image.shape[:2] != (960, 540) or not 1 <= len(families) <= 15:
@@ -173,11 +175,19 @@ def assign_families(
         else board.templates
     )
     if preferred_names and {template[0].family.casefold() for template in templates} != set(names):
-        return assign_families(image, board, families, diagnostics, count=count, anchors=anchors)
+        if not fallback_to_all:
+            return None
+        return assign_families(
+            image, board, families, diagnostics,
+            count=count, anchors=anchors, badge_threshold=badge_threshold,
+        )
 
     def unverified() -> dict[tuple[int, int], str] | None:
-        if preferred_names:
-            return assign_families(image, board, families, diagnostics, count=count, anchors=anchors)
+        if preferred_names and fallback_to_all:
+            return assign_families(
+                image, board, families, diagnostics,
+                count=count, anchors=anchors, badge_threshold=badge_threshold,
+            )
         return None
     if (
         len(set(anchors.values())) != len(anchors)
@@ -189,7 +199,7 @@ def assign_families(
         (row, column)
         for row in range(1, 6)
         for column in range(1, 6)
-        if board._badge_pixels(image, grid.center(row, column)) >= 50
+        if board._badge_pixels(image, grid.center(row, column)) >= badge_threshold
     ]
     if len(occupied) > count + 2 or (
         len(occupied) < count - 2 and len(anchors) < count - 3
@@ -309,21 +319,57 @@ def verified_recommended_inventory(
         (row, column)
         for row in range(1, 6)
         for column in range(1, 6)
-        if board._badge_pixels(image, grid.center(row, column)) >= 50
+        if board._badge_pixels(image, grid.center(row, column)) >= 40
     }
     if len(occupied) != count:
         return None
+
+    def confident(
+        assigned: dict[tuple[int, int], str] | None,
+        diagnostics: CampaignAssignmentDiagnostics,
+    ) -> bool:
+        scores = [score for _, position, score in diagnostics.get("assigned", ()) if position]
+        gaps = diagnostics.get("gaps", ())
+        return (
+            assigned is not None
+            and set(assigned) == occupied
+            and len(scores) == count
+            and len(gaps) == count
+            and all(score >= 0.32 for score in scores)
+            and all(gap >= 0.1 for _, gap in gaps)
+        )
+
     diagnostics: CampaignAssignmentDiagnostics = {}
     assigned = assign_families(
-        image, board, families, diagnostics, count=count, preferred_names=preferred_names
+        image, board, families, diagnostics,
+        count=count, preferred_names=preferred_names, badge_threshold=40,
+        fallback_to_all=False,
     )
-    if assigned is None or set(assigned) != occupied:
-        return None
-    if any(score < 0.35 for _, position, score in diagnostics.get("assigned", ()) if position):
-        return None
-    if any(gap < 0.1 for _, gap in diagnostics.get("gaps", ())):
-        return None
-    return assigned
+    if confident(assigned, diagnostics):
+        return assigned
+    weak = {
+        family
+        for family, position, score in diagnostics.get("assigned", ())
+        if position is not None and score < 0.32
+    } | {family for family, gap in diagnostics.get("gaps", ()) if gap < 0.1}
+    if weak:
+        expanded_names = preferred_names | {
+            tatari.name.casefold()
+            for tatari, _, _, _, _ in board.templates
+            if tatari.family.casefold() in weak
+        }
+        if expanded_names != preferred_names:
+            diagnostics = {}
+            assigned = assign_families(
+                image, board, families, diagnostics,
+                count=count, preferred_names=expanded_names, badge_threshold=40,
+                fallback_to_all=False,
+            )
+            if confident(assigned, diagnostics):
+                return assigned
+    diagnostics = {}
+    assigned = assign_families(image, board, families, diagnostics, count=count, badge_threshold=40)
+    return assigned if confident(assigned, diagnostics) else None
 
 
 def suppress_recall_for_complete_board(

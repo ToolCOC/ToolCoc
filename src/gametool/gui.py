@@ -24,6 +24,7 @@ from gametool.campaign_board_assignment import (
     verified_recommended_inventory,
 )
 from gametool.campaign_board_memory import (
+    CampaignBoardMemory,
     infer_inventory_from_board_memory,
     load_board_memory,
     rank_from_board_memory,
@@ -1849,7 +1850,6 @@ class GameToolWindow:
                         target_count = len(lookup.positions)
                         scan_started = time.perf_counter()
                         scan_backend = getattr(source, "last_backend", "adb")
-                        memory = load_board_memory(output, serial, runtime)
                         count_before = runtime.count.read(frame.image)
                         verified_board = verified_recommended_inventory(
                             frame.image,
@@ -1857,6 +1857,11 @@ class GameToolWindow:
                             recommended,
                             {placement.tatari.name.casefold() for placement in lookup.positions},
                             count_before,
+                        )
+                        memory = (
+                            CampaignBoardMemory(f"{chapter}-{stage}", verified_board, frame.image)
+                            if verified_board is not None
+                            else load_board_memory(output, serial, runtime)
                         )
                         slots = () if verified_board is not None else rank_from_board_memory(
                             frame.image, count_before, memory, runtime

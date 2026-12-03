@@ -128,3 +128,20 @@ def test_campaign_board_assignment_recovers_missing_zapup_without_full_recall_sc
     assert len(observed) == 14
     assert families - set(observed.values()) == {"zapup"}
     assert observed[(4, 5)] == "zaplet"
+
+
+def test_campaign_board_assignment_accepts_wgc_frame_with_one_covered_badge():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_wgc_hidden_badge.png"))
+    assert image is not None
+    lookup = runtime.formation("35-70")
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+    names = {placement.tatari.name.casefold() for placement in lookup.positions}
+
+    observed = verified_recommended_inventory(image, runtime.board, families, names, 14)
+
+    assert observed is not None
+    assert len(observed) == 14
+    assert families - set(observed.values()) == {"zapup"}
+    assert observed[(2, 4)] == "zappur"

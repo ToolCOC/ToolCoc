@@ -246,7 +246,12 @@ def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
     from gametool.windows import Viewport, WindowOrAdbInput
 
     root = Path(__file__).resolve().parents[1]
-    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_missing_zapup.png"))
+    image = cv2.imread(
+        str(root / "tests/fixtures" / (
+            "campaign_stage_35-71_wgc_hidden_badge.png"
+            if windows else "campaign_stage_35-71_missing_zapup.png"
+        ))
+    )
     assert image is not None
     frame = Frame(image, 0.0, 1)
     runtime = CampaignRuntime(root / "assets")
@@ -314,6 +319,10 @@ def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
         lambda assets: SimpleNamespace(get=lambda: runtime),
     )
     monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
+    monkeypatch.setattr(
+        "gametool.gui.load_board_memory",
+        lambda *args: pytest.fail("Verified board should skip old snapshot scans"),
+    )
 
     window.run_campaign_worker()
 
