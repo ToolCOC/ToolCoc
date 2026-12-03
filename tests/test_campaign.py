@@ -327,6 +327,15 @@ def test_campaign_stage_reader_decodes_title_at_top_of_deployment_screen():
     assert reader.read(image) == (35, 61)
 
 
+def test_campaign_stage_reader_decodes_35_71_after_battle():
+    root = Path(__file__).resolve().parents[1]
+    reader = CampaignStageReader(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_top_title.png"))
+    assert image is not None
+
+    assert reader.read(image) == (35, 71)
+
+
 def test_campaign_stage_reader_reads_stage_during_battle():
     root = Path(__file__).resolve().parents[1]
     reader = CampaignStageReader(root / "assets")

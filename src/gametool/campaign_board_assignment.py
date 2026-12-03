@@ -155,6 +155,7 @@ def assign_families(
     *,
     count: int | None = None,
     anchors: dict[tuple[int, int], str] | None = None,
+    preferred_names: set[str] | None = None,
 ) -> dict[tuple[int, int], str] | None:
     """Use global uniqueness to resolve overlapping sprites and tier variants."""
     if image.shape[:2] != (960, 540) or not 1 <= len(families) <= 15:
@@ -166,6 +167,18 @@ def assign_families(
     if not 1 <= count <= len(names):
         return None
     anchors = anchors or {}
+    templates = (
+        [template for template in board.templates if template[0].name.casefold() in preferred_names]
+        if preferred_names
+        else board.templates
+    )
+    if preferred_names and {template[0].family.casefold() for template in templates} != set(names):
+        return assign_families(image, board, families, diagnostics, count=count, anchors=anchors)
+
+    def unverified() -> dict[tuple[int, int], str] | None:
+        if preferred_names:
+            return assign_families(image, board, families, diagnostics, count=count, anchors=anchors)
+        return None
     if (
         len(set(anchors.values())) != len(anchors)
         or not set(anchors.values()) <= set(names)
@@ -210,7 +223,7 @@ def assign_families(
             max(0, center.y - radius) : center.y + radius,
             max(0, center.x - radius) : center.x + radius,
         ]
-        for tatari, _, color, mask, _ in board.templates:
+        for tatari, _, color, mask, _ in templates:
             family = tatari.family.casefold()
             if family not in index or any(
                 size > limit for size, limit in zip(color.shape[:2], portrait.shape[:2])
@@ -236,7 +249,7 @@ def assign_families(
     _strengthen_weak_cells(image, board, names, positions, matrix, assignment, precise_compact)
     assignment = _minimum_assignment(-matrix)
     if len(assignment) != len(names):
-        return None
+        return unverified()
     if diagnostics is not None:
         diagnostics["assigned"] = [
             (names[row], positions[column] if column < len(positions) else None,
@@ -252,7 +265,7 @@ def assign_families(
         matrix[row, column] < (0.2 if grid.intermediate else 0.26)
         for row, column in assignment if column < len(positions)
     ):
-        return None
+        return unverified()
     best_score = sum(matrix[row, column] for row, column in assignment)
     gaps: list[tuple[str, float]] = []
     for row, column in assignment:
@@ -271,8 +284,8 @@ def assign_families(
         )
     if diagnostics is not None:
         diagnostics["gaps"] = sorted((name, round(gap, 3)) for name, gap in gaps)
-    if any(gap < 0.02 for _, gap in gaps):
-        return None
+    if any(gap < (0.05 if preferred_names else 0.02) for _, gap in gaps):
+        return unverified()
     return {positions[column]: names[row] for row, column in assignment if column < len(positions)}
 
 

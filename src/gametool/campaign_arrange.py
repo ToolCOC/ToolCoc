@@ -5,7 +5,6 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from math import hypot
 
 import numpy as np
 
@@ -14,7 +13,6 @@ from gametool.campaign_board_memory import CampaignBoardMemory, verified_retaine
 from gametool.campaign_formations import FormationLookup
 from gametool.campaign_recall import (
     CampaignBoardDetector,
-    CampaignBoardGrid,
     CampaignSlot,
     campaign_board_grid,
     recall_slot_reason,
@@ -102,13 +100,10 @@ def plan_swaps(
 def plan_empty_moves(
     current: dict[tuple[int, int], str],
     targets: dict[str, tuple[int, int]],
-    *,
-    grid: CampaignBoardGrid | None = None,
 ) -> tuple[CampaignSwap, ...]:
     """Plan a complete rearrangement using only empty destination cells."""
     if len(set(current.values())) != len(current) or set(current.values()) != set(targets):
         raise ValueError("Campaign board and formation must contain the same unique families")
-    grid = grid or CampaignBoardGrid(False)
     state = dict(current)
     by_name = {name: position for position, name in state.items()}
     moves: list[CampaignSwap] = []
@@ -132,37 +127,7 @@ def plan_empty_moves(
             if position not in state and position not in targets.values()
         )
         move(state[targets[misplaced[0]]], buffer)
-    safe: list[CampaignSwap] = []
-    state = dict(current)
-    for step in moves:
-        source = grid.center(*step.source)
-        target = grid.center(*step.target)
-        if hypot(source.x - target.x, source.y - target.y) < 110:
-            empty = (
-                (row, column)
-                for row in range(1, 6)
-                for column in range(1, 6)
-                if (row, column) not in state and (row, column) != step.target
-            )
-            buffer = max(
-                empty,
-                key=lambda position: min(
-                    hypot(source.x - grid.center(*position).x, source.y - grid.center(*position).y),
-                    hypot(target.x - grid.center(*position).x, target.y - grid.center(*position).y),
-                ),
-            )
-            middle = grid.center(*buffer)
-            if min(
-                hypot(source.x - middle.x, source.y - middle.y),
-                hypot(target.x - middle.x, target.y - middle.y),
-            ) < 110:
-                raise ValueError("No safe campaign drag route through an empty cell")
-            safe.append(CampaignSwap(step.name, step.source, buffer, None))
-            safe.append(CampaignSwap(step.name, buffer, step.target, None))
-        else:
-            safe.append(step)
-        state[step.target] = state.pop(step.source)
-    return tuple(safe)
+    return tuple(moves)
 
 
 def _board_map(
@@ -215,12 +180,14 @@ def arrange_formation(
         placement.tatari.family.casefold(): placement.tatari for placement in lookup.positions
     }
     recommended = set(targets)
+    preferred_names = {placement.tatari.name.casefold() for placement in lookup.positions}
     if hasattr(board, "templates"):
         current = assign_families(
             frame.image,
             board,
             recommended,
             anchors=verified_retained_positions(frame.image, prior_board, recommended),
+            preferred_names=preferred_names,
         )
         for _ in range(2):
             if current is not None:
@@ -235,6 +202,7 @@ def arrange_formation(
                 board,
                 recommended,
                 anchors=verified_retained_positions(frame.image, prior_board, recommended),
+                preferred_names=preferred_names,
             )
     else:
         current = _board_map(board.rank_slots(frame.image, recommended), recommended)
@@ -253,9 +221,7 @@ def arrange_formation(
     deadline = time.monotonic() + max_duration_s
     calibrated = False
     for _ in range(max_batches):
-        batch = plan_empty_moves(
-            current, targets, grid=campaign_board_grid(current_frame.image)
-        )[:7 if calibrated else 1]
+        batch = plan_empty_moves(current, targets)[:7 if calibrated else 1]
         if not batch:
             return ArrangementOutcome(current_frame, tuple(planned), tuple(sent), True, "complete")
         if len(sent) + len(batch) > max_drags:
@@ -299,6 +265,7 @@ def arrange_formation(
                             CampaignBoardMemory("", before_batch, before_frame.image),
                             recommended,
                         ),
+                        preferred_names=preferred_names,
                     )
                     if hasattr(board, "templates")
                     else _board_map(board.rank_slots(current_frame.image, recommended), recommended)

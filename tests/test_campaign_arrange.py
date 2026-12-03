@@ -1,7 +1,6 @@
 from collections import deque
 from dataclasses import replace
 from itertools import permutations
-from math import hypot
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +15,7 @@ from gametool.campaign_formations import (
     CampaignFormation,
     FormationLookup,
 )
-from gametool.campaign_recall import CampaignBoardGrid, CampaignSlot, DeployedTatari
+from gametool.campaign_recall import CampaignSlot, DeployedTatari
 from gametool.campaign_runtime import CampaignRuntime
 from gametool.core import Frame, Point, Rect
 from gametool.tatari_assets import TatariCatalog
@@ -102,24 +101,15 @@ def test_campaign_empty_planner_never_drops_on_an_occupied_cell():
     assert all(state[position] == name for name, position in targets.items())
 
 
-def test_campaign_empty_planner_routes_short_compact_drag_through_buffer():
+def test_campaign_empty_planner_drags_directly_to_nearby_empty_target():
     moves = plan_empty_moves(
         {(1, 4): "punchimp"},
         {"punchimp": (2, 2)},
-        grid=CampaignBoardGrid(True),
     )
 
-    assert len(moves) == 2
+    assert len(moves) == 1
     assert moves[0].source == (1, 4)
-    assert moves[-1].target == (2, 2)
-    assert all(
-        hypot(
-            CampaignBoardGrid(True).center(*move.source).x - CampaignBoardGrid(True).center(*move.target).x,
-            CampaignBoardGrid(True).center(*move.source).y - CampaignBoardGrid(True).center(*move.target).y,
-        )
-        >= 110
-        for move in moves
-    )
+    assert moves[0].target == (2, 2)
 
 
 def test_campaign_predicted_batch_is_valid_without_intermediate_captures():

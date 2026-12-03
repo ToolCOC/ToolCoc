@@ -91,3 +91,22 @@ def test_campaign_board_assignment_reads_intermediate_board_at_stage_35_61():
     ]
     assert suppress_recall_for_complete_board(image, runtime.board, families, 15, candidates) == ()
     assert suppress_recall_for_complete_board(image, runtime.board, families, 14, candidates) == candidates
+
+
+def test_campaign_board_assignment_prefers_formation_variants_after_battle():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-71_top_title.png"))
+    assert image is not None
+    lookup = runtime.formation("35-70")
+    expected = {
+        (placement.row, placement.column): placement.tatari.family.casefold()
+        for placement in lookup.positions
+    }
+
+    assert assign_families(
+        image,
+        runtime.board,
+        set(expected.values()),
+        preferred_names={placement.tatari.name.casefold() for placement in lookup.positions},
+    ) == expected
