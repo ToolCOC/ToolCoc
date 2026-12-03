@@ -244,6 +244,43 @@ def test_campaign_arrangement_verifies_stage_35_61_intermediate_board_without_dr
     assert not outcome.planned
 
 
+def test_campaign_arrangement_verifies_stage_35_71_after_direct_drag(monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_35_71_before_drag.png"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_35_71_after_drag.png"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    names = (
+        (None, None, None, None, None),
+        (None, None, "Voltmare", "Blitzmane", "Voltverine"),
+        (None, "Clangnaga", "Zapantler", "Cheerspring", "Zapup"),
+        ("Silversear", "Charflutter", "Hyphoria", "Frostique", "Sonarbat"),
+        ("Azurion", "Waveflutter", "Tideon", None, None),
+    )
+    lookup = FormationLookup(
+        CampaignFormation(
+            35, (71,), "Lv.768", "test",
+            tuple(tuple(runtime.catalog.find_name(name)[0] if name else None for name in row)
+                  for row in names),
+        ),
+        "test", (),
+    )
+    drags = []
+    monkeypatch.setattr(campaign_arrange.time, "sleep", lambda _: None)
+    outcome = campaign_arrange.arrange_formation(
+        Frame(before, 0, 1), lookup,
+        SimpleNamespace(latest=lambda: Frame(after, 1, 2)),
+        SimpleNamespace(swipe=lambda start, end, duration: drags.append((start, end, duration))),
+        runtime.board, lambda image: 15,
+    )
+
+    assert outcome.reason == "complete"
+    assert outcome.verified
+    assert [(swap.source, swap.target) for swap in outcome.sent] == [((1, 3), (4, 5))]
+    assert len(drags) == 1
+    assert drags[0][2] == 900
+
+
 def test_campaign_battle_waits_for_deployment_bar_to_disappear(monkeypatch):
     bar = np.ones((960, 540, 3), np.uint8)
     battle = np.zeros((960, 540, 3), np.uint8)

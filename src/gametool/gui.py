@@ -2243,7 +2243,7 @@ class GameToolWindow:
                         )
                         self.append_log(
                             "Thu hồi",
-                            f"{', '.join(event['recalled']) or 'Không có mục đủ chắc chắn'} · "
+                            f"{', '.join(event['recalled']) or 'Không cần thu hồi'} · "
                             f"{before} → {after} · {'đã xác nhận' if event['verified'] else 'chưa xác nhận'}",
                             module="campaign",
                         )

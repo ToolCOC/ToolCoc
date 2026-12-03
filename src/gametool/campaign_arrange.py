@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from gametool.campaign_board_assignment import assign_families
+from gametool.campaign_board_assignment import assign_families, verified_recommended_inventory
 from gametool.campaign_board_memory import CampaignBoardMemory, verified_retained_positions
 from gametool.campaign_formations import FormationLookup
 from gametool.campaign_recall import (
@@ -238,7 +238,7 @@ def arrange_formation(
                     current_frame, tuple(planned), tuple(sent), False, "screen_unavailable"
                 )
             grid = campaign_board_grid(current_frame.image)
-            controller.swipe(grid.center(*swap.source), grid.center(*swap.target), 1200)
+            controller.swipe(grid.center(*swap.source), grid.center(*swap.target), 900)
             sent.append(swap)
             time.sleep(0.2)
         time.sleep(1)
@@ -255,21 +255,28 @@ def arrange_formation(
                 )
             observed_count = read_count(captured.image)
             if observed_count == len(targets):
-                current = (
-                    assign_families(
+                if hasattr(board, "templates"):
+                    current = verified_recommended_inventory(
                         current_frame.image,
                         board,
                         recommended,
-                        anchors=verified_retained_positions(
-                            current_frame.image,
-                            CampaignBoardMemory("", before_batch, before_frame.image),
-                            recommended,
-                        ),
-                        preferred_names=preferred_names,
+                        preferred_names,
+                        observed_count,
                     )
-                    if hasattr(board, "templates")
-                    else _board_map(board.rank_slots(current_frame.image, recommended), recommended)
-                )
+                    if current is None:
+                        current = assign_families(
+                            current_frame.image,
+                            board,
+                            recommended,
+                            anchors=verified_retained_positions(
+                                current_frame.image,
+                                CampaignBoardMemory("", before_batch, before_frame.image),
+                                recommended,
+                            ),
+                            preferred_names=preferred_names,
+                        )
+                else:
+                    current = _board_map(board.rank_slots(current_frame.image, recommended), recommended)
                 if current is not None:
                     break
             time.sleep(0.4)
