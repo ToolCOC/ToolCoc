@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+from gametool.campaign_selection import CampaignFormationSelection
 from gametool.core import Frame
 from gametool.cozy_farm import load_last_utc_slot
 from gametool.desktop import DesktopControl, DesktopSettings, load_settings
@@ -452,6 +453,32 @@ def test_campaign_images_and_log_are_visible_together(tmp_path: Path, monkeypatc
         del window
         root.destroy()
         gc.collect()
+
+
+@pytest.mark.parametrize(
+    ("manual", "expected"),
+    [
+        (False, "Bấm Tùy chỉnh để chọn Tatari cho từng ô."),
+        (True, "Bấm Start để đọc mã màn và nạp đội hình, sau đó chọn ô này."),
+    ],
+)
+def test_campaign_cell_explains_why_selection_is_unavailable_before_stage_load(
+    monkeypatch, manual, expected
+):
+    messages = []
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.showinfo",
+        lambda title, message, parent: messages.append((title, message)),
+    )
+    window = GameToolWindow.__new__(GameToolWindow)
+    window._campaign_editor = CampaignFormationSelection()
+    window._campaign_editor.manual_enabled = manual
+    window.worker = None
+    window.root = object()
+
+    window._choose_campaign_cell(0, 0)
+
+    assert messages == [("Chưa có đội hình", expected)]
 
 
 def test_cozy_worker_rejects_nonstandard_frame_before_creating_runner(tmp_path: Path, monkeypatch):

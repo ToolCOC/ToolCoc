@@ -124,12 +124,14 @@ def test_campaign_wait_handles_unlock_reward_then_starts_next_battle(monkeypatch
     reward = cv2.imread(str(root / "tests/fixtures/campaign_unlock_reward.png"))
     chapter = cv2.imread(str(root / "tests/fixtures/campaign_unlock_map.png"))
     deployment = cv2.imread(str(root / "tests/fixtures/campaign_deployed_15.png"))
-    frames = iter((
-        Frame(reward, 1, 2),
-        Frame(unlock, 2, 3),
-        Frame(chapter, 3, 4),
-        Frame(deployment, 4, 5),
-    ))
+    frames = iter(
+        (
+            Frame(reward, 1, 2),
+            Frame(unlock, 2, 3),
+            Frame(chapter, 3, 4),
+            Frame(deployment, 4, 5),
+        )
+    )
     actions: list[tuple[str, object]] = []
     monkeypatch.setattr(cli.time, "sleep", lambda seconds: actions.append(("sleep", seconds)))
 
@@ -191,9 +193,7 @@ def test_campaign_cli_arranges_only_after_complete_roster(tmp_path, monkeypatch,
         stop=lambda: None,
     )
     runtime = SimpleNamespace(
-        home=SimpleNamespace(
-            detect=lambda image: True, deployment_bar_visible=lambda image: True
-        ),
+        home=SimpleNamespace(detect=lambda image: True, deployment_bar_visible=lambda image: True),
         boss=SimpleNamespace(detect=lambda image: None),
         continue_button=SimpleNamespace(detect=lambda image: None),
         unlock=SimpleNamespace(
@@ -318,6 +318,15 @@ def test_campaign_stage_reader_decodes_new_stage_without_full_stage_sample():
     assert reader.read(covered) is None
 
 
+def test_campaign_stage_reader_decodes_title_at_top_of_deployment_screen():
+    root = Path(__file__).resolve().parents[1]
+    reader = CampaignStageReader(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_top_title.png"))
+    assert image is not None
+
+    assert reader.read(image) == (35, 61)
+
+
 def test_campaign_stage_reader_reads_stage_during_battle():
     root = Path(__file__).resolve().parents[1]
     reader = CampaignStageReader(root / "assets")
@@ -375,6 +384,35 @@ def test_formation_resolver_uses_bundle_before_live_source():
     assert lookup.formation is not None
     assert lookup.provider == "BundledFormationProvider"
     assert lookup.errors == ()
+
+
+@pytest.mark.parametrize(
+    ("chapter", "stage", "stages"),
+    [(35, 61, (60, 61, 62, 63, 64)), (35, 63, (60, 61, 62, 63, 64)), (36, 7, (5, 6, 7))],
+)
+def test_unbundled_campaign_stages_use_live_formation_source(
+    chapter: int, stage: int, stages: tuple[int, ...]
+):
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    cells = ['<div class="cell"></div>' for _ in range(25)]
+    cells[5] = '<div class="cell occupied"><img src="/sprites/blitzmane.png"></div>'
+    cells[24] = '<div class="cell occupied"><img src="/sprites/silversear.png"></div>'
+    html = (
+        f'<article class="stage" id="stage-{chapter}-{stages[0]}" data-chapter="{chapter}" '
+        f'data-stages="{",".join(map(str, stages))}"><h2><span class="level">Lv.768</span></h2>'
+        '<div class="board">' + "".join(cells) + "</div></article>"
+    )
+    lookup = CampaignFormationResolver(
+        BundledFormationProvider(assets),
+        CritterFormationsProvider(assets, fetch_page=lambda chapter: html),
+    ).resolve(chapter, stage)
+
+    assert lookup.provider == "CritterFormationsProvider"
+    assert lookup.formation is not None
+    assert lookup.formation.chapter == chapter
+    assert lookup.formation.stages == stages
+    assert lookup.formation.board[1][0].name == "Blitzmane"
+    assert lookup.formation.board[4][4].name == "Silversear"
 
 
 def test_campaign_positions_api_returns_1_based_row_and_column():

@@ -56,9 +56,7 @@ class CampaignBossEntryDetector:
         reference = cv2.imread(str(reference_path))
         if reference is None:
             raise FileNotFoundError(reference_path)
-        self.button = TemplateMatcher(
-            reference, (0.97, 1.0, 1.03), 0.8, roi=Rect(0, 780, 540, 125)
-        )
+        self.button = TemplateMatcher(reference, (0.97, 1.0, 1.03), 0.8, roi=Rect(0, 780, 540, 125))
 
     def detect(self, image: np.ndarray) -> Point | None:
         if image.shape[:2] != (960, 540):
@@ -114,14 +112,16 @@ class CampaignUnlockDetector:
 
     def __init__(self, campaign_assets: Path):
         self.unlock = TemplateMatcher.from_file(
-            campaign_assets / "unlock_button.png", (0.97, 1.0, 1.03), 0.8,
+            campaign_assets / "unlock_button.png",
+            (0.97, 1.0, 1.03),
+            0.8,
             roi=Rect(300, 500, 220, 130),
         )
-        self.close = make_close_button_detector(
-            campaign_assets.parent, Rect(205, 810, 130, 140)
-        )
+        self.close = make_close_button_detector(campaign_assets.parent, Rect(205, 810, 130, 140))
         self.battle = TemplateMatcher.from_file(
-            campaign_assets / "unlock_battle.png", (0.97, 1.0, 1.03), 0.8,
+            campaign_assets / "unlock_battle.png",
+            (0.97, 1.0, 1.03),
+            0.8,
             roi=Rect(170, 790, 220, 120),
         )
 
@@ -200,9 +200,24 @@ class CampaignStageReader:
         return self._read_digits(image)
 
     def _read_digits(self, image: np.ndarray) -> tuple[int, int] | None:
-        if any(not samples or any(value is None for value in samples) for samples in self.digits.values()):
+        if any(
+            not samples or any(value is None for value in samples)
+            for samples in self.digits.values()
+        ):
             return None
-        binary = cv2.inRange(image[60:100, 190:300], (190, 190, 190), (255, 255, 255))
+        for crop, dash_area, minimum_score, minimum_gap in (
+            (image[60:100, 190:300], 8, 0.77, 0.08),
+            (image[10:50, 175:280], 5, 0.75, 0.06),
+        ):
+            stage = self._decode_digits(crop, dash_area, minimum_score, minimum_gap)
+            if stage is not None:
+                return stage
+        return None
+
+    def _decode_digits(
+        self, crop: np.ndarray, dash_area: int, minimum_score: float, minimum_gap: float
+    ) -> tuple[int, int] | None:
+        binary = cv2.inRange(crop, (190, 190, 190), (255, 255, 255))
         _, _, components, _ = cv2.connectedComponentsWithStats(binary)
         glyphs = sorted(
             (int(x), int(y), int(width), int(height))
@@ -212,7 +227,7 @@ class CampaignStageReader:
         dashes = [
             int(x + width / 2)
             for x, y, width, height, area in components[1:]
-            if area >= 8 and width >= 4 and height <= 3
+            if area >= dash_area and width >= 4 and height <= 3
         ]
         if len(glyphs) not in (4, 5) or len(dashes) != 1:
             return None
@@ -231,7 +246,7 @@ class CampaignStageReader:
                 )
                 for digit, templates in self.digits.items()
             )
-            if scores[-1][0] < 0.77 or scores[-1][0] - scores[-2][0] < 0.08:
+            if scores[-1][0] < minimum_score or scores[-1][0] - scores[-2][0] < minimum_gap:
                 return None
             values.append(scores[-1][1])
         return int("".join(values[:before_dash])), int("".join(values[before_dash:]))

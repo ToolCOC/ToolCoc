@@ -841,13 +841,30 @@ class GameToolWindow:
         self._render_campaign_board()
 
     def _choose_campaign_cell(self, row: int, column: int) -> None:
-        if not self._campaign_editor.manual_enabled or self._campaign_editor.stage is None:
+        if not self._campaign_editor.manual_enabled:
+            messagebox.showinfo(
+                "Chưa có đội hình",
+                "Bấm Tùy chỉnh để chọn Tatari cho từng ô.",
+                parent=self.root,
+            )
+            return
+        if self._campaign_editor.stage is None:
+            messagebox.showinfo(
+                "Chưa có đội hình",
+                "Bấm Start để đọc mã màn và nạp đội hình, sau đó chọn ô này.",
+                parent=self.root,
+            )
             return
         if (
             self.worker is not None
             and self.worker.is_alive()
             and not self._campaign_waiting_for_edit
         ):
+            messagebox.showinfo(
+                "Đội hình đang chạy",
+                "Bấm Stop và chờ tool dừng trước khi chỉnh đội hình.",
+                parent=self.root,
+            )
             return
         if self._campaign_catalog is None:
             self._campaign_catalog = TatariCatalog(resource_root() / "assets")
