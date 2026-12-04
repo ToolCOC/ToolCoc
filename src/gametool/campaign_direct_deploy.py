@@ -227,6 +227,7 @@ def deploy_formation_direct(
             if not cards:
                 raise RuntimeError("Campaign roster is unrecognized")
             placed = False
+            rescan = False
             for point in cards:
                 if _card_is_deployed(current.image, point):
                     continue
@@ -253,6 +254,25 @@ def deploy_formation_direct(
                 seen_alternates.setdefault(family, set()).add(f"{card.name} T{card.tier}")
                 if should_stop():
                     raise InterruptedError("Campaign deployment stopped")
+                fresh = source.latest()
+                if fresh is not None:
+                    fresh_portrait = cv2.resize(
+                        fresh.image[point.y - 25 : point.y + 25, point.x - 25 : point.x + 25],
+                        (16, 16),
+                        interpolation=cv2.INTER_AREA,
+                    )
+                    if (
+                        not any(
+                            abs(visible.x - point.x) <= 3 and visible.y == point.y
+                            for visible in _visible_cards(fresh.image)
+                        )
+                        or float(np.mean(cv2.absdiff(portrait, fresh_portrait))) >= 12
+                    ):
+                        current = fresh
+                        seen_cards.clear()
+                        rescan = True
+                        break
+                    current = fresh
                 on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
                 card_frame = current
                 accepted = False
@@ -328,7 +348,7 @@ def deploy_formation_direct(
                 wanted.pop(family)
                 placed = True
                 break
-            if placed:
+            if placed or rescan:
                 continue
             start, end = (
                 (Point(470, 650), Point(90, 650))

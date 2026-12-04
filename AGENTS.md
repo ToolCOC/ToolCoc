@@ -20,3 +20,7 @@ rtk bun run typecheck
 ```
 
 Chỉ báo "done" khi mọi lệnh trả về mã 0. Nếu môi trường không chạy được một lệnh, nêu rõ lệnh và lý do; không được báo kiểm tra đã pass. GitHub Actions build không chạy hoặc cài các gói chỉ phục vụ kiểm thử.
+
+## Debug bằng log khung hình
+
+Khi điều tra lỗi từ chuỗi ảnh, xác định thao tác và thời điểm lỗi từ event trước. Chỉ mở các khung ngay trước, trong và sau thao tác đó nếu chúng giúp phân biệt nguyên nhân. Chỉ mở rộng khoảng xem khi bằng chứng còn thiếu; không mặc định quét hoặc chạy nhận dạng trên toàn bộ khung hình. Nêu rõ những khung đã dùng để kết luận.

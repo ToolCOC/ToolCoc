@@ -2,6 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 from gametool.campaign_formations import (
@@ -478,6 +479,41 @@ def test_direct_deploy_rechecks_last_roster_page_before_reporting_missing(monkey
     assert calls == [Point(276, 645)] * 3
 
 
+def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch):
+    from gametool import campaign_direct_deploy
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    shifted = frame.image.copy()
+    shifted[595:795, 10:470] = np.roll(frame.image[595:795, 10:470], 24, axis=1)
+    wanted = lookup.positions[0].tatari
+    identified = False
+
+    def identify(image, point, board, element, card_cache):
+        nonlocal identified
+        identified = True
+        return wanted
+
+    original_latest = source.latest
+
+    def latest():
+        return Frame(shifted, 0.0, 3) if identified else original_latest()
+
+    source.latest = latest
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_visible_cards",
+        lambda image: (Point(300, 645),) if image is shifted else (Point(276, 645),),
+    )
+    monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", identify)
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert [action[1] for action in actions if action[0] == "drag"] == [Point(300, 645)]
+
+
 def test_direct_deploy_confirms_count_before_dragging_next_card():
     from gametool.campaign_direct_deploy import deploy_formation_direct
     from gametool.campaign_runtime import CampaignRuntime
@@ -564,7 +600,8 @@ def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
     first_page = frame.image.copy()
     last_page = first_page.copy()
     last_page[610:680, 240:310] = 200
-    source.latest = lambda: Frame(last_page, 0.0, 2)
+    visible_image = [last_page]
+    source.latest = lambda: Frame(visible_image[0], 0.0, 2)
     monkeypatch.setattr(campaign_direct_deploy, "_wait_for_roster", lambda _source, current: current)
     monkeypatch.setattr(
         campaign_direct_deploy, "_visible_cards", lambda _image: (Point(276, 645),)
@@ -583,11 +620,12 @@ def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
             (Frame(first_page, 0.0, 5), True),
         )
     )
-    monkeypatch.setattr(
-        campaign_direct_deploy,
-        "_scroll_roster",
-        lambda source, frame, controller, start, end: next(scrolls),
-    )
+    def scroll(source, frame, controller, start, end):
+        result = next(scrolls)
+        visible_image[0] = result[0].image
+        return result
+
+    monkeypatch.setattr(campaign_direct_deploy, "_scroll_roster", scroll)
 
     outcome = campaign_direct_deploy.deploy_formation_direct(
         frame, lookup, source, controller, board, reader
