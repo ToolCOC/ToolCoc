@@ -4,6 +4,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 
 from gametool.campaign_card_cache import CampaignCardCache
 from gametool.core import Point
@@ -104,13 +105,18 @@ def test_campaign_card_cache_reidentifies_sharpup_after_catalog_update(tmp_path:
     assert (detected.family, detected.tier) == ("Sharpup", 1)
 
 
-def test_campaign_card_cache_discards_labels_from_previous_recognizer(tmp_path: Path):
+@pytest.mark.parametrize("previous_version", (None, b"recognition-v2"))
+def test_campaign_card_cache_discards_labels_from_previous_recognizer(
+    tmp_path: Path, previous_version: bytes | None
+):
     root = Path(__file__).resolve().parents[1]
     assets = root / "assets"
     image = cv2.imread(str(root / "tests/campaign_captures/roster_lightning_production_31_66.png"))
     assert image is not None
     point = Point(233, 745)
     catalog_hash = hashlib.sha256()
+    if previous_version is not None:
+        catalog_hash.update(previous_version)
     catalog = assets / "tatari"
     for path in sorted(catalog.rglob("*")):
         if path.is_file() and path.suffix.lower() in (".json", ".png"):

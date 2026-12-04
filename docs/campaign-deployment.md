@@ -1,0 +1,35 @@
+# Nhận diện và kiểm tra triển khai Chiến dịch
+
+## Quy tắc chọn thẻ
+
+Đội hình mẫu xác định **family** và ô (hàng, cột). Chọn một Tatari có cùng family trong túi;
+tier và tên tiến hóa cụ thể không cần trùng mẫu. Ví dụ Armorjaw T3 và Maskfry T1 đều thuộc
+family Maskfry. Một thẻ của family Snowcub, như Polarpaw, không được dùng thay cho family đó.
+
+Chỉ chấp nhận nhãn thẻ khi hình ảnh có đủ bằng chứng. Phép so khớp phần dưới sprite là đường
+dự phòng cho thẻ bị che mặt; kết quả này phải cùng family với phép so khớp toàn chân dung.
+Nếu hai phép so không đồng ý, bỏ qua thẻ và tiếp tục tìm thay vì đoán family. Khi thay đổi quy
+tắc nhận diện, đổi phiên bản cache để loại nhãn đã học từ bộ nhận diện cũ.
+
+## Quy tắc xác nhận kéo
+
+Sau mỗi lượt kéo, số **Đã triển khai** phải tăng đúng một **và** ô mới xuất hiện trên bàn 5 × 5
+phải trùng ô mẫu. Chỉ số lượng tăng chưa chứng minh Tatari đã vào đúng ô. Nếu ảnh chưa cho phép
+xác định ô, lấy thêm một khung hình để xác nhận; nếu vẫn không xác định được, dừng và ghi lỗi
+`slot unverified`. Nếu ô quan sát được khác ô mẫu, dừng với lỗi `wrong slot`, lưu ô mong đợi,
+ô quan sát được, số lượng và các lần kéo. Không đánh dấu thẻ đã triển khai hoặc ghi cache khi
+chưa xác nhận. Khi đã có một Tatari mà huy hiệu chưa đủ rõ để phân loại camera, dùng tọa độ
+lưới trung gian thay vì mặc định lưới phóng to.
+
+## Sự cố 32-55 ngày 2026-12-04
+
+Ở các khung hình `tests/fixtures/campaign_32-55_before_wrong_slot.jpg` và
+`tests/fixtures/campaign_32-55_after_wrong_slot.jpg`, thẻ Polarpaw (family Snowcub) bị nhận
+nhầm là Maskfry do phần dưới sprite cho điểm cao giả. Tool kéo thẻ này cho ô mẫu Armorjaw
+(3, 1), nhưng Tatari xuất hiện ở (2, 1). Bộ đếm tăng từ 1/15 lên 2/15 nên phiên bản cũ đã
+coi lượt kéo thành công. Lượt sau muốn đặt Clawzor ở (2, 1) và gặp ô đã bị chiếm.
+
+Bài kiểm tra hồi quy dùng đúng cặp khung hình này để chặn nhầm family và xác nhận ô mới là
+(2, 1), cùng bài kiểm tra riêng cho trường hợp bộ đếm tăng nhưng ô mới sai hoặc không rõ.
+Chạy `bun run test`, `bun run lint`, và `bun run typecheck` trước khi phát hành thay đổi
+nhận diện hay kéo đội hình.

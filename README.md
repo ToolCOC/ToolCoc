@@ -114,9 +114,11 @@ bấm ô cần đổi, tìm Tatari theo tên hoặc hệ, chọn Tatari rồi b�
 Nút **Dùng đề xuất** chuyển lại đội hình mặc định. Chỉnh sửa được giữ cho cùng mã màn
 trong phiên chạy hiện tại; sang màn khác sẽ nạp đội hình của màn mới.
 Lần đầu vào màn xếp đội, tool bấm **Thu hồi tất cả**, lọc túi theo hệ rồi kéo đúng family Tatari
-đến ô của đội hình đề xuất. Tool không quét toàn bộ bàn cờ; sau khi kéo hết mới đọc tổng số
-đã triển khai. Cache thẻ được nạp khi worker bắt đầu và cập nhật ngay sau khi nhận diện;
-tiến hóa hoặc đổi sao làm ảnh thẻ đổi sẽ khiến cache miss và nhận diện lại.
+đến ô của đội hình đề xuất. Mọi tier trong cùng family đều dùng được. Sau mỗi lượt kéo,
+tool kiểm tra cả số lượng đã triển khai lẫn ô vừa có Tatari; nếu ô khác mẫu hoặc không thể
+xác nhận ô mới, tool dừng lượt triển khai và ghi chẩn đoán. Cache thẻ được nạp khi worker
+bắt đầu và cập nhật sau khi kéo được xác nhận; tiến hóa hoặc đổi sao làm ảnh thẻ đổi sẽ
+khiến cache miss và nhận diện lại. Xem [quy tắc nhận diện và kiểm tra ô kéo](docs/campaign-deployment.md).
 
 Sau khi vào **Tự Động Chiến Đấu**, tool giữ chu kỳ kiểm tra hiện tại và không xếp lại
 giữa các màn. Chỉ sau khi thua, nếu đội hình đề xuất khác đội hình đã đặt, tool mới thu hồi

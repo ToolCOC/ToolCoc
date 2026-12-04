@@ -256,7 +256,12 @@ def _identify_roster_card(
     lower_best, lower_second = (
         sorted(lower_ranked.values(), reverse=True, key=lambda item: item[0]) + [(0.0, None)]
     )[:2]
-    if lower_best[0] >= 0.52 and lower_best[0] - lower_second[0] >= 0.018:
+    if (
+        lower_best[0] >= 0.52
+        and lower_best[0] - lower_second[0] >= 0.018
+        and lower_best[1] is not None
+        and lower_best[1].family == best[1].family
+    ):
         return lower_best[1]
     return None
 

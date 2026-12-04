@@ -13,6 +13,7 @@ from gametool.campaign_card_cache import CampaignCardCache
 from gametool.campaign_deploy import (
     _card_is_deployed,
     _identify_roster_card,
+    _new_slot,
     _scroll_roster,
     _visible_cards,
     _wait_for_roster,
@@ -287,6 +288,8 @@ def deploy_formation_direct(
                 for drag_number in range(3):
                     before = current
                     grid = campaign_board_grid(before.image) if count else CampaignBoardGrid(False)
+                    if count and not grid.compact and not grid.intermediate:
+                        grid = CampaignBoardGrid(False, True)
                     destination = grid.center(placement.row, placement.column)
                     if not count or grid.compact:
                         # The empty board has no badges, and early frames can lag a camera resize.
@@ -327,6 +330,36 @@ def deploy_formation_direct(
                         )
                     )
                     if accepted:
+                        target_slot = (placement.row, placement.column)
+                        observed_slot = _new_slot(before.image, current.image, board)
+                        if observed_slot != target_slot:
+                            time.sleep(ROSTER_STABILITY_INTERVAL_S)
+                            confirmation = source.latest()
+                            if confirmation is not None:
+                                confirmed_slot = _new_slot(before.image, confirmation.image, board)
+                                if (
+                                    confirmed_slot == target_slot
+                                    and count_reader.read(confirmation.image) == count + 1
+                                ):
+                                    current = confirmation
+                                    break
+                                current = confirmation
+                                observed_slot = confirmed_slot or observed_slot
+                            raise DirectDeploymentError(
+                                (
+                                    f"Campaign drag landed in wrong slot: {card.name}"
+                                    if observed_slot is not None
+                                    else f"Campaign drag slot unverified: {card.name}"
+                                ),
+                                current,
+                                {
+                                    "expected_slot": [placement.row, placement.column],
+                                    "observed_slot": list(observed_slot) if observed_slot else None,
+                                    "expected_count": count + 1,
+                                    "observed_count": count_reader.read(current.image),
+                                    "attempts": _diagnose_drags(drag_attempts, count_reader),
+                                },
+                            )
                         break
                     if _card_is_deployed(current.image, point):
                         break

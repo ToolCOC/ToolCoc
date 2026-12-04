@@ -166,6 +166,44 @@ def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
     assert outcome.deployed == ("Pandaroot",)
 
 
+def test_stage_32_55_regression_rejects_wrong_family_and_landing():
+    from gametool.campaign_deploy import _identify_roster_card, _new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_before_wrong_slot.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-55_after_wrong_slot.jpg"))
+    assert before is not None and after is not None
+
+    runtime = CampaignRuntime(root / "assets")
+    lookup = resolve_campaign_positions("32-55", root / "assets")
+    armorjaw = next(placement for placement in lookup.positions if placement.tatari.name == "Armorjaw")
+    selected = _identify_roster_card(before, Point(233, 645), runtime.board, "water", None)
+
+    assert selected is None or selected.family == "Snowcub"
+    assert armorjaw.tatari.family == "Maskfry"
+    assert (armorjaw.row, armorjaw.column) == (3, 1)
+    assert _new_slot(before, after, runtime.board) == (2, 1)
+
+
+def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_direct_deploy import DirectDeploymentError
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    monkeypatch.setattr(campaign_direct_deploy, "_new_slot", lambda _before, _after, _board: (2, 2))
+
+    with pytest.raises(DirectDeploymentError, match="wrong slot") as failure:
+        campaign_direct_deploy.deploy_formation_direct(
+            frame, lookup, source, controller, board, reader
+        )
+
+    assert count[0] == 1
+    assert failure.value.diagnostics["expected_slot"] == [3, 2]
+    assert failure.value.diagnostics["observed_slot"] == [2, 2]
+    assert len([action for action in actions if action[0] == "drag"]) == 1
+
+
 def test_direct_deploy_rejects_checked_card_without_new_board_unit():
     from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
 
@@ -254,18 +292,46 @@ def test_direct_deploy_uses_current_grid_after_first_card(monkeypatch):
     assert drags[1][2] == CampaignBoardGrid(False, True).center(1, 1)
 
 
+def test_direct_deploy_uses_intermediate_grid_when_single_badge_is_unrecognized(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_recall import CampaignBoardGrid
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "campaign_board_grid",
+        lambda _image: CampaignBoardGrid(False) if count[0] == 1 else CampaignBoardGrid(False, True),
+    )
+
+    campaign_direct_deploy.deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    drags = [action for action in actions if action[0] == "drag"]
+    assert len(drags) == 2
+    assert drags[1][2] == Point(160, 270)
+
+
 def test_direct_deploy_uses_safe_row_one_target_when_grid_looks_compact(monkeypatch):
     from gametool import campaign_direct_deploy
     from gametool.campaign_recall import CampaignBoardGrid
     from gametool.campaign_runtime import CampaignRuntime
 
-    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
     rows = [list(row) for row in lookup.formation.board]
     rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
     lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
     monkeypatch.setattr(
         campaign_direct_deploy, "campaign_board_grid", lambda _image: CampaignBoardGrid(True)
+    )
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_new_slot",
+        lambda _before, _after, _board: (3, 2) if count[0] == 1 else (1, 1),
     )
 
     campaign_direct_deploy.deploy_formation_direct(frame, lookup, source, controller, board, reader)
@@ -337,8 +403,8 @@ def test_direct_deploy_retries_only_the_missed_drag():
     ]
 
 
-def test_direct_deploy_retries_right_edge_cell_below_center():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+def test_direct_deploy_retries_right_edge_cell_below_center(monkeypatch):
+    from gametool import campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     rows = [list(row) for row in lookup.formation.board]
@@ -357,7 +423,10 @@ def test_direct_deploy_retries_right_edge_cell_below_center():
         original_drag(start, end, duration_ms)
 
     controller.drag = intermittent_drag
-    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+    monkeypatch.setattr(campaign_direct_deploy, "_new_slot", lambda _before, _after, _board: (3, 5))
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
 
     assert count[0] == 1
     assert outcome.deployed == ("Pandaroot",)
@@ -512,6 +581,7 @@ def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch
         lambda image: (Point(300, 645),) if image is shifted else (Point(276, 645),),
     )
     monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", identify)
+    monkeypatch.setattr(campaign_direct_deploy, "_new_slot", lambda _before, _after, _board: (3, 2))
 
     outcome = campaign_direct_deploy.deploy_formation_direct(
         frame, lookup, source, controller, board, reader
@@ -610,6 +680,7 @@ def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
     visible_image = [last_page]
     source.latest = lambda: Frame(visible_image[0], 0.0, 2)
     monkeypatch.setattr(campaign_direct_deploy, "_wait_for_roster", lambda _source, current: current)
+    monkeypatch.setattr(campaign_direct_deploy, "_new_slot", lambda _before, _after, _board: (3, 2))
     monkeypatch.setattr(
         campaign_direct_deploy, "_visible_cards", lambda _image: (Point(276, 645),)
     )
@@ -642,8 +713,8 @@ def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
     assert any(action[0] == "drag" and action[1] == Point(276, 645) for action in actions)
 
 
-def test_direct_deploy_uses_final_count_without_scanning_target_cell():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+def test_direct_deploy_rejects_count_increase_without_visible_new_slot():
+    from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
 
@@ -653,10 +724,12 @@ def test_direct_deploy_uses_final_count_without_scanning_target_cell():
 
     controller.drag = miss_target
 
-    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+    with pytest.raises(DirectDeploymentError, match="unverified") as failure:
+        deploy_formation_direct(frame, lookup, source, controller, board, reader)
 
     assert count[0] == 1
-    assert outcome.deployed == ("Pandaroot",)
+    assert failure.value.diagnostics["expected_slot"] == [3, 2]
+    assert failure.value.diagnostics["observed_slot"] is None
 
 
 def test_drag_diagnosis_marks_camera_transition_as_uncertain():
