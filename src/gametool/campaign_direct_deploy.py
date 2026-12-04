@@ -238,7 +238,6 @@ def deploy_formation_direct(
                 )
                 if any(float(np.mean(cv2.absdiff(portrait, seen))) < 8 for seen in seen_cards):
                     continue
-                seen_cards.append(portrait)
                 cached = (
                     card_cache.match(current.image, point, "available", group.element)
                     if card_cache is not None
@@ -247,6 +246,7 @@ def deploy_formation_direct(
                 card = _identify_roster_card(current.image, point, board, group.element, card_cache)
                 if card is None:
                     continue
+                seen_cards.append(portrait)
                 family = card.family.casefold()
                 if family not in wanted:
                     continue
@@ -330,6 +330,7 @@ def deploy_formation_direct(
                 if direction == 1:
                     break
                 direction = 1
+                seen_cards.clear()
         if wanted:
             missing = [
                 {

@@ -146,6 +146,9 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert detector.unlock_button(victory) is None
     assert detector.close_button(reward) is None
     assert detector.close_button(timeline_reward) is not None
+    without_banner = timeline_reward.copy()
+    without_banner[510:570, 105:300] = 0
+    assert detector.close_button(without_banner) is not None
     assert detector.close_button(unlock) is None
     assert detector.close_button(chapter) is None
     assert detector.close_button(chapter_with_close) is None

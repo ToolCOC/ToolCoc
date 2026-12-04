@@ -172,7 +172,10 @@ class CampaignUnlockDetector:
 
     def close_button(self, image: np.ndarray) -> Point | None:
         if self.reward_banner.match(image) is None:
-            return None
+            progress = cv2.cvtColor(image[570:880, 35:70], cv2.COLOR_BGR2HSV)
+            yellow = cv2.inRange(progress, (15, 100, 100), (40, 255, 255))
+            if cv2.countNonZero(yellow) < yellow.size * 0.6:
+                return None
         match = self.close.detect(Frame(image, 0, 0))
         if match is None:
             return None

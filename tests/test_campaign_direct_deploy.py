@@ -375,6 +375,39 @@ def test_direct_deploy_identifies_each_unchanged_roster_card_once(monkeypatch):
     assert len([action for action in actions if action[0] == "drag"]) == 2
 
 
+@pytest.mark.parametrize("first_match", ["unknown", "wrong_family"])
+def test_direct_deploy_rechecks_roster_card_after_reversing_scroll(monkeypatch, first_match):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+    wanted = lookup.positions[0].tatari
+    wrong = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets").catalog.find_name(
+        "Snapshade"
+    )[0]
+    identities = iter((None if first_match == "unknown" else wrong, wanted))
+    calls = []
+
+    def identify(image, point, board, element, card_cache):
+        calls.append(point)
+        return next(identities)
+
+    monkeypatch.setattr(campaign_direct_deploy, "_visible_cards", lambda image: (Point(276, 645),))
+    monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", identify)
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_scroll_roster",
+        lambda source, current, controller, start, end: (current, True),
+    )
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert calls == [Point(276, 645), Point(276, 645)]
+
+
 def test_direct_deploy_confirms_count_before_dragging_next_card():
     from gametool.campaign_direct_deploy import deploy_formation_direct
     from gametool.campaign_runtime import CampaignRuntime

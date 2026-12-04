@@ -1698,7 +1698,8 @@ class GameToolWindow:
                 boss_clicked_at: float | None = None
                 boss_click_attempts = 0
                 game_home_clicked = False
-                continue_clicked = False
+                continue_clicked_at: float | None = None
+                continue_attempts = 0
                 chapter_battle_clicked_at: float | None = None
                 chapter_battle_attempts = 0
                 battle_stage: str | None = None
@@ -1824,13 +1825,42 @@ class GameToolWindow:
                             transition_deadline = time.monotonic() + 60
                             continue
                         continue_point = runtime.continue_button.detect(frame.image)
-                        if continue_point is not None and not continue_clicked:
-                            controller.tap(continue_point)
-                            emit({"event": "campaign_continue"})
-                            continue_clicked = True
-                            transition_deadline = time.monotonic() + 60
-                        elif continue_point is None:
-                            continue_clicked = False
+                        if continue_point is None:
+                            if continue_clicked_at is not None:
+                                emit({
+                                    "event": "campaign_continue_confirmed",
+                                    "attempts": continue_attempts,
+                                })
+                            continue_clicked_at = None
+                            continue_attempts = 0
+                        elif continue_clicked_at is None or now - continue_clicked_at >= 2:
+                            use_adb = continue_attempts > 0 and fallback_input is not None
+                            if use_adb:
+                                assert fallback_source is not None
+                                assert fallback_input is not None
+                                started_fallback = not fallback_source.running
+                                if started_fallback:
+                                    fallback_source.start()
+                                try:
+                                    if fallback_source.latest() is None:
+                                        raise RuntimeError("ADB screenshot unavailable for campaign click")
+                                    fallback_input.tap(continue_point)
+                                finally:
+                                    if started_fallback:
+                                        fallback_source.stop()
+                            else:
+                                controller.tap(continue_point)
+                            if continue_clicked_at is None:
+                                transition_deadline = now + 60
+                            continue_clicked_at = now
+                            continue_attempts += 1
+                            emit({
+                                "event": "campaign_continue",
+                                "attempt": continue_attempts,
+                                "input": "adb" if use_adb else "window" if fast_capture else "adb",
+                            })
+                            self.campaign_control.stop_event.wait(0.5)
+                            continue
                         boss_point = runtime.boss.detect(frame.image)
                         if boss_point is None:
                             boss_clicked_at = None
@@ -1884,6 +1914,13 @@ class GameToolWindow:
                             next_wait_notice = now + 10
                         self.campaign_control.stop_event.wait(0.5)
                         continue
+                    if continue_clicked_at is not None:
+                        emit({
+                            "event": "campaign_continue_confirmed",
+                            "attempts": continue_attempts,
+                        })
+                        continue_clicked_at = None
+                        continue_attempts = 0
                     transition_deadline = None
                     boss_clicked_at = None
                     boss_click_attempts = 0
@@ -2259,7 +2296,11 @@ class GameToolWindow:
                             module="campaign",
                         )
                     case "campaign_continue":
-                        self.campaign_status_var.set("Đã bấm Tiếp Tục; đang chờ màn kế tiếp")
+                        self.campaign_status_var.set(
+                            f"Đang bấm Tiếp Tục · lần {event['attempt']}; chờ màn chuyển"
+                        )
+                    case "campaign_continue_confirmed":
+                        self.campaign_status_var.set("Đã qua màn chiến thắng; đang chờ màn kế tiếp")
                     case "campaign_retry":
                         if event["reason"] == "retry":
                             self.campaign_status_var.set(
