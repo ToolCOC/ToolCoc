@@ -10,6 +10,7 @@ export function pyinstallerArgs(root: string, adb: string): string[] {
     "--noconfirm", "--clean", "--onefile", "--windowed",
     "--name", "GameTool", "--paths", "src", "--collect-all", "cv2",
     "--collect-all", "windows_capture",
+    "--collect-data", "certifi",
     "--copy-metadata", "gametool",
     "--icon", join(root, "assets", "logo.ico"),
     "--add-data", `${join(root, "assets")};assets`,

@@ -2,7 +2,9 @@ import base64
 import hashlib
 import io
 import json
+import ssl
 import threading
+import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -232,3 +234,43 @@ def test_https_download_identifies_gametool_to_r2(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr("gametool.updater.http.urllib.request.urlopen", open_request)
     with _open_https("https://example.com/file", 8) as response:
         assert response.read() == b"ok"
+
+
+def test_https_retries_certificate_failure_with_bundled_ca(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Response(io.BytesIO):
+        url = "https://example.com/file"
+
+    contexts: list[ssl.SSLContext] = []
+
+    def open_request(_request: object, **kwargs: object) -> Response:
+        context = kwargs["context"]
+        assert isinstance(context, ssl.SSLContext)
+        contexts.append(context)
+        if len(contexts) == 1:
+            raise urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
+        return Response(b"ok")
+
+    monkeypatch.setattr("gametool.updater.http.urllib.request.urlopen", open_request)
+    with _open_https("https://example.com/file", 8) as response:
+        assert response.read() == b"ok"
+    assert len(contexts) == 2
+    assert all(context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname for context in contexts)
+    assert contexts[0] is not contexts[1]
+
+
+def test_https_reports_certificate_failure_after_ca_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = 0
+
+    def open_request(_request: object, **_kwargs: object) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
+
+    monkeypatch.setattr("gametool.updater.http.urllib.request.urlopen", open_request)
+    with pytest.raises(OSError, match="đồng bộ ngày, giờ và múi giờ Windows"):
+        _open_https("https://example.com/file", 8)
+    assert attempts == 2

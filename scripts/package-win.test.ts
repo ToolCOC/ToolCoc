@@ -16,6 +16,8 @@ test("Windows package embeds GUI, assets, config and ADB in one executable", () 
     expect(args).toContain("--icon");
     expect(args.some((item, index) => item === "--collect-all" && args[index + 1] === "windows_capture"))
       .toBe(true);
+    expect(args.some((item, index) => item === "--collect-data" && args[index + 1] === "certifi"))
+      .toBe(true);
     expect(args.slice(args.indexOf("--copy-metadata"), args.indexOf("--copy-metadata") + 2))
       .toEqual(["--copy-metadata", "gametool"]);
     expect(args).toContain(join(temp, "repo", "assets", "logo.ico"));

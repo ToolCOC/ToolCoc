@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ssl
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -8,18 +9,44 @@ from threading import Event
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+import certifi
+
 from gametool import __version__
 
 from .manifest import ManifestError
+
+CERTIFICATE_VERIFY_MESSAGE = (
+    "Không xác thực được chứng chỉ HTTPS của máy chủ cập nhật. "
+    "Hãy đồng bộ ngày, giờ và múi giờ Windows rồi thử lại. "
+    "Nếu vẫn lỗi, hãy kiểm tra phần mềm bảo mật hoặc proxy trên máy."
+)
+
+
+def _certificate_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, ssl.SSLCertVerificationError)
+    return isinstance(error, ssl.SSLCertVerificationError)
 
 
 def _open_https(url: str, timeout: float) -> Any:
     if urlsplit(url).scheme != "https":
         raise ManifestError("HTTPS required")
     request = urllib.request.Request(url, headers={"User-Agent": f"GameTool/{__version__}"})
-    response = urllib.request.urlopen(
-        request, timeout=timeout, context=ssl.create_default_context()
-    )
+    try:
+        response = urllib.request.urlopen(
+            request, timeout=timeout, context=ssl.create_default_context()
+        )
+    except (ssl.SSLCertVerificationError, urllib.error.URLError) as error:
+        if not _certificate_error(error):
+            raise
+        try:
+            response = urllib.request.urlopen(
+                request, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where())
+            )
+        except (ssl.SSLCertVerificationError, urllib.error.URLError) as retry_error:
+            if not _certificate_error(retry_error):
+                raise
+            raise OSError(CERTIFICATE_VERIFY_MESSAGE) from retry_error
     if urlsplit(response.url).scheme != "https":
         response.close()
         raise ManifestError("Insecure redirect")

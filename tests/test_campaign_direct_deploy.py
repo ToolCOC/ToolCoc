@@ -158,7 +158,7 @@ def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
     assert actions[0] == ("tap", Point(505, 443))
     assert ("tap", Point(240, 835)) in actions
     assert any(
-        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(225, 404))
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(212, 370))
         for action in actions
     )
     assert count[0] == 1
@@ -168,7 +168,7 @@ def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
 def test_direct_deploy_rejects_checked_card_without_new_board_unit():
     from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
 
-    frame, lookup, source, controller, board, reader, count, _ = _single_pandaroot_game()
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     original_drag = controller.drag
 
     def drag_without_new_unit(start, end, duration_ms):
@@ -193,9 +193,10 @@ def test_direct_deploy_rejects_checked_card_without_new_board_unit():
 
     assert count[0] == 0
     assert not cache.remembered
+    assert len([action for action in actions if action[0] == "drag"]) == 1
 
 
-def test_direct_deploy_uses_compact_row_four_target_on_empty_board():
+def test_direct_deploy_uses_safe_row_four_target_on_empty_board():
     from gametool.campaign_direct_deploy import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
@@ -207,7 +208,24 @@ def test_direct_deploy_uses_compact_row_four_target_on_empty_board():
     deploy_formation_direct(frame, lookup, source, controller, board, reader)
 
     assert any(
-        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(315, 450))
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(326, 426))
+        for action in actions
+    )
+
+
+def test_direct_deploy_uses_safe_row_one_target_on_empty_board():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    rows = [list(row) for row in lookup.formation.board]
+    rows[0][1] = rows[2][1]
+    rows[2][1] = None
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+
+    deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert any(
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(212, 257))
         for action in actions
     )
 
@@ -233,6 +251,27 @@ def test_direct_deploy_uses_current_grid_after_first_card(monkeypatch):
     drags = [action for action in actions if action[0] == "drag"]
     assert len(drags) == 2
     assert drags[1][2] == CampaignBoardGrid(False, True).center(1, 1)
+
+
+def test_direct_deploy_uses_safe_row_one_target_when_grid_looks_compact(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_recall import CampaignBoardGrid
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    monkeypatch.setattr(
+        campaign_direct_deploy, "campaign_board_grid", lambda _image: CampaignBoardGrid(True)
+    )
+
+    campaign_direct_deploy.deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    drags = [action for action in actions if action[0] == "drag"]
+    assert len(drags) == 2
+    assert drags[1][2] == Point(170, 291)
 
 
 def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
@@ -292,8 +331,8 @@ def test_direct_deploy_retries_only_the_missed_drag():
     assert count[0] == 1
     assert outcome.deployed == ("Pandaroot",)
     assert [action[2] for action in actions if action[0] == "drag"] == [
-        Point(315, 496),
-        Point(315, 480),
+        Point(326, 483),
+        Point(326, 467),
     ]
 
 
@@ -322,9 +361,9 @@ def test_direct_deploy_retries_right_edge_cell_below_center():
     assert count[0] == 1
     assert outcome.deployed == ("Pandaroot",)
     assert [action[2] for action in actions if action[0] == "drag"] == [
-        Point(360, 404),
-        Point(360, 388),
-        Point(360, 420),
+        Point(383, 370),
+        Point(383, 354),
+        Point(383, 386),
     ]
 
 
@@ -405,6 +444,38 @@ def test_direct_deploy_rechecks_roster_card_after_reversing_scroll(monkeypatch, 
 
     assert outcome.deployed == ("Pandaroot",)
     assert calls == [Point(276, 645), Point(276, 645)]
+
+
+def test_direct_deploy_rechecks_last_roster_page_before_reporting_missing(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+    wanted = lookup.positions[0].tatari
+    wrong = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets").catalog.find_name(
+        "Snapshade"
+    )[0]
+    identities = iter((wrong, wrong, wanted))
+    calls = []
+
+    def identify(image, point, board, element, card_cache):
+        calls.append(point)
+        return next(identities)
+
+    monkeypatch.setattr(campaign_direct_deploy, "_visible_cards", lambda image: (Point(276, 645),))
+    monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", identify)
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_scroll_roster",
+        lambda source, current, controller, start, end: (current, True),
+    )
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert calls == [Point(276, 645)] * 3
 
 
 def test_direct_deploy_confirms_count_before_dragging_next_card():

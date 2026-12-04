@@ -215,6 +215,7 @@ def deploy_formation_direct(
         )
         seen_cards: list[np.ndarray] = []
         direction = -1
+        final_rescan = False
         for _ in range(160):
             if not wanted:
                 break
@@ -257,8 +258,17 @@ def deploy_formation_direct(
                 accepted = False
                 for drag_number in range(3):
                     before = current
-                    grid = campaign_board_grid(before.image) if count else CampaignBoardGrid(True)
+                    grid = campaign_board_grid(before.image) if count else CampaignBoardGrid(False)
                     destination = grid.center(placement.row, placement.column)
+                    if not count or grid.compact:
+                        # The empty board has no badges, and early frames can lag a camera resize.
+                        intermediate = CampaignBoardGrid(False, True).center(
+                            placement.row, placement.column
+                        )
+                        destination = Point(
+                            (destination.x + intermediate.x) // 2,
+                            (destination.y + intermediate.y) // 2,
+                        )
                     attempt_destination = (
                         destination
                         if drag_number == 0
@@ -289,6 +299,8 @@ def deploy_formation_direct(
                         )
                     )
                     if accepted:
+                        break
+                    if _card_is_deployed(current.image, point):
                         break
                     if drag_number < 2:
                         on_progress(f"Đang kéo lại {card.name} vào ô {placement.row}-{placement.column}")
@@ -326,7 +338,11 @@ def deploy_formation_direct(
             current, same = _scroll_roster(source, current, controller, start, end)
             if same:
                 if direction == 1:
-                    break
+                    if final_rescan:
+                        break
+                    final_rescan = True
+                    seen_cards.clear()
+                    continue
                 direction = 1
                 seen_cards.clear()
         if wanted:
