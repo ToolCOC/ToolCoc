@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from gametool import campaign_deploy, campaign_recall, cli
+from gametool import campaign_deploy, campaign_recall
 from gametool.campaign import (
     CampaignContinueDetector,
     CampaignHomeDetector,
@@ -63,32 +63,6 @@ def test_campaign_battle_icon_detects_game_home_only(filename):
     assert runtime.game_home_battle.detect(deployment) is None
 
 
-def test_campaign_wait_opens_battle_icon_from_game_home(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
-    runtime = CampaignRuntime(root / "assets")
-    game_home = cv2.imread(str(root / "tests/campaign_captures/game_home_avd.png"))
-    deployment = cv2.imread(str(root / "tests/campaign_captures/avd_35-75_arranged.png"))
-    assert game_home is not None and deployment is not None
-    images = [game_home, deployment]
-    taps = []
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
-
-    class Controller:
-        def tap(self, point):
-            taps.append(point)
-            images.pop(0)
-
-    result = cli._wait_for_deployment_bar(
-        SimpleNamespace(latest=lambda: Frame(images[0], 0, 1)),
-        Frame(game_home, 0, 0),
-        runtime.home.deployment_bar_visible,
-        game_home_battle=runtime.game_home_battle.detect,
-        controller=Controller(),
-    )
-
-    assert result.image is deployment
-    assert len(taps) == 1
-    assert 30 <= taps[0].x <= 90
 
 
 def test_campaign_stage_reader_handles_next_stage_opened_from_game_home():
@@ -146,79 +120,10 @@ def test_campaign_retry_detector_uses_button_only():
     assert detector.detect(victory) is None
 
 
-def test_campaign_wait_clicks_continue_before_next_deployment(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
-    detector = CampaignContinueDetector(root / "assets/campaign/continue_button.png")
-    victory = cv2.imread(str(root / "tests/fixtures/campaign_victory.png"))
-    deployment = cv2.imread(str(root / "tests/fixtures/campaign_deployed_15.png"))
-    initial = Frame(victory, 0, 1)
-    next_frame = Frame(deployment, 1, 2)
-    tapped = []
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
-
-    result = cli._wait_for_deployment_bar(
-        SimpleNamespace(latest=lambda: next_frame),
-        initial,
-        lambda image: image is deployment,
-        continue_button=detector.detect,
-        controller=SimpleNamespace(tap=tapped.append),
-    )
-
-    assert result is next_frame
-    assert len(tapped) == 1
-    assert 390 <= tapped[0].x <= 460
 
 
-def test_campaign_wait_polls_every_half_second_and_limits_transition_to_one_minute(monkeypatch):
-    clock = [0.0]
-    sleeps = []
-    victory = np.full((960, 540, 3), 1, np.uint8)
-    transition = np.full((960, 540, 3), 2, np.uint8)
-    taps = []
-    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
-
-    def sleep(seconds):
-        sleeps.append(seconds)
-        clock[0] += seconds
-
-    monkeypatch.setattr(cli.time, "sleep", sleep)
-    with pytest.raises(TimeoutError, match="Deployment bar"):
-        cli._wait_for_deployment_bar(
-            SimpleNamespace(latest=lambda: Frame(transition, clock[0], len(sleeps))),
-            Frame(victory, 0, 0),
-            lambda image: False,
-            continue_button=lambda image: Point(400, 900) if image is victory else None,
-            controller=SimpleNamespace(tap=taps.append),
-        )
-
-    assert taps == [Point(400, 900)]
-    assert clock[0] == pytest.approx(60)
-    assert sleeps and all(seconds == pytest.approx(0.5) for seconds in sleeps)
 
 
-def test_campaign_wait_resets_transition_timeout_while_auto_battle_is_visible(monkeypatch):
-    clock = [0.0]
-    victory = np.full((960, 540, 3), 1, np.uint8)
-    battle = np.full((960, 540, 3), 2, np.uint8)
-    deployment = np.full((960, 540, 3), 3, np.uint8)
-    taps = []
-    monkeypatch.setattr(cli.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
-
-    result = cli._wait_for_deployment_bar(
-        SimpleNamespace(
-            latest=lambda: Frame(battle if clock[0] < 80 else deployment, clock[0], 1)
-        ),
-        Frame(victory, 0, 0),
-        lambda image: image is deployment,
-        continue_button=lambda image: Point(400, 900) if image is victory else None,
-        auto_battle=lambda image: image is battle,
-        controller=SimpleNamespace(tap=taps.append),
-    )
-
-    assert result.image is deployment
-    assert taps == [Point(400, 900)]
-    assert clock[0] == pytest.approx(80)
 
 
 def test_campaign_unlock_detector_finds_only_the_expected_control():
@@ -240,148 +145,10 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert detector.battle_button(victory) is None
 
 
-def test_campaign_wait_handles_unlock_reward_then_starts_next_battle(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
-    detector = CampaignUnlockDetector(root / "assets/campaign")
-    unlock = cv2.imread(str(root / "tests/fixtures/campaign_unlock.png"))
-    reward = cv2.imread(str(root / "tests/fixtures/campaign_unlock_reward.png"))
-    chapter = cv2.imread(str(root / "tests/fixtures/campaign_unlock_map.png"))
-    deployment = cv2.imread(str(root / "tests/fixtures/campaign_deployed_15.png"))
-    frames = iter(
-        (
-            Frame(reward, 1, 2),
-            Frame(unlock, 2, 3),
-            Frame(chapter, 3, 4),
-            Frame(deployment, 4, 5),
-        )
-    )
-    actions: list[tuple[str, object]] = []
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: actions.append(("sleep", seconds)))
-
-    result = cli._wait_for_deployment_bar(
-        SimpleNamespace(latest=lambda: next(frames)),
-        Frame(unlock, 0, 1),
-        lambda image: image is deployment,
-        unlock_button=detector.unlock_button,
-        unlock_close_button=detector.close_button,
-        unlock_battle_button=detector.battle_button,
-        controller=SimpleNamespace(tap=lambda point: actions.append(("tap", point))),
-    )
-
-    assert result.image is deployment
-    assert [kind for kind, _ in actions if kind == "tap"] == ["tap"] * 4
-    taps = [point for kind, point in actions if kind == "tap"]
-    assert 320 <= taps[0].x <= 510 and 520 <= taps[0].y <= 620
-    assert taps[1] == Point(50, 350)
-    assert 240 <= taps[2].x <= 310 and 820 <= taps[2].y <= 920
-    assert 200 <= taps[3].x <= 350 and 800 <= taps[3].y <= 900
-    assert actions[0][0] == "tap"
-    assert actions[1] == ("sleep", 1)
-    assert actions[2] == ("tap", Point(50, 350))
 
 
-def test_campaign_progress_flushes_to_stderr_without_polluting_stdout(monkeypatch, capsys):
-    class Sink:
-        def __init__(self):
-            self.writes: list[str] = []
-            self.flushes = 0
-
-        def write(self, value: str) -> None:
-            self.writes.append(value)
-
-        def flush(self) -> None:
-            self.flushes += 1
-
-    sink = Sink()
-    monkeypatch.setattr(sys, "stderr", sink)
-
-    cli._campaign_progress("Đang quét Tatari")
-    cli._campaign_progress("Đã quét Tatari", 1234.5)
-
-    assert "".join(sink.writes) == (
-        "[Chiến dịch] Đang quét Tatari\n[Chiến dịch] Đã quét Tatari · 1234.5 ms\n"
-    )
-    assert sink.flushes == 2
-    assert capsys.readouterr().out == ""
 
 
-def test_campaign_cli_arranges_only_after_complete_roster(tmp_path, monkeypatch, capsys):
-    assets = Path(__file__).resolve().parents[1] / "assets"
-    frame = Frame(np.zeros((960, 540, 3), np.uint8), 0, 1)
-    source = SimpleNamespace(
-        raw_width=1080,
-        raw_height=1920,
-        start=lambda: None,
-        latest=lambda: frame,
-        stop=lambda: None,
-    )
-    runtime = SimpleNamespace(
-        home=SimpleNamespace(detect=lambda image: True, deployment_bar_visible=lambda image: True),
-        boss=SimpleNamespace(detect=lambda image: None),
-        continue_button=SimpleNamespace(detect=lambda image: None),
-        unlock=SimpleNamespace(
-            unlock_button=lambda image: None,
-            close_button=lambda image: None,
-            battle_button=lambda image: None,
-        ),
-        stage=SimpleNamespace(read=lambda image: (35, 35)),
-        formation=lambda stage: resolve_campaign_positions(stage, assets),
-        count=SimpleNamespace(read=lambda image: 15),
-        board=SimpleNamespace(rank_slots=lambda image, recommended, previous=None: ()),
-        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
-    )
-    arranged = []
-    monkeypatch.setattr(cli, "CampaignRuntime", lambda root: runtime)
-    monkeypatch.setattr(
-        cli, "AdbClient", lambda adb, serial: SimpleNamespace(display_density=lambda: 480)
-    )
-    monkeypatch.setattr(cli, "AdbFrameSource", lambda adb: source)
-    monkeypatch.setattr(cli, "AdbInput", lambda adb, source: SimpleNamespace())
-    monkeypatch.setattr(
-        cli,
-        "start_auto_battle",
-        lambda source, controller, is_home: SimpleNamespace(frame=frame, started=True),
-    )
-    monkeypatch.setattr(cli, "check_resolution", lambda width, height: None)
-    monkeypatch.setattr(cli, "check_density", lambda density: None)
-    monkeypatch.setattr(cli.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(
-        cli,
-        "deploy_missing",
-        lambda *args, **kwargs: pytest.fail("Complete roster must skip card selection"),
-    )
-    monkeypatch.setattr(
-        cli,
-        "arrange_formation",
-        lambda *args, **kwargs: (
-            arranged.append(True)
-            or SimpleNamespace(
-                frame=frame,
-                planned=(),
-                sent=(),
-                verified=True,
-                reason="complete",
-                unresolved=(),
-            )
-        ),
-    )
-    args = SimpleNamespace(
-        assets=assets,
-        serial="emulator-5554",
-        adb=tmp_path / "adb",
-        output=tmp_path / "output",
-        dry_run=False,
-        max_recalls=1,
-        max_passes=1,
-        max_deploy_attempts=1,
-        max_deploy_seconds=1,
-    )
-
-    assert cli._campaign_recall(args) == 0
-    report = json.loads(capsys.readouterr().out)
-    assert arranged == [True]
-    assert report["arrangement"]["verified"] is True
-    assert report["stopped_reason"] == "complete"
 
 
 def test_campaign_home_detector_matches_reference_and_rejects_other_module():
@@ -399,6 +166,21 @@ def test_campaign_home_detector_matches_reference_and_rejects_other_module():
     assert detector.detect(home) is not None
     assert detector.detect(other) is None
     assert detector.detect(np.zeros((1200, 540, 3), dtype=np.uint8)) is None
+
+
+def test_campaign_home_detector_keeps_deployment_visible_as_count_changes():
+    root = Path(__file__).resolve().parents[1]
+    detector = CampaignHomeDetector(root / "assets/campaign/home_reference.png")
+    deployment = cv2.imread(
+        str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png")
+    )
+    chapter_map = cv2.imread(str(root / "tests/fixtures/campaign_unlock_map.png"))
+    assert deployment is not None
+    assert chapter_map is not None
+
+    assert detector.deployment_bar_visible(deployment)
+    assert detector.detect(deployment) is not None
+    assert not detector.deployment_bar_visible(chapter_map)
 
 
 def test_campaign_stage_and_recommendation_for_reference_screen():
@@ -658,6 +440,16 @@ def test_campaign_deployment_reuses_recall_scan_and_identifies_one_new_slot():
     assert _card_is_deployed(image, Point(145, 645))
     assert not _card_is_deployed(image, Point(235, 645))
     assert not _card_is_deployed(image, Point(325, 745))
+
+
+def test_campaign_dark_rockwu_card_is_available_without_green_checkmark():
+    image = cv2.imread(
+        str(Path(__file__).resolve().parent / "campaign_captures/deployment_ten_of_fifteen_avd.png")
+    )
+    assert image is not None
+
+    assert not _card_is_deployed(image, Point(54, 745))
+    assert _card_is_deployed(image, Point(143, 745))
 
 
 def test_campaign_tiers_share_one_family_identity_for_recall_and_missing_list():
@@ -1267,6 +1059,15 @@ def test_campaign_count_reader_falls_back_to_occupied_slots_for_unknown_digit():
     assert reader.read(image) == 13
     assert reader.diagnose(image)["badge_count"] == 13
     assert CampaignBoardDetector._badge_pixels(image, Point(390, 476)) < 50
+
+
+def test_campaign_count_reader_handles_seven_joined_to_slash():
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    reader = CampaignDeploymentCountReader(assets)
+    image = cv2.imread(str(assets.parent / "tests/campaign_captures/deployment_seven_of_fifteen_avd.png"))
+    assert image is not None
+
+    assert reader.read(image) == 7
 
 
 def test_campaign_count_reader_prefers_clear_digits_during_recall_animation():

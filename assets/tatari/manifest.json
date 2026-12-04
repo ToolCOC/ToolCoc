@@ -1049,6 +1049,28 @@
       "source": "https://tatadex.site/tatari/crystalsnail.webp?v=4"
     }
   },
+  "Sharpup": {
+    "1": {
+      "name": "Sharpup",
+      "file": "sharpup/t1-sharpup.png",
+      "source": "https://kenzkunz.github.io/tatari-companion/tatari-data/portraits/sharpup-normal.webp"
+    },
+    "2": {
+      "name": "Scrawurst",
+      "file": "sharpup/t2-scrawurst.png",
+      "source": "https://kenzkunz.github.io/tatari-companion/tatari-data/portraits/scrawurst-normal.webp"
+    },
+    "3": {
+      "name": "Sketchund",
+      "file": "sharpup/t3-sketchund.png",
+      "source": "https://kenzkunz.github.io/tatari-companion/tatari-data/portraits/sketchund-normal.webp"
+    },
+    "4": {
+      "name": "Scribbadger",
+      "file": "sharpup/t4-scribbadger.png",
+      "source": "https://kenzkunz.github.io/tatari-companion/tatari-data/portraits/scribbadger-normal.webp"
+    }
+  },
   "Shellshy": {
     "1": {
       "name": "Shellshy",

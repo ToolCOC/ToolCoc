@@ -8,7 +8,7 @@ rtk bun run bench:campaign-scan
 
 The script reads every image in this folder and prints the detected stage, deployed count, recognition path, missing families, and elapsed time. Pass `--compare` to also measure the slower full catalog scan. Pass `--runs 3` to measure repeated scans and cache reuse.
 
-Run `rtk bun run test:campaign-captures` to check labeled screenshots, replay the campaign worker's decisions on every capture with `missing` and a count below 15, and recognize the Sealoon roster card. The worker replay uses a fake frame source and stops before a game input; testing the outcome of recall, deployment, or dragging requires captures taken after those actions.
+Run `rtk bun run test:campaign-captures` to check labeled screenshots, roster card recognition, direct dragging, cache invalidation, GUI session decisions, and the AVD test entrypoint. Captures taken after a drag help diagnose misses without scanning the board during normal deployment.
 
 Add a screenshot to `cases.json` when you know its correct stage and deployed count. Add `missing` when you also know which Tatari families are absent. The campaign capture test and benchmark check only the expectations you supplied. Unlabeled screenshots are still benchmarked, but cannot establish whether a Tatari was missed.
 

@@ -452,6 +452,12 @@ class WindowOrAdbInput:
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
         self._active().swipe(start, end, duration_ms)
 
+    def drag(self, start: Point, end: Point, duration_ms: int) -> None:
+        drag = getattr(self._active(), "drag", None)
+        if not callable(drag):
+            raise TypeError("Direct drag input is unavailable")
+        drag(start, end, duration_ms)
+
 
 def _post_message(hwnd: int, message: int, wparam: int, lparam: int) -> None:
     if sys.platform != "win32":
@@ -486,6 +492,18 @@ class PostMessageInput:
 
     def swipe(self, start: Point, end: Point, duration_ms: int) -> None:
         self._send(0x201, 1, start)
+        for step in range(1, 11):
+            point = Point(
+                round(start.x + (end.x - start.x) * step / 10),
+                round(start.y + (end.y - start.y) * step / 10),
+            )
+            self._send(0x200, 1, point)
+            time.sleep(duration_ms / 10000)
+        self._send(0x202, 0, end)
+
+    def drag(self, start: Point, end: Point, duration_ms: int) -> None:
+        self._send(0x201, 1, start)
+        time.sleep(0.2)
         for step in range(1, 11):
             point = Point(
                 round(start.x + (end.x - start.x) * step / 10),

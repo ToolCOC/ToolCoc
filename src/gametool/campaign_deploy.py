@@ -84,7 +84,12 @@ def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
 
 def _card_is_deployed(image: np.ndarray, point: Point) -> bool:
     card = image[point.y - 35 : point.y + 35, point.x - 35 : point.x + 35]
-    return float(np.mean(card)) < 95
+    if float(np.mean(card)) >= 95:
+        return False
+    center = image[point.y - 20 : point.y + 20, point.x - 20 : point.x + 20]
+    blue, green, red = (channel.astype(np.int16) for channel in cv2.split(center))
+    checkmark = (green > 100) & (green > red * 1.5) & (green > blue * 1.25)
+    return int(np.count_nonzero(checkmark)) >= 200
 
 
 class CampaignCardFeatureMatcher:
@@ -197,6 +202,22 @@ def _identify_roster_card(
     featured = matcher.match(image, point, element, best, second)
     if featured is not None:
         return featured
+    if best[0] >= 0.4 and best[0] - second[0] >= 0.045:
+        card = cv2.resize(image[point.y - 35 : point.y + 30, point.x - 35 : point.x + 35], (280, 260))
+        _, descriptors = matcher.sift.detectAndCompute(card, None)
+        if descriptors is not None and len(descriptors) >= 2:
+            same_family = []
+            for tatari, template in matcher._templates(element):
+                if tatari.family != best[1].family:
+                    continue
+                pairs = matcher.matcher.knnMatch(template, descriptors, k=2)
+                score = sum(first.distance < 0.75 * second.distance for first, second in pairs)
+                same_family.append((score, tatari))
+            same_family.sort(reverse=True, key=lambda item: item[0])
+            if same_family and same_family[0][0] >= 12 and (
+                len(same_family) == 1 or same_family[0][0] - same_family[1][0] >= 4
+            ):
+                return same_family[0][1]
     if confident_color:
         return best[1]
     # Equipment and star effects can cover the face. Compare the unobstructed

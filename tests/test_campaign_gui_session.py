@@ -1,0 +1,225 @@
+from dataclasses import replace
+from pathlib import Path
+from queue import Queue
+from threading import Event
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from gametool.campaign_formations import resolve_campaign_positions
+from gametool.campaign_selection import CampaignFormationSelection
+from gametool.core import Frame
+from gametool.desktop import DesktopControl
+from gametool.gui import GameToolWindow
+from gametool.tatari_assets import TatariCatalog
+
+
+@pytest.mark.parametrize(
+    ("formation_changes", "manual", "platform"),
+    [
+        (False, False, "darwin"),
+        (True, False, "darwin"),
+        (False, True, "darwin"),
+        (False, False, "win32"),
+    ],
+)
+def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss(
+    tmp_path, monkeypatch, formation_changes, manual, platform
+):
+    from gametool import gui
+
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    first = resolve_campaign_positions("35-35", assets)
+    assert first.formation is not None
+    rows = [list(row) for row in first.formation.board]
+    rows[2][0], rows[2][1] = rows[2][1], rows[2][0]
+    changed = replace(first, formation=replace(first.formation, board=tuple(map(tuple, rows))))
+    deployment = Frame(np.full((960, 540, 3), 1, np.uint8), 0.0, 1)
+    battle = Frame(np.full((960, 540, 3), 2, np.uint8), 0.0, 2)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    if manual:
+        editor = CampaignFormationSelection()
+        editor.load("35-35", first)
+        editor.manual_enabled = True
+        editor.set_cell(3, 1, TatariCatalog(assets).get("Manteeny", 1))
+        window._campaign_editor = editor
+        window._campaign_resume = Event()
+        window._campaign_resume.set()
+    phase = ["deployment"]
+    losses = [0]
+    rebuilt = []
+    battles = []
+    loaded_card_caches = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return deployment if phase[0] == "deployment" else battle
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def rebuild(frame, lookup, *args, **kwargs):
+        rebuilt.append(lookup)
+        assert kwargs["card_cache"] is loaded_card_caches[0]
+        return SimpleNamespace(frame=frame, deployed=tuple(p.tatari.name for p in lookup.positions))
+
+    def start_battle(*args):
+        battles.append(len(rebuilt))
+        phase[0] = "battle"
+        if len(battles) == 2:
+            window.campaign_control.stop_event.set()
+        return SimpleNamespace(frame=battle, started=True)
+
+    def retry(*args, **kwargs):
+        if phase[0] == "battle" and not losses[0]:
+            losses[0] = 1
+            phase[0] = "deployment"
+            return SimpleNamespace(stage="35-36", losses=1, reason="retry")
+        return None
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(
+            deployment_bar_visible=lambda image: image[0, 0, 0] == 1,
+            detect=lambda image: 0.99 if image[0, 0, 0] == 1 else None,
+        ),
+        stage=SimpleNamespace(
+            read=lambda image: (35, 36) if image is battle or losses[0] and not manual else (35, 35)
+        ),
+        formation=lambda stage: changed if formation_changes and losses[0] else first,
+        board=SimpleNamespace(rank_slots=lambda *args: pytest.fail("Unexpected full board scan")),
+        count=SimpleNamespace(read=lambda image: 15),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr(gui.sys, "platform", platform)
+    monkeypatch.setattr(gui, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        gui, "discover_ldplayer", lambda: pytest.fail("Explicit AVD must skip LDPlayer discovery")
+    )
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(
+        gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=lambda point: None)
+    )
+    monkeypatch.setattr(
+        gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime)
+    )
+    monkeypatch.setattr(gui, "deploy_formation_direct", rebuild, raising=False)
+    monkeypatch.setattr(
+        gui,
+        "CampaignCardCache",
+        lambda root, profile: loaded_card_caches.append(object()) or loaded_card_caches[-1],
+    )
+    monkeypatch.setattr(gui, "start_auto_battle", start_battle)
+    monkeypatch.setattr(gui, "retry_if_defeated", retry)
+
+    window.run_campaign_worker(
+        device=(tmp_path / "adb", "one", "AVD"), output=tmp_path / "campaign/output"
+    )
+
+    assert losses == [1], list(window.messages.queue)
+    assert len(loaded_card_caches) == 1
+    assert len(rebuilt) == (2 if formation_changes else 1)
+    assert len(battles) == 2
+    if manual:
+        assert rebuilt[0].formation.board[2][0].name == "Manteeny"
+    events = [item["event"] for item in window.messages.queue]
+    assert "campaign_deploy" in events
+    if not formation_changes:
+        assert "campaign_formation_reused" in events
+
+
+def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path, monkeypatch):
+    from gametool import gui
+    from gametool.campaign_direct_deploy import DirectDeploymentError
+
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    lookup = resolve_campaign_positions("35-35", assets)
+    frame = Frame(np.full((960, 540, 3), 1, np.uint8), 0.0, 1)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    battles = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return frame
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: True, detect=lambda image: 0.99),
+        stage=SimpleNamespace(read=lambda image: (35, 35)),
+        formation=lambda stage: lookup,
+        board=SimpleNamespace(rank_slots=lambda *args: pytest.fail("Unexpected full board scan")),
+        count=SimpleNamespace(read=lambda image: 15),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(
+        gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=lambda point: None)
+    )
+    monkeypatch.setattr(
+        gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime)
+    )
+    monkeypatch.setattr(
+        gui,
+        "deploy_formation_direct",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            DirectDeploymentError("Final count mismatch", frame, {"expected_count": 15})
+        ),
+        raising=False,
+    )
+    monkeypatch.setattr(gui, "start_auto_battle", lambda *args: battles.append(True))
+
+    window.run_campaign_worker()
+
+    assert battles == []
+    assert any(
+        item["event"] == "error" and item["drag_diagnostics"] == {"expected_count": 15}
+        for item in window.messages.queue
+    )

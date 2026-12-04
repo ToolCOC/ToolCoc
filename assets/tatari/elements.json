@@ -4,7 +4,8 @@
     "historical_catalog": "https://clashofcrittersbr.github.io/tataris/",
     "roost": "https://clashofcrittersbr.github.io/previas/roost/",
     "bonobean": "https://clashcritters.com/tatari/bonobean/",
-    "wattail": "https://clashcritters.com/tatari/wattail/"
+    "wattail": "https://clashcritters.com/tatari/wattail/",
+    "sharpup": "https://kenzkunz.github.io/tatari-companion/database/tatari.html?tatari=74&tier=1&skills=normal"
   },
   "families": {
     "Ashlarva": "fire",
@@ -57,6 +58,7 @@
     "Sackling": "grass",
     "Sealing": "water",
     "Shardsnail": "rock",
+    "Sharpup": "rock",
     "Shellshy": "water",
     "Shrimpyro": "fire",
     "Skinklet": "water",

@@ -1,0 +1,379 @@
+"""Place a proposed campaign formation directly from roster cards."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from gametool.campaign_card_cache import CampaignCardCache
+from gametool.campaign_deploy import (
+    _card_is_deployed,
+    _identify_roster_card,
+    _scroll_roster,
+    _visible_cards,
+    _wait_for_roster,
+)
+from gametool.campaign_formations import FormationLookup
+from gametool.campaign_recall import (
+    CampaignBoardDetector,
+    CampaignBoardGrid,
+    CampaignDeploymentCountReader,
+    campaign_board_grid,
+    confirm_recall_count,
+)
+from gametool.core import Frame, FrameSource, InputController, Point
+
+
+@dataclass(frozen=True, slots=True)
+class DirectDeploymentOutcome:
+    frame: Frame
+    deployed: tuple[str, ...]
+    substitutions: tuple[tuple[str, str], ...] = ()
+
+
+class DirectDeploymentError(RuntimeError):
+    def __init__(self, message: str, frame: Frame, diagnostics: dict[str, object]):
+        super().__init__(message)
+        self.frame = frame
+        self.diagnostics = diagnostics
+
+
+def _cell_changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, object]]:
+    before_grid = campaign_board_grid(before)
+    after_grid = campaign_board_grid(after)
+    changed: list[dict[str, object]] = []
+    for row in range(1, 6):
+        for column in range(1, 6):
+            previous = before_grid.center(row, column)
+            current = after_grid.center(row, column)
+            old_crop = before[previous.y - 45 : previous.y + 15, previous.x - 25 : previous.x + 25]
+            new_crop = after[current.y - 45 : current.y + 15, current.x - 25 : current.x + 25]
+            difference = float(np.mean(cv2.absdiff(old_crop, new_crop)))
+            if difference >= 20:
+                changed.append({"row": row, "column": column, "difference": round(difference, 1)})
+    return changed
+
+
+def _diagnose_drags(
+    drag_attempts: list[tuple[str, int, int, Point, Point, Frame, Frame]],
+    count_reader: CampaignDeploymentCountReader | None = None,
+) -> list[dict[str, object]]:
+    attempts: list[dict[str, object]] = []
+    for name, row, column, source_point, destination, before, after in drag_attempts:
+        changed_cells = _cell_changes(before.image, after.image)
+        camera_transition = (
+            campaign_board_grid(before.image) != campaign_board_grid(after.image)
+            or len(changed_cells) > 8
+        )
+        attempts.append(
+            {
+                "name": name,
+                "target": [row, column],
+                "source": [source_point.x, source_point.y],
+                "destination": [destination.x, destination.y],
+                "count_before": count_reader.read(before.image) if count_reader else None,
+                "count_after": count_reader.read(after.image) if count_reader else None,
+                "card_checked_before": _card_is_deployed(before.image, source_point),
+                "card_checked_after": _card_is_deployed(after.image, source_point),
+                "camera_transition": camera_transition,
+                "target_changed": (
+                    None
+                    if camera_transition
+                    else any(
+                        cell["row"] == row and cell["column"] == column for cell in changed_cells
+                    )
+                ),
+                "changed_cells": changed_cells,
+            }
+        )
+    return attempts
+
+
+def formation_signature(lookup: FormationLookup) -> tuple[tuple[int, int, str], ...]:
+    """Identify a board layout independently of its campaign stage."""
+    return tuple(
+        (placement.row, placement.column, placement.tatari.family.casefold())
+        for placement in lookup.positions
+    )
+
+
+def should_rebuild_formation(
+    deployed: tuple[tuple[int, int, str], ...] | None,
+    proposed: tuple[tuple[int, int, str], ...],
+    *,
+    after_defeat: bool,
+) -> bool:
+    return deployed is None or (after_defeat and deployed != proposed)
+
+
+def _element_filter_selected(image: np.ndarray, x: int) -> bool:
+    if image.shape[:2] != (960, 540):
+        return False
+    patch = image[806:865, x - 29 : x + 30]
+    gray = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+    saturation = cv2.cvtColor(patch, cv2.COLOR_BGR2HSV)[:, :, 1]
+    yy, xx = np.ogrid[-29:30, -29:30]
+    radius = xx * xx + yy * yy
+    ring = (radius >= 23 * 23) & (radius <= 29 * 29)
+    return int(np.count_nonzero((gray > 200) & (saturation < 80) & ring)) >= 300
+
+
+def _wait_for_element_filter(
+    source: FrameSource,
+    controller: InputController,
+    before: Frame,
+    x: int,
+    should_stop: Callable[[], bool],
+) -> Frame:
+    already_selected = _element_filter_selected(before.image, x)
+    controller.tap(Point(x, 835))
+    deadline = time.monotonic() + 6
+    next_retry = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        if should_stop():
+            raise InterruptedError("Campaign deployment stopped")
+        frame = source.latest()
+        if frame is not None:
+            selected = _element_filter_selected(frame.image, x)
+            changed = float(
+                np.mean(
+                    cv2.absdiff(
+                        before.image[595:795, 10:470], frame.image[595:795, 10:470]
+                    )
+                )
+            ) >= 3
+            if selected and (already_selected or changed):
+                return _wait_for_roster(source, frame)
+            if not selected and time.monotonic() >= next_retry:
+                controller.tap(Point(x, 835))
+                next_retry = time.monotonic() + 1
+        time.sleep(0.05)
+    raise RuntimeError("Campaign element filter did not switch")
+
+
+def deploy_formation_direct(
+    frame: Frame,
+    lookup: FormationLookup,
+    source: FrameSource,
+    controller: InputController,
+    board: CampaignBoardDetector,
+    count_reader: CampaignDeploymentCountReader,
+    *,
+    should_stop: Callable[[], bool] = lambda: False,
+    on_progress: Callable[[str], None] = lambda _message: None,
+    card_cache: CampaignCardCache | None = None,
+    max_duration_s: float = 300,
+) -> DirectDeploymentOutcome:
+    """Recall once, then drag each identified roster card to its proposed cell."""
+    if lookup.formation is None:
+        raise ValueError("Campaign formation is missing")
+    targets = {placement.tatari.family.casefold(): placement for placement in lookup.positions}
+    if len(targets) != len(lookup.positions):
+        raise ValueError("Campaign formation contains duplicate Tatari families")
+    drag = getattr(controller, "drag", None)
+    if not callable(drag):
+        raise TypeError("Direct drag input is unavailable")
+    if should_stop():
+        raise InterruptedError("Campaign deployment stopped")
+    if count_reader.read(frame.image) is None:
+        raise RuntimeError("Campaign deployment count is unreadable")
+
+    on_progress("Đang thu hồi toàn bộ Tatari")
+    controller.tap(Point(505, 443))
+    cleared = confirm_recall_count(source, count_reader, 0, timeout_s=6, should_stop=should_stop)
+    if cleared.stopped:
+        raise InterruptedError("Campaign deployment stopped")
+    if not cleared.verified or cleared.frame is None:
+        raise DirectDeploymentError(
+            "Recall all did not clear the campaign board",
+            cleared.frame or frame,
+            {"expected_count": 0, "observed_count": cleared.count, "readings": cleared.readings},
+        )
+
+    current = cleared.frame
+    count = 0
+    deployed: list[str] = []
+    substitutions: list[tuple[str, str]] = []
+    drag_attempts: list[tuple[str, int, int, Point, Point, Frame, Frame]] = []
+    deadline = time.monotonic() + max_duration_s
+    for group in lookup.groups:
+        wanted = {family.family.casefold(): family.placements[0] for family in group.families}
+        seen_alternates: dict[str, set[str]] = {}
+        if should_stop():
+            raise InterruptedError("Campaign deployment stopped")
+        on_progress(f"Đang tìm hệ {group.element}: {len(wanted)} Tatari")
+        current = _wait_for_element_filter(
+            source,
+            controller,
+            current,
+            {"water": 120, "fire": 180, "grass": 240, "rock": 300, "lightning": 360}[
+                group.element
+            ],
+            should_stop,
+        )
+        seen_cards: list[np.ndarray] = []
+        direction = -1
+        for _ in range(160):
+            if not wanted:
+                break
+            if should_stop():
+                raise InterruptedError("Campaign deployment stopped")
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Direct deployment timed out")
+            cards = _visible_cards(current.image)
+            if not cards:
+                raise RuntimeError("Campaign roster is unrecognized")
+            placed = False
+            for point in cards:
+                if _card_is_deployed(current.image, point):
+                    continue
+                portrait = cv2.resize(
+                    current.image[point.y - 25 : point.y + 25, point.x - 25 : point.x + 25],
+                    (16, 16),
+                    interpolation=cv2.INTER_AREA,
+                )
+                if any(float(np.mean(cv2.absdiff(portrait, seen))) < 8 for seen in seen_cards):
+                    continue
+                seen_cards.append(portrait)
+                cached = (
+                    card_cache.match(current.image, point, "available", group.element)
+                    if card_cache is not None
+                    else None
+                )
+                card = _identify_roster_card(current.image, point, board, group.element, card_cache)
+                if card is None:
+                    continue
+                if card_cache is not None and cached is None:
+                    card_cache.remember_available(current.image, point, card)
+                family = card.family.casefold()
+                if family not in wanted:
+                    continue
+                placement = wanted[family]
+                seen_alternates.setdefault(family, set()).add(f"{card.name} T{card.tier}")
+                if should_stop():
+                    raise InterruptedError("Campaign deployment stopped")
+                destination = CampaignBoardGrid(True).center(placement.row, placement.column)
+                on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
+                accepted = False
+                for drag_number in range(3):
+                    before = current
+                    attempt_destination = (
+                        destination
+                        if drag_number == 0
+                        else Point(
+                            destination.x,
+                            destination.y - 16 if drag_number == 1 else destination.y + 16,
+                        )
+                    )
+                    drag(point, attempt_destination, 900)
+                    for _ in range(6):
+                        time.sleep(0.15)
+                        next_frame = source.latest()
+                        if next_frame is None:
+                            continue
+                        current = next_frame
+                        if _card_is_deployed(current.image, point):
+                            accepted = True
+                            break
+                    drag_attempts.append(
+                        (
+                            card.name,
+                            placement.row,
+                            placement.column,
+                            point,
+                            attempt_destination,
+                            before,
+                            current,
+                        )
+                    )
+                    if accepted or count_reader.read(current.image) == count + 1:
+                        accepted = True
+                        break
+                    if drag_number < 2:
+                        on_progress(f"Đang kéo lại {card.name} vào ô {placement.row}-{placement.column}")
+                if not accepted:
+                    raise DirectDeploymentError(
+                        f"Campaign drag was not accepted: {card.name}",
+                        current,
+                        {
+                            "expected_count": count + 1,
+                            "observed_count": count_reader.read(current.image),
+                            "attempts": _diagnose_drags(drag_attempts, count_reader),
+                        },
+                    )
+                count += 1
+                deployed.append(card.name)
+                if (
+                    card.name.casefold() != placement.tatari.name.casefold()
+                    or card.tier != placement.tatari.tier
+                ):
+                    substitutions.append(
+                        (f"{placement.tatari.name} T{placement.tatari.tier}", f"{card.name} T{card.tier}")
+                    )
+                wanted.pop(family)
+                placed = True
+                break
+            if placed:
+                continue
+            start, end = (
+                (Point(470, 650), Point(90, 650))
+                if direction == -1
+                else (Point(90, 650), Point(470, 650))
+            )
+            current, same = _scroll_roster(source, current, controller, start, end)
+            if same:
+                if direction == 1:
+                    break
+                direction = 1
+        if wanted:
+            missing = [
+                {
+                    "name": placement.tatari.name,
+                    "tier": placement.tatari.tier,
+                    "seen_alternates": sorted(
+                        seen_alternates.get(placement.tatari.family.casefold(), ())
+                    ),
+                }
+                for placement in wanted.values()
+            ]
+            names = ", ".join(
+                f"{placement.tatari.name} T{placement.tatari.tier}"
+                + (
+                    f" (saw {', '.join(sorted(seen_alternates[family]))})"
+                    if (family := placement.tatari.family.casefold()) in seen_alternates
+                    else ""
+                )
+                for placement in wanted.values()
+            )
+            raise DirectDeploymentError(
+                f"Tatari not found in roster: {names}",
+                current,
+                {
+                    "expected_count": len(lookup.positions),
+                    "observed_count": count_reader.read(current.image),
+                    "missing": missing,
+                    "attempts": _diagnose_drags(drag_attempts, count_reader),
+                },
+            )
+    if count != len(lookup.positions):
+        raise RuntimeError("Campaign deployment count is incomplete")
+    confirmed = confirm_recall_count(
+        source, count_reader, count, timeout_s=5, should_stop=should_stop
+    )
+    if confirmed.stopped:
+        raise InterruptedError("Campaign deployment stopped")
+    if not confirmed.verified or confirmed.frame is None:
+        raise DirectDeploymentError(
+            f"Campaign final deployment count is not {count}",
+            confirmed.frame or current,
+            {
+                "expected_count": count,
+                "observed_count": confirmed.count,
+                "attempts": _diagnose_drags(drag_attempts, count_reader),
+            },
+        )
+    return DirectDeploymentOutcome(confirmed.frame, tuple(deployed), tuple(substitutions))

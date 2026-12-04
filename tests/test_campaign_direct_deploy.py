@@ -1,0 +1,530 @@
+from dataclasses import replace
+from pathlib import Path
+
+import cv2
+import pytest
+
+from gametool.campaign_formations import (
+    CampaignFormation,
+    FormationLookup,
+    resolve_campaign_positions,
+)
+from gametool.core import Frame, Point
+
+
+def test_formation_signature_reuses_identical_board_across_stages():
+    from gametool.campaign_direct_deploy import formation_signature
+    from gametool.tatari_assets import TatariCatalog
+
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    original = resolve_campaign_positions("35-35", assets)
+    assert original.formation is not None
+    same_board = replace(original, formation=replace(original.formation, stages=(36,)))
+    original_placement = original.positions[0]
+    alternate = next(
+        tatari
+        for tatari in TatariCatalog(assets).family(original_placement.tatari.family)
+        if tatari.tier != original_placement.tatari.tier
+    )
+    same_family_rows = [list(row) for row in original.formation.board]
+    same_family_rows[original_placement.row - 1][original_placement.column - 1] = alternate
+    same_family = replace(
+        original,
+        formation=replace(
+            original.formation, board=tuple(tuple(row) for row in same_family_rows)
+        ),
+    )
+    rows = [list(row) for row in original.formation.board]
+    rows[2][0], rows[2][1] = rows[2][1], rows[2][0]
+    changed_board = replace(
+        original,
+        formation=replace(original.formation, board=tuple(tuple(row) for row in rows)),
+    )
+
+    assert formation_signature(original) == formation_signature(same_board)
+    assert formation_signature(original) == formation_signature(same_family)
+    assert formation_signature(original) != formation_signature(changed_board)
+
+
+def test_rebuild_decision_waits_for_defeat_after_first_deployment():
+    from gametool.campaign_direct_deploy import should_rebuild_formation
+
+    original = ((3, 1, "pandaroo"),)
+    changed = ((3, 2, "pandaroo"),)
+
+    assert should_rebuild_formation(None, original, after_defeat=False)
+    assert not should_rebuild_formation(original, changed, after_defeat=False)
+    assert not should_rebuild_formation(original, original, after_defeat=True)
+    assert should_rebuild_formation(original, changed, after_defeat=True)
+
+
+def test_element_filter_waits_past_stale_roster_frame():
+    from gametool.campaign_direct_deploy import _wait_for_element_filter
+
+    root = Path(__file__).resolve().parents[1]
+    rock = cv2.imread(str(root / "tests/campaign_captures/deployment_ten_of_fifteen_avd.png"))
+    lightning = cv2.imread(str(root / "tests/campaign_captures/roster_lightning_36_2_avd.png"))
+    assert rock is not None and lightning is not None
+    stale = Frame(rock, 0.0, 1)
+    fresh = Frame(lightning, 0.0, 2)
+
+    class Source:
+        def __init__(self):
+            self.frames = iter((stale, fresh))
+            self.calls = 0
+
+        def latest(self):
+            self.calls += 1
+            return next(self.frames)
+
+    class Controller:
+        def __init__(self):
+            self.taps = []
+
+        def tap(self, point):
+            self.taps.append(point)
+
+    source = Source()
+    controller = Controller()
+
+    result = _wait_for_element_filter(source, controller, stale, 360, lambda: False)
+
+    assert result is fresh
+    assert source.calls == 2
+    assert controller.taps == [Point(360, 835)]
+
+
+def _single_pandaroot_game():
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_roster_pandaroot.png"))
+    assert image is not None
+    cleared_image = image.copy()
+    cleared_image[194:530, 105:435] = 50
+    runtime = CampaignRuntime(root / "assets")
+    tatari = runtime.catalog.find_name("Pandaroot")[0]
+    rows = [[None] * 5 for _ in range(5)]
+    rows[2][1] = tatari
+    lookup = FormationLookup(
+        CampaignFormation(35, (55,), "Lv.768", "test", tuple(tuple(row) for row in rows)),
+        "test",
+        (),
+    )
+    frame = Frame(image, 0.0, 1)
+    count = [1]
+    current_image = [image]
+    actions = []
+
+    class Source:
+        def latest(self):
+            return Frame(current_image[0], 0.0, 2)
+
+    class Controller:
+        def tap(self, point):
+            actions.append(("tap", point))
+            if point == Point(505, 443):
+                count[0] = 0
+                current_image[0] = cleared_image
+
+        def swipe(self, start, end, duration_ms):
+            actions.append(("swipe", start, end, duration_ms))
+
+        def drag(self, start, end, duration_ms):
+            actions.append(("drag", start, end, duration_ms))
+            count[0] += 1
+            image_after = current_image[0].copy()
+            image_after[end.y - 40 : end.y + 10, end.x - 25 : end.x + 25] = (255, 0, 0)
+            image_after[start.y - 35 : start.y + 35, start.x - 35 : start.x + 35] //= 2
+            image_after[start.y - 20 : start.y + 20, start.x - 20 : start.x + 20] = (
+                0,
+                255,
+                0,
+            )
+            current_image[0] = image_after
+
+    class CountReader:
+        def read(self, image):
+            return count[0]
+
+    return frame, lookup, Source(), Controller(), runtime.board, CountReader(), count, actions
+
+
+def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert actions[0] == ("tap", Point(505, 443))
+    assert ("tap", Point(240, 835)) in actions
+    assert any(
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(225, 404))
+        for action in actions
+    )
+    assert count[0] == 1
+    assert outcome.deployed == ("Pandaroot",)
+
+
+def test_direct_deploy_uses_compact_row_four_target_on_empty_board():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    rows = [list(row) for row in lookup.formation.board]
+    rows[3][3] = rows[2][1]
+    rows[2][1] = None
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+
+    deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert any(
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(315, 450))
+        for action in actions
+    )
+
+
+def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    controller.tap = lambda point: actions.append(("tap", point))
+
+    with pytest.raises(RuntimeError, match="Recall all"):
+        deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert count[0] == 1
+    assert not any(action[0] == "drag" for action in actions)
+
+
+def test_direct_deploy_raises_when_drag_does_not_add_unit():
+    from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    controller.drag = lambda start, end, duration_ms: actions.append(
+        ("drag", start, end, duration_ms)
+    )
+
+    with pytest.raises(DirectDeploymentError, match="not accepted") as failure:
+        deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert count[0] == 0
+    assert failure.value.diagnostics["observed_count"] == 0
+    assert failure.value.diagnostics["attempts"][0]["name"] == "Pandaroot"
+    assert not failure.value.diagnostics["attempts"][0]["target_changed"]
+    assert len([action for action in actions if action[0] == "drag"]) == 3
+
+
+def test_direct_deploy_retries_only_the_missed_drag():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    rows = [list(row) for row in lookup.formation.board]
+    rows[4][3] = rows[2][1]
+    rows[2][1] = None
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    original_drag = controller.drag
+    attempts = 0
+
+    def intermittent_drag(start, end, duration_ms):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            actions.append(("drag", start, end, duration_ms))
+            return
+        original_drag(start, end, duration_ms)
+
+    controller.drag = intermittent_drag
+    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert attempts == 2
+    assert count[0] == 1
+    assert outcome.deployed == ("Pandaroot",)
+    assert [action[2] for action in actions if action[0] == "drag"] == [
+        Point(315, 496),
+        Point(315, 480),
+    ]
+
+
+def test_direct_deploy_retries_right_edge_cell_below_center():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    rows = [list(row) for row in lookup.formation.board]
+    rows[2][4] = rows[2][1]
+    rows[2][1] = None
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    original_drag = controller.drag
+    attempts = 0
+
+    def intermittent_drag(start, end, duration_ms):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            actions.append(("drag", start, end, duration_ms))
+            return
+        original_drag(start, end, duration_ms)
+
+    controller.drag = intermittent_drag
+    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert count[0] == 1
+    assert outcome.deployed == ("Pandaroot",)
+    assert [action[2] for action in actions if action[0] == "drag"] == [
+        Point(360, 404),
+        Point(360, 388),
+        Point(360, 420),
+    ]
+
+
+def test_direct_deploy_stops_before_dragging_any_card():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+
+    with pytest.raises(InterruptedError):
+        deploy_formation_direct(
+            frame,
+            lookup,
+            source,
+            controller,
+            board,
+            reader,
+            should_stop=lambda: len(actions) >= 1,
+        )
+
+    assert not any(action[0] == "drag" for action in actions)
+
+
+def test_direct_deploy_identifies_each_unchanged_roster_card_once(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[2][2] = runtime.catalog.find_name("Snapshade")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    original = campaign_direct_deploy._identify_roster_card
+    identifications = []
+
+    def identify(image, point, board, element, card_cache):
+        identifications.append(point)
+        return original(image, point, board, element, card_cache)
+
+    monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", identify)
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot", "Snapshade")
+    assert identifications.count(Point(98, 645)) == 1
+    assert identifications.count(Point(187, 645)) == 1
+    assert len([action for action in actions if action[0] == "drag"]) == 2
+
+
+def test_direct_deploy_reads_count_only_after_all_drags():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[2][2] = runtime.catalog.find_name("Snapshade")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    original_read = reader.read
+
+    def read(image):
+        actions.append(("read",))
+        return original_read(image)
+
+    reader.read = read
+    deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    drags = [index for index, action in enumerate(actions) if action[0] == "drag"]
+    assert len(drags) == 2
+    assert all(action[0] != "read" for action in actions[drags[0] + 1 : drags[1]])
+    assert any(action[0] == "read" for action in actions[drags[1] + 1 :])
+
+
+def test_direct_deploy_uses_available_tier_of_the_same_family():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[2][1] = runtime.catalog.find_name("Clucky")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+
+    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert outcome.deployed == ("Cluckeroo",)
+    assert outcome.substitutions == (("Clucky T1", "Cluckeroo T2"),)
+    assert any(action[0] == "drag" and action[1] == Point(454, 645) for action in actions)
+
+
+def test_direct_deploy_uses_t2_when_formation_requests_t3():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[2][1] = runtime.catalog.find_name("Pandarrior")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+
+    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert outcome.substitutions == (("Pandarrior T3", "Pandaroot T2"),)
+    assert any(action[0] == "drag" and action[1] == Point(276, 645) for action in actions)
+
+
+def test_direct_deploy_uses_visible_family_without_roster_scroll(monkeypatch):
+    from gametool import campaign_direct_deploy
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_scroll_roster",
+        lambda source, frame, controller, start, end: pytest.fail("roster scrolled"),
+    )
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert any(action[0] == "drag" and action[1] == Point(276, 645) for action in actions)
+
+
+def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    wanted = runtime.catalog.find_name("Pandaroot")[0]
+    first_page = frame.image.copy()
+    last_page = first_page.copy()
+    last_page[610:680, 240:310] = 200
+    source.latest = lambda: Frame(last_page, 0.0, 2)
+    monkeypatch.setattr(campaign_direct_deploy, "_wait_for_roster", lambda _source, current: current)
+    monkeypatch.setattr(
+        campaign_direct_deploy, "_visible_cards", lambda _image: (Point(276, 645),)
+    )
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_identify_roster_card",
+        lambda image, point, board, element, card_cache: (
+            wanted if image[645, 276, 0] != 200 else None
+        ),
+    )
+    scrolls = iter(
+        (
+            (Frame(last_page, 0.0, 3), True),
+            (Frame(first_page, 0.0, 4), False),
+            (Frame(first_page, 0.0, 5), True),
+        )
+    )
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_scroll_roster",
+        lambda source, frame, controller, start, end: next(scrolls),
+    )
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert any(action[0] == "drag" and action[1] == Point(276, 645) for action in actions)
+
+
+def test_direct_deploy_uses_final_count_without_scanning_target_cell():
+    from gametool.campaign_direct_deploy import deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+
+    def miss_target(start, end, duration_ms):
+        actions.append(("drag", start, end, duration_ms))
+        count[0] += 1
+
+    controller.drag = miss_target
+
+    outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    assert count[0] == 1
+    assert outcome.deployed == ("Pandaroot",)
+
+
+def test_drag_diagnosis_marks_camera_transition_as_uncertain():
+    from gametool.campaign_direct_deploy import _diagnose_drags
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png"))
+    assert before is not None
+    after = cv2.bitwise_not(before)
+    attempt = (
+        "Blitzmane",
+        3,
+        2,
+        Point(143, 745),
+        Point(210, 360),
+        Frame(before, 0.0, 1),
+        Frame(after, 0.0, 2),
+    )
+
+    diagnosis = _diagnose_drags([attempt])[0]
+
+    assert diagnosis["camera_transition"] is True
+    assert diagnosis["target_changed"] is None
+
+
+def test_live_roster_identifies_zapantler_after_other_cards_are_deployed():
+    from gametool.campaign_deploy import _identify_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    card = _identify_roster_card(image, Point(54, 745), board, "lightning")
+
+    assert card is not None
+    assert (card.name, card.tier) == ("Zapantler", 3)
+
+
+def test_direct_deploy_reuses_cached_family_on_next_run(tmp_path, monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_card_cache import CampaignCardCache
+
+    matches: list[tuple[str, int] | None] = []
+    original = CampaignCardCache.match
+
+    def match(self, image, point, state, element):
+        result = original(self, image, point, state, element)
+        matches.append(result)
+        return result
+
+    monkeypatch.setattr(CampaignCardCache, "match", match)
+    first_pass_hits = None
+    for pass_number in range(2):
+        frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+        campaign_direct_deploy.deploy_formation_direct(
+            frame,
+            lookup,
+            source,
+            controller,
+            board,
+            reader,
+            card_cache=CampaignCardCache(
+                tmp_path, "emulator-5554", Path(__file__).resolve().parents[1] / "assets"
+            ),
+        )
+        if pass_number == 0:
+            first_pass_hits = sum(result is not None for result in matches)
+
+    assert first_pass_hits == 0
+    assert any(result is not None for result in matches)

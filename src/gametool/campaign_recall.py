@@ -250,6 +250,19 @@ class CampaignDeploymentCountReader:
         ]
         slash_index = int(np.argmax(slash_scores))
         if slash_scores[slash_index] < 0.7 or slash_index not in (1, 2):
+            badge_count = self._occupied_count(image)
+            if badge_count is not None and any(
+                all(
+                    max(
+                        1.0 - float(np.abs(glyph.astype(float) - sample.astype(float)).mean())
+                        for sample in self.templates[digit]
+                    )
+                    >= 0.75
+                    for glyph, digit in zip(glyphs[index : index + 2], (1, 5), strict=True)
+                )
+                for index in range(1, len(glyphs) - 1)
+            ):
+                return badge_count
             return None
         suffix = glyphs[slash_index + 1 :]
         if len(suffix) < 2 or any(

@@ -608,6 +608,40 @@ def test_postmessage_maps_normalized_tap_to_child_client_coordinates():
     assert calls == [(2, 0x201, 1, (960 << 16) | 540), (2, 0x202, 0, (960 << 16) | 540)]
 
 
+def test_postmessage_drag_holds_card_until_destination(monkeypatch):
+    calls = []
+    monkeypatch.setattr(windows.time, "sleep", lambda seconds: None)
+    controller = PostMessageInput(
+        Viewport(2, "", 0, 0, 540, 960),
+        lambda hwnd, message, wparam, lparam: calls.append((message, wparam, lparam)),
+    )
+
+    controller.drag(Point(276, 645), Point(210, 360), 900)
+
+    assert calls[0] == (0x201, 1, (645 << 16) | 276)
+    assert any(message == 0x200 and wparam == 1 for message, wparam, _ in calls[1:-1])
+    assert calls[-1] == (0x202, 0, (360 << 16) | 210)
+
+
+def test_window_drag_uses_active_input_backend():
+    source = SimpleNamespace(window_valid=True, last_input_backend="window")
+    drags = []
+
+    class Input:
+        def __init__(self, name):
+            self.name = name
+
+        def drag(self, start, end, duration_ms):
+            drags.append((self.name, start, end, duration_ms))
+
+    control = windows.WindowOrAdbInput(source, Input("window"), Input("adb"))
+    control.drag(Point(276, 645), Point(210, 360), 900)
+    source.window_valid = False
+    control.drag(Point(276, 645), Point(210, 360), 900)
+
+    assert [entry[0] for entry in drags] == ["window", "adb"]
+
+
 def test_sendinput_fallback_uses_windows_sendinput_api():
     class User32:
         def __init__(self):

@@ -24,7 +24,7 @@ class CampaignHomeDetector:
         self.anchors = (
             self._anchor(reference, Rect(13, 558, 280, 42)),
             self._anchor(reference, Rect(88, 887, 206, 65)),
-            self._anchor(reference, Rect(309, 887, 213, 65)),
+            self._anchor(reference, Rect(500, 887, 18, 65)),
         )
 
     @staticmethod
@@ -39,14 +39,16 @@ class CampaignHomeDetector:
     def detect(self, image: np.ndarray) -> float | None:
         if image.shape[:2] != (960, 540):
             return None
-        matches = [anchor.match(image) for anchor in self.anchors[:2]]
+        matches = [anchor.match(image) for anchor in self.anchors[1:]]
         if any(match is None for match in matches):
             return None
         return min(match.score for match in matches if match is not None)
 
     def deployment_bar_visible(self, image: np.ndarray) -> bool:
-        """Only the deployment screen exposes the Tatari count banner."""
-        return image.shape[:2] == (960, 540) and self.anchors[0].match(image) is not None
+        """Recognize the two deployment controls while the Tatari count changes."""
+        return image.shape[:2] == (960, 540) and all(
+            anchor.match(image) is not None for anchor in self.anchors[1:]
+        )
 
 
 class GameHomeBattleDetector:

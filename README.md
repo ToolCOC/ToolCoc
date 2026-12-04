@@ -100,7 +100,7 @@ Có thể dùng `uv run gametool diagnose --config config/cozy_farm.yaml --image
 để xem điểm nhận diện từ ảnh đã lưu. Trên AVD, thao tác thu nhỏ gửi phím Android
 `KEYCODE_ZOOM_OUT`; nếu game không phản hồi, tool tạm dừng và lưu ảnh để kiểm tra.
 
-## Chiến dịch — thu hồi, bổ sung và xếp đội hình
+## Chiến dịch — kéo đội hình trực tiếp
 
 Mở màn triển khai đội hình Chiến dịch trên LDPlayer như ảnh mẫu, chọn tab **Chiến dịch**
 và bấm **Start**. Tool kiểm tra độ phân giải 1080×1920, 480 DPI, rồi đối
@@ -113,64 +113,25 @@ Muốn thay đội hình, bấm **Tùy chỉnh** trước **Start**. Khi tool n�
 bấm ô cần đổi, tìm Tatari theo tên hoặc hệ, chọn Tatari rồi bấm **Start** lần nữa để tiếp tục.
 Nút **Dùng đề xuất** chuyển lại đội hình mặc định. Chỉnh sửa được giữ cho cùng mã màn
 trong phiên chạy hiện tại; sang màn khác sẽ nạp đội hình của màn mới.
-Nếu trạng thái báo chưa nhận diện được thanh số lượng Tatari dù màn triển khai đang mở,
-bấm **Stop**, chụp ảnh màn game và lấy `events.jsonl` trong thư mục log để kiểm tra mẫu nhận diện.
-Nếu không đọc được mã màn, tool lưu `unknown_stage.png`. Dữ liệu đội hình có
-trong `assets/campaign/formations.json`. Tab nhận diện Tatari trên bàn, click những Tatari ngoài đội hình đề
-xuất khi điểm khớp đủ chắc chắn, rồi đọc lại số lượng đã triển khai. Sau bước thu hồi,
-tool dùng lại đội hình và kết quả quét bàn cờ để tìm Tatari còn thiếu, lọc thẻ theo hệ,
-nhận diện sprite trong thẻ trước khi chọn và bỏ qua màu nền tier. Sau khi chọn, tool đọc
-lại số lượng triển khai; nếu tên trên bàn nhận chắc nhưng khác tên trên thẻ, tool dừng
-và giữ nguyên thẻ để kiểm tra, tránh thu hồi nhầm.
-Sau khi chọn hệ, tool kiểm tra ngay các thẻ đang thấy, rồi cuộn sang phải từng bước khoảng
-một chiều rộng thẻ. Nếu game giữ vị trí cuộn cũ và thẻ vẫn chưa tìm thấy ở mép phải,
-tool mới cuộn ngược sang trái;
-nếu không tìm được mục cần thiết, log ghi tên còn thiếu. Mẫu thẻ đã xác minh được lưu
-trong cache local theo AVD; khi sao hoặc hình Tatari đổi, tool thử lại bằng sprite trong
-assets, kể cả phần thân không bị phụ kiện che mặt, rồi cập nhật cache sau khi chọn thành công.
-Khi đủ số Tatari mà form đề xuất, tool
-tính trước các lượt kéo tới ô trống, xác minh lượt kéo đầu rồi gửi tối đa 7 thao tác liên tục
-trước lần chụp tiếp theo. Lệnh kéo dùng 1200 ms theo thời lượng đã xác minh trên AVD; nếu số lượng hoặc tên quân không
-chắc chắn, tool dừng trước khi kéo tiếp và lưu chẩn đoán. Khi các quân đúng ô, tool
-bấm **Tự Động Chiến Đấu** để lưu đội hình và xác minh màn chiến đấu đã mở. Khi mở tab,
-runtime nạp manifest, đội hình local và mẫu sprite một lần trong nền; các lượt tiếp theo
-dùng lại dữ liệu trong bộ nhớ.
-Tool chỉ thao tác khi thanh **Đã triển khai** hiện trên màn xếp đội hình. Khi gặp nút
-**Trùm!** trên bản đồ, tool bấm nút để mở màn xếp đội hình; khi thấy nút **Tiếp Tục**
-sau trận, tool bấm để trở về bản đồ. Khi đang tự động chiến đấu, tool chỉ chờ. Danh sách thẻ được so sau khi đã hết hiệu ứng đàn hồi ở mép, tránh vuốt
-lặp lại khi không còn thẻ mới.
-Nếu trận thất bại, tool ghi số lần thua theo AVD và mã ải vào `losses.json`, bấm **Thử Lại**
-và áp dụng lại đội hình đang chọn. Tool dừng ở màn thất bại khi cùng một ải đã thua 3 lần;
-khi sang ải mới, số lần thua của ải trước được xóa. Lệnh `bun run test:campaign` theo dõi
-trận sau khi vào Tự Động Chiến Đấu để xử lý luồng này.
-Mỗi lượt thêm giới hạn mặc định 12 thẻ thử và 120 giây; CLI cho phép điều chỉnh bằng
-`--max-deploy-attempts` và `--max-deploy-seconds`. Khi đạt giới hạn, báo cáo giữ danh sách
-còn thiếu để kiểm tra tiếp.
+Lần đầu chạy, tool bấm **Thu hồi tất cả**, lọc túi theo hệ rồi kéo đúng Tatari và tier
+đến ô của đội hình đề xuất. Tool không quét toàn bộ bàn cờ; sau khi kéo hết mới đọc tổng số
+đã triển khai. Cache thẻ được nạp khi worker bắt đầu và cập nhật ngay sau khi nhận diện;
+tiến hóa hoặc đổi sao làm ảnh thẻ đổi sẽ khiến cache miss và nhận diện lại.
+
+Sau khi vào **Tự Động Chiến Đấu**, tool giữ chu kỳ kiểm tra hiện tại và không xếp lại
+giữa các màn. Chỉ sau khi thua, nếu đội hình đề xuất khác đội hình đã đặt, tool mới thu hồi
+và kéo lại. Tool tự bấm **Chiến Đấu** trên bản đồ chương. Nếu thiếu đúng Tatari/tier,
+tổng triển khai cuối không đủ, hoặc ảnh không rõ, tool dừng và ghi chẩn đoán tại thư mục log.
+Chẩn đoán lỗi kéo chứa số lượng, thẻ đã chọn, tọa độ kéo và thay đổi ảnh ở từng ô.
 
 Để thử trực tiếp trên AVD đang hiển thị màn Chiến dịch:
 
 ```bash
-bun run test:campaign -- emulator-5554 --dry-run
 bun run test:campaign -- emulator-5554
 ```
 
-Nếu đã chọn đủ số quân của form và chỉ cần tiếp tục xếp đội hình, dùng
-`gametool campaign-arrange --serial emulator-5554`. Lệnh này bỏ qua quét thẻ, thu hồi và
-triển khai, rồi tự mở Tự Động Chiến Đấu khi xác minh đội hình xong.
-
-`--dry-run` chỉ in ứng viên và thời gian quét. Lệnh chạy thật click hết ứng viên đủ chắc
-trong từng lượt, chụp ngay sau click rồi đọc lại tới khi số triển khai giảm đúng hoặc hết
-thời gian chờ; nếu còn ứng viên
-thì quét lại với cùng runtime đã nạp. Kết quả và ảnh trước/sau nằm ở
-`output/campaign_e2e/`. Tiến độ và thời gian từng bước hiện ngay trên terminal qua stderr;
-JSON kết quả cuối cùng vẫn nằm ở stdout để có thể chuyển tiếp sang file hoặc công cụ khác.
-Sau khi hết ứng viên thu hồi đủ chắc chắn, lệnh chạy thật tiếp tục thêm Tatari còn thiếu
-và ghi `deployed`, `missing`, `deployment_attempts` trong JSON.
-Mỗi ô quét có `reason` (`empty_slot`, `low_score`, `ambiguous_match`, `recommended` hoặc
-`recall_candidate`) cùng ứng viên và điểm khớp. Khi không có ứng viên chắc chắn, không đọc
-được mã màn hoặc số triển khai sai sau click, tool lưu `diagnosis_*.json` và ảnh cùng tên
-trong đúng thư mục log Chiến dịch. File ghi điểm của ba mốc trang chủ, mẫu mã màn, từng ký tự
-số triển khai và lý do giữ lại từng ô Tatari.
+Lệnh thử nghiệm gọi cùng worker với tab Chiến dịch, dừng sau khi vào trận đầu tiên và
+ghi sự kiện JSON vào terminal. Ảnh và chẩn đoán nằm trong `output/campaign_e2e/`.
 
 Đội hình được chuẩn hóa thành `CampaignFormation` với lưới 5 × 5 và đường dẫn ảnh Tatari
 cục bộ. `CampaignFormationResolver` thử các nguồn theo thứ tự: bản JSON đóng gói trước,

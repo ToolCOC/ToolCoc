@@ -18,28 +18,13 @@ import cv2
 
 from gametool import __version__
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
-from gametool.campaign_arrange import arrange_formation, start_auto_battle
-from gametool.campaign_board_assignment import (
-    suppress_recall_for_complete_board,
-    verified_campaign_inventory,
-    verified_partial_recommended_inventory,
-)
-from gametool.campaign_board_memory import (
-    CampaignBoardMemory,
-    infer_inventory_from_board_memory,
-    infer_inventory_from_prior_board,
-    load_board_memory,
-    rank_from_board_memory,
-    save_board_memory,
-)
+from gametool.campaign_arrange import start_auto_battle
 from gametool.campaign_card_cache import CampaignCardCache
-from gametool.campaign_deploy import deploy_missing
-from gametool.campaign_recall import (
-    campaign_board_grid,
-    confirm_recall_count,
-    confirm_recall_with_adb_retry,
-    recall_slot_reason,
-    select_recall_candidates,
+from gametool.campaign_direct_deploy import (
+    DirectDeploymentError,
+    deploy_formation_direct,
+    formation_signature,
+    should_rebuild_formation,
 )
 from gametool.campaign_retry import CampaignLossTracker, retry_if_defeated
 from gametool.campaign_runtime import CampaignRuntimeCache
@@ -1657,8 +1642,13 @@ class GameToolWindow:
         finally:
             self.messages.put({"event": "worker_done"})
 
-    def run_campaign_worker(self) -> None:
-        output = data_root() / "campaign/output"
+    def run_campaign_worker(
+        self,
+        *,
+        device: tuple[Path, str, str] | None = None,
+        output: Path | None = None,
+    ) -> None:
+        output = output or data_root() / "campaign/output"
         runtime = None
         last_frame = None
 
@@ -1668,11 +1658,11 @@ class GameToolWindow:
             self._emit_worker_event(output, event)
 
         try:
-            adb_path, serial, title = discover_ldplayer()
+            adb_path, serial, title = device or discover_ldplayer()
             emit({"event": "device", "title": title, "serial": serial})
             adb = AdbClient(str(adb_path), serial)
             density = adb.display_density()
-            fast_capture = sys.platform == "win32"
+            fast_capture = sys.platform == "win32" and device is None
             source: AdbFrameSource | WgcSource
             controller: InputController
             fallback_source: AdbFrameSource | None = None
@@ -1693,6 +1683,7 @@ class GameToolWindow:
                 cache = CampaignRuntimeCache(resource_root() / "assets")
                 self.campaign_runtime_cache = cache
             runtime = cache.get()
+            card_cache = CampaignCardCache(output / "card_cache", serial, resource_root() / "assets")
             detector = runtime.home
             stage_reader = runtime.stage
             loss_tracker = CampaignLossTracker(output / "losses.json", serial)
@@ -1704,7 +1695,10 @@ class GameToolWindow:
                 boss_clicked = False
                 game_home_clicked = False
                 continue_clicked = False
+                chapter_battle_clicked = False
                 battle_stage: str | None = None
+                deployed_signature: tuple[tuple[int, int, str], ...] | None = None
+                after_defeat = False
                 while not self.campaign_control.stop_event.is_set():
                     frame = source.latest()
                     if frame is None:
@@ -1764,6 +1758,7 @@ class GameToolWindow:
                             if retry.reason != "retry":
                                 return
                             battle_stage = retry.stage
+                            after_defeat = True
                             transition_deadline = time.monotonic() + 60
                             continue
                         continue_point = runtime.continue_button.detect(frame.image)
@@ -1777,6 +1772,19 @@ class GameToolWindow:
                             transition_deadline = time.monotonic() + 60
                         elif continue_point is None:
                             continue_clicked = False
+                        unlock = getattr(runtime, "unlock", None)
+                        chapter_battle_point = (
+                            unlock.battle_button(frame.image) if unlock is not None else None
+                        )
+                        if chapter_battle_point is None:
+                            chapter_battle_clicked = False
+                        elif not chapter_battle_clicked:
+                            controller.tap(chapter_battle_point)
+                            emit({"event": "campaign_chapter_battle_entry"})
+                            chapter_battle_clicked = True
+                            transition_deadline = time.monotonic() + 60
+                            self.campaign_control.stop_event.wait(0.5)
+                            continue
                         boss_point = runtime.boss.detect(frame.image)
                         if continue_point is None and boss_point is not None and not boss_clicked:
                             controller.tap(boss_point)
@@ -1874,353 +1882,75 @@ class GameToolWindow:
                                 emit({"event": "stopped"})
                                 return
                         lookup = editor.active_lookup()
-                        recommended = {
-                            placement.tatari.family.casefold() for placement in lookup.positions
-                        }
-                        target_count = len(lookup.positions)
-                        scan_started = time.perf_counter()
-                        scan_backend = getattr(source, "last_backend", "adb")
-                        count_before = runtime.count.read(frame.image)
-                        verified_board = verified_campaign_inventory(
-                            frame.image,
-                            runtime.board,
-                            recommended,
-                            {placement.tatari.name.casefold() for placement in lookup.positions},
-                            count_before,
-                        )
-                        memory = (
-                            CampaignBoardMemory(f"{chapter}-{stage}", verified_board, frame.image)
-                            if verified_board is not None
-                            else load_board_memory(output, serial, runtime)
-                        )
-                        slots = () if verified_board is not None else rank_from_board_memory(
-                            frame.image, count_before, memory, runtime
-                        )
-                        memory_used = slots is not None and verified_board is None
-                        if slots is None:
-                            slots = runtime.board.rank_slots(frame.image, recommended)
-                        candidates = (
-                            () if verified_board is not None
-                            else select_recall_candidates(slots, recommended)
-                        )
-                        if not candidates and not memory_used and verified_board is None:
-                            retry_frame = source.latest()
-                            if (
-                                retry_frame is not None
-                                and detector.detect(retry_frame.image) is not None
-                            ):
-                                slots = runtime.board.rank_slots(
-                                    retry_frame.image, recommended, slots
-                                )
-                                candidates = select_recall_candidates(slots, recommended)
-                                frame = retry_frame
-                        count_before = runtime.count.read(frame.image)
-                        candidates = suppress_recall_for_complete_board(
-                            frame.image, runtime.board, recommended, count_before, candidates,
-                            from_verified_memory=memory_used,
-                        )
-                        candidates = candidates[:1]
-                        needs_recall_diagnosis = (
-                            not candidates and count_before != target_count and verified_board is None
-                        )
-                        diagnosis_path = None
-                        scan_ms = round((time.perf_counter() - scan_started) * 1000, 1)
-                        recalled = []
-                        if not detector.deployment_bar_visible(frame.image):
-                            emit({"event": "campaign_waiting_for_bar"})
-                            return
-                        for _, item in candidates:
-                            if self.campaign_control.stop_event.is_set():
-                                emit({"event": "stopped"})
-                                return
-                            controller.tap(item.point)
-                            recalled.append(item.tatari.name)
-                            if self.campaign_control.stop_event.wait(0.4):
-                                emit({"event": "stopped"})
-                                return
-                        if recalled:
-                            if count_before is None:
-                                raise RuntimeError("Chưa đọc được số triển khai trước khi thu hồi")
-                            expected = count_before - len(recalled)
-                            on_read = lambda value, elapsed, expected=expected: emit(
-                                {
-                                    "event": "campaign_count_progress",
-                                    "count": value,
-                                    "expected": expected,
-                                    "elapsed_ms": round(elapsed, 1),
-                                }
-                            )
-                            if (
-                                fallback_source is not None
-                                and fallback_input is not None
-                                and getattr(source, "last_input_backend", None) == "window"
-                            ):
-                                slot = candidates[0][0]
-                                confirmation = confirm_recall_with_adb_retry(
-                                    source, runtime.count, expected, count_before,
-                                    fallback_source, fallback_input,
-                                    campaign_board_grid(frame.image).center(slot.row, slot.column),
-                                    timeout_s=2, retry_timeout_s=5,
-                                    should_stop=self.campaign_control.stop_event.is_set,
-                                    on_read=on_read,
-                                    on_retry=lambda: emit({
-                                        "event": "campaign_recall_retry",
-                                        "row": slot.row,  # noqa: B023 - synchronous callback
-                                        "column": slot.column,  # noqa: B023 - synchronous callback
-                                        "backend": "adb",
-                                    }),
-                                )
-                            else:
-                                confirmation = confirm_recall_count(
-                                    source, runtime.count, expected, timeout_s=12,
-                                    should_stop=self.campaign_control.stop_event.is_set,
-                                    on_read=on_read,
-                                )
-                            if confirmation.stopped:
-                                emit({"event": "stopped"})
-                                return
-                            after = confirmation.frame
-                            count_after = confirmation.count
-                            verified = confirmation.verified
-                            readings = confirmation.readings
-                        else:
-                            after = source.latest()
-                            count_after = (
-                                runtime.count.read(after.image) if after is not None else None
-                            )
-                            verified = count_before is not None and count_after == count_before
-                            readings = (count_after,)
-                        if after is None or detector.detect(after.image) is None:
-                            raise RuntimeError("Không đọc được màn Chiến dịch sau khi thu hồi")
-                        if not verified and diagnosis_path is None:
-                            diagnosis_path = runtime.save_diagnosis(
-                                output, after.image, "count_mismatch", slots, recommended
-                            )
-                        screenshot = output / "recall_after.png"
-                        output.mkdir(parents=True, exist_ok=True)
-                        if not cv2.imwrite(str(screenshot), after.image):
-                            raise OSError(f"Could not save screenshot: {screenshot}")
-                        last_frame = after
-                        arrange_ready = verified and count_after == target_count
-                        known_inventory = (
-                            set(verified_board.values())
-                            if verified_board is not None
-                            else {
-                                slot.candidates[0].tatari.family.casefold()
-                                for slot in slots
-                                if slot.candidates
-                                and (slot.row, slot.column)
-                                not in {(selected.row, selected.column) for selected, _ in candidates}
-                                and (
-                                    memory_used
-                                    or recall_slot_reason(slot, recommended) == "recommended"
-                                )
-                            }
-                        )
-                        inventory_ready = (
-                            count_after is not None
-                            and len(known_inventory) == count_after
-                            and known_inventory <= recommended
-                        )
-                        if not inventory_ready:
-                            recovered = infer_inventory_from_board_memory(
-                                memory, slots, recommended, count_after
-                            )
-                            if recovered is not None:
-                                known_inventory = recovered
-                                inventory_ready = True
-                        if not inventory_ready and verified:
-                            recovered = infer_inventory_from_prior_board(
-                                memory,
-                                after.image,
-                                runtime.board,
-                                recommended,
-                                {placement.tatari.name.casefold() for placement in lookup.positions},
-                                count_after,
-                            )
-                            if recovered is not None:
-                                known_inventory = recovered
-                                inventory_ready = True
-                        if (
-                            not inventory_ready
-                            and verified
-                            and count_after is not None
-                            and count_after < target_count
+                        signature = formation_signature(lookup)
+                        if should_rebuild_formation(
+                            deployed_signature, signature, after_defeat=after_defeat
                         ):
-                            partial_board = verified_partial_recommended_inventory(
-                                after.image,
-                                runtime.board,
-                                recommended,
-                                {placement.tatari.name.casefold() for placement in lookup.positions},
-                                count_after,
-                            )
-                            if partial_board is not None:
-                                known_inventory = set(partial_board.values())
-                                inventory_ready = True
-                        if needs_recall_diagnosis and not inventory_ready and diagnosis_path is None:
-                            diagnosis_path = runtime.save_diagnosis(
-                                output, frame.image, "no_confident_candidates", slots, recommended
-                            )
-                        emit(
-                            {
-                                "event": "campaign_recall",
-                                "recalled": recalled,
-                                "deployed_before": count_before,
-                                "deployed_after": count_after,
-                                "verified": verified,
-                                "count_readings": readings,
-                                "frame": str(screenshot),
-                                "diagnosis": str(diagnosis_path) if diagnosis_path else None,
-                                "scan_ms": scan_ms,
-                                "capture_backend": scan_backend,
-                            }
-                        )
-                        if (
-                            verified
-                            and count_after is not None
-                            and count_after < target_count
-                            and inventory_ready
-                            and not self.campaign_control.stop_event.is_set()
-                            and detector.deployment_bar_visible(after.image)
-                        ):
-                            card_cache = CampaignCardCache(output / "card_cache", serial)
-                            for scan in range(2):
-                                deployment = deploy_missing(
-                                    after,
+                            emit({"event": "campaign_deploy_progress", "message": "Đang thu hồi và đặt đội hình trực tiếp"})
+                            try:
+                                deployment = deploy_formation_direct(
+                                    frame,
                                     lookup,
-                                    slots,
-                                    {(slot.row, slot.column) for slot, _ in candidates},
                                     source,
                                     controller,
                                     runtime.board,
                                     runtime.count,
-                                    known_families=known_inventory,
-                                    can_act=detector.deployment_bar_visible,
                                     should_stop=self.campaign_control.stop_event.is_set,
                                     on_progress=lambda message: emit(
                                         {"event": "campaign_deploy_progress", "message": message}
                                     ),
                                     card_cache=card_cache,
                                 )
-                                last_frame = deployment.frame
-                                still_missing = {
-                                    placement.tatari.family.casefold()
-                                    for placement in lookup.positions
-                                    if placement.tatari.name in deployment.missing
-                                }
-                                retrying = (
-                                    deployment.reason == "not_found"
-                                    and bool(still_missing)
-                                    and scan == 0
-                                    and not self.campaign_control.stop_event.is_set()
-                                    and runtime.count.read(deployment.frame.image)
-                                    == target_count - len(still_missing)
-                                )
-                                screenshot = output / (
-                                    "deployment_after.png"
-                                    if scan == 0 else "deployment_retry_after.png"
-                                )
-                                if not cv2.imwrite(str(screenshot), deployment.frame.image):
-                                    raise OSError(f"Could not save screenshot: {screenshot}")
-                                emit(
-                                    {
-                                        "event": "campaign_deploy",
-                                        "deployed": deployment.deployed,
-                                        "missing": deployment.missing,
-                                        "reason": deployment.reason,
-                                        "attempts": deployment.attempts,
-                                        "frame": str(screenshot),
-                                        "scan": scan + 1,
-                                        "retrying": retrying,
-                                    }
-                                )
-                                if not retrying:
-                                    break
-                                known_inventory = recommended - still_missing
-                                after = deployment.frame
-                                emit(
-                                    {
-                                        "event": "campaign_deploy_progress",
-                                        "message": "Chưa tìm thấy "
-                                        + ", ".join(deployment.missing)
-                                        + "; đang quét lại thẻ một lượt",
-                                    }
-                                )
-                            arrange_ready = (
-                                deployment.reason in ("complete", "capacity")
-                                and runtime.count.read(deployment.frame.image) == target_count
-                            )
-                        elif verified and count_after is not None and count_after < target_count:
-                            if recalled:
-                                emit({"event": "campaign_recall_progress", "count": count_after})
-                                continue
-                            emit({"event": "campaign_inventory_unverified"})
-                        if arrange_ready and not self.campaign_control.stop_event.is_set():
-                            emit({"event": "campaign_arrange_progress"})
-                            arrangement = arrange_formation(
-                                last_frame,
-                                lookup,
-                                source,
-                                controller,
-                                runtime.board,
-                                runtime.count.read,
-                                can_act=detector.deployment_bar_visible,
-                                prior_board=memory,
-                                should_stop=self.campaign_control.stop_event.is_set,
-                            )
-                            last_frame = arrangement.frame
-                            screenshot = output / "arrangement_after.png"
-                            if not cv2.imwrite(str(screenshot), arrangement.frame.image):
+                            except InterruptedError:
+                                emit({"event": "stopped"})
+                                return
+                            frame = deployment.frame
+                            last_frame = frame
+                            deployed_signature = signature
+                            screenshot = output / "deployment_after.png"
+                            output.mkdir(parents=True, exist_ok=True)
+                            if not cv2.imwrite(str(screenshot), frame.image):
                                 raise OSError(f"Could not save screenshot: {screenshot}")
-                            diagnosis = (
-                                runtime.save_diagnosis(
-                                    output, arrangement.frame.image, arrangement.reason
-                                )
-                                if not arrangement.verified
-                                else None
-                            )
-                            emit(
-                                {
-                                    "event": "campaign_arrange",
-                                    "reason": arrangement.reason,
-                                    "verified": arrangement.verified,
-                                    "planned": len(arrangement.planned),
-                                    "sent": len(arrangement.sent),
-                                    "unresolved": arrangement.unresolved,
-                                    "frame": str(screenshot),
-                                    "diagnosis": str(diagnosis) if diagnosis else None,
-                                }
-                            )
-                            if (
-                                arrangement.verified
-                                and not self.campaign_control.stop_event.is_set()
-                            ):
-                                save_board_memory(
-                                    output,
-                                    serial,
-                                    f"{chapter}-{stage}",
-                                    lookup,
-                                    arrangement.frame.image,
-                                )
-                                emit({"event": "campaign_battle_progress"})
-                                battle_stage = f"{chapter}-{stage}"
-                                battle = start_auto_battle(
-                                    source,
-                                    controller,
-                                    runtime.home.deployment_bar_visible,
-                                )
-                                battle_frame = output / "battle_after.png"
-                                if not cv2.imwrite(str(battle_frame), battle.frame.image):
-                                    raise OSError(f"Could not save screenshot: {battle_frame}")
-                                emit(
-                                    {
-                                        "event": "campaign_battle",
-                                        "started": battle.started,
-                                        "frame": str(battle_frame),
-                                    }
-                                )
-                                if battle.started:
-                                    continue
+                            emit({
+                                "event": "campaign_deploy",
+                                "deployed": deployment.deployed,
+                                "substitutions": [
+                                    {"requested": requested, "used": used}
+                                    for requested, used in getattr(deployment, "substitutions", ())
+                                ],
+                                "missing": (),
+                                "reason": "complete",
+                                "attempts": len(deployment.deployed),
+                                "frame": str(screenshot),
+                            })
+                        elif after_defeat:
+                            emit({
+                                "event": "campaign_formation_reused",
+                                "stage": f"{chapter}-{stage}",
+                            })
+                        after_defeat = False
+                        if self.campaign_control.stop_event.is_set():
+                            emit({"event": "stopped"})
+                            return
+                        emit({"event": "campaign_battle_progress"})
+                        battle_stage = f"{chapter}-{stage}"
+                        battle = start_auto_battle(
+                            source,
+                            controller,
+                            runtime.home.deployment_bar_visible,
+                        )
+                        last_frame = battle.frame
+                        battle_frame = output / "battle_after.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(battle_frame), battle.frame.image):
+                            raise OSError(f"Could not save screenshot: {battle_frame}")
+                        emit({
+                            "event": "campaign_battle",
+                            "started": battle.started,
+                            "frame": str(battle_frame),
+                        })
+                        if battle.started:
+                            continue
                         return
                 if self.campaign_control.stop_event.is_set():
                     emit({"event": "stopped"})
@@ -2244,6 +1974,8 @@ class GameToolWindow:
             finally:
                 source.stop()
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
+            if isinstance(error, DirectDeploymentError):
+                last_frame = error.frame
             diagnosis = None
             if runtime is not None and last_frame is not None:
                 try:
@@ -2255,6 +1987,11 @@ class GameToolWindow:
                     "event": "error",
                     "reason": str(error),
                     **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                    **(
+                        {"drag_diagnostics": error.diagnostics}
+                        if isinstance(error, DirectDeploymentError)
+                        else {}
+                    ),
                 }
             )
         finally:
@@ -2352,51 +2089,24 @@ class GameToolWindow:
                         self.campaign_status_var.set(
                             "Chọn Tatari trên bảng rồi bấm Start để tiếp tục."
                         )
-                    case "campaign_recall":
-                        before = event["deployed_before"]
-                        after = event["deployed_after"]
-                        self.campaign_status_var.set(
-                            f"Đã thu hồi {len(event['recalled'])} Tatari · {before} → {after}"
-                            if event["verified"]
-                            else "Đã click thu hồi; cần kiểm tra lại số lượng triển khai"
-                        )
-                        self.append_log(
-                            "Thu hồi",
-                            f"{', '.join(event['recalled']) or 'Không cần thu hồi'} · "
-                            f"{before} → {after} · {'đã xác nhận' if event['verified'] else 'chưa xác nhận'}",
-                            module="campaign",
-                        )
-                        if event.get("diagnosis"):
-                            self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
-                    case "campaign_count_progress":
-                        self.append_log(
-                            "Đếm lại",
-                            f"{event['count']}/15 · cần {event['expected']}/15 · "
-                            f"{event['elapsed_ms']} ms",
-                            module="campaign",
-                        )
                     case "campaign_deploy_progress":
                         self.campaign_status_var.set(event["message"])
                         self.append_log("Triển khai", event["message"], module="campaign")
                     case "campaign_deploy":
                         self.campaign_status_var.set(
-                            f"Chưa tìm thấy {', '.join(event['missing'])}; đang quét lại thẻ"
-                            if event.get("retrying")
-                            else f"Dừng: chưa tìm thấy {', '.join(event['missing'])} "
-                            f"sau {event.get('scan', 1)} lượt quét thẻ"
-                            if event["reason"] == "not_found"
-                            else f"Đã thêm {len(event['deployed'])} Tatari · "
-                            f"còn thiếu {len(event['missing'])} · {event['reason']}"
+                            f"Đã kéo {len(event['deployed'])} Tatari vào đội hình"
                         )
                         self.append_log(
                             "Triển khai",
-                            f"Đã thêm: {', '.join(event['deployed']) or 'không có'}; "
-                            f"còn thiếu: {', '.join(event['missing']) or 'không có'} · "
-                            f"{event['reason']} · lượt {event.get('scan', 1)}",
+                            f"Đã kéo: {', '.join(event['deployed'])}",
                             module="campaign",
                         )
-                    case "campaign_arrange_progress":
-                        self.campaign_status_var.set("Đang xếp đội hình bằng kéo thả...")
+                    case "campaign_formation_reused":
+                        self.campaign_status_var.set("Đội hình không đổi; đang thử lại")
+                        self.append_log(
+                            "Đội hình", f"Dùng lại đội hình cho màn {event['stage']}",
+                            module="campaign",
+                        )
                     case "campaign_waiting_for_bar":
                         self.campaign_status_var.set(
                             "Chưa nhận diện được thanh số lượng Tatari trên màn game."
@@ -2410,6 +2120,9 @@ class GameToolWindow:
                             self._campaign_wait_notice_logged = True
                     case "campaign_boss_entry":
                         self.campaign_status_var.set("Đã mở Trùm; đang chờ thanh đội hình")
+                    case "campaign_chapter_battle_entry":
+                        self.campaign_status_var.set("Đã bấm Chiến Đấu; đang chờ màn kế tiếp")
+                        self.append_log("Chiến Đấu", "Đã bấm nút trên bản đồ", module="campaign")
                     case "campaign_continue":
                         self.campaign_status_var.set("Đã bấm Tiếp Tục; đang chờ màn kế tiếp")
                     case "campaign_retry":
@@ -2426,29 +2139,11 @@ class GameToolWindow:
                             f"Ải {event['stage']} · thua {event['losses']}/3 · {event['reason']}",
                             module="campaign",
                         )
-                    case "campaign_arrange":
-                        self.campaign_status_var.set(
-                            f"Đã xếp đội hình: {event['sent']}/{event['planned']} lần kéo"
-                            if event["verified"]
-                            else f"Dừng xếp đội hình: {event['reason']}"
-                        )
-                        self.append_log(
-                            "Xếp đội hình",
-                            f"{event['sent']}/{event['planned']} lần kéo · {event['reason']}"
-                            + (
-                                f" · chưa xác nhận: {', '.join(event['unresolved'])}"
-                                if event["unresolved"]
-                                else ""
-                            ),
-                            module="campaign",
-                        )
-                        if event["diagnosis"]:
-                            self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
                     case "campaign_battle_progress":
-                        self.campaign_status_var.set("Đang mở Tự động chiến đấu để lưu đội hình...")
+                        self.campaign_status_var.set("Đang mở Tự động chiến đấu...")
                     case "campaign_battle":
                         self.campaign_status_var.set(
-                            "Đã mở Tự động chiến đấu và lưu đội hình"
+                            "Đã mở Tự động chiến đấu"
                             if event["started"]
                             else "Chưa xác minh được Tự động chiến đấu"
                         )
@@ -2456,10 +2151,6 @@ class GameToolWindow:
                             "Tự động chiến đấu",
                             f"{'Đã mở' if event['started'] else 'Chưa xác minh'} · {event['frame']}",
                             module="campaign",
-                        )
-                    case "campaign_inventory_unverified":
-                        self.campaign_status_var.set(
-                            "Chưa xác minh hết quân trên bàn; dừng trước khi thêm thẻ"
                         )
                     case "campaign_unrecognized":
                         self.campaign_status_var.set("Chưa nhận diện được trang chủ Chiến dịch")

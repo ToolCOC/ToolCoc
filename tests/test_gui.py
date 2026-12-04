@@ -107,476 +107,6 @@ def test_module_worker_error_is_saved_separately(
     assert not (output / "events.jsonl").exists()
 
 
-@pytest.mark.parametrize("manual", [False, True])
-@pytest.mark.parametrize("windows", [False, True])
-def test_campaign_worker_recognizes_home_without_tapping(
-    tmp_path: Path, monkeypatch, manual, windows
-):
-    from gametool.campaign import CampaignHomeDetector, CampaignStageReader
-    from gametool.campaign_formations import resolve_campaign_positions
-    from gametool.campaign_selection import CampaignFormationSelection
-    from gametool.tatari_assets import TatariCatalog
-
-    reference = Path(__file__).resolve().parents[1] / "assets/campaign/home_reference.png"
-    assets = reference.parent.parent
-    image = cv2.imread(str(reference))
-    assert image is not None
-    frame = Frame(cv2.resize(image, (540, 960)), 0.0, 1)
-
-    class Adb:
-        def __init__(self, path, serial):
-            pass
-
-        def display_density(self):
-            return 480
-
-    class Source:
-        raw_width = 1080
-        raw_height = 1920
-
-        def __init__(self, adb):
-            self.stopped = False
-
-        def start(self):
-            pass
-
-        def latest(self):
-            return frame
-
-        def stop(self):
-            self.stopped = True
-
-    source = Source(None)
-    monkeypatch.setattr("gametool.gui.sys.platform", "win32" if windows else "darwin")
-    wgc_created = []
-    if windows:
-        from gametool.windows import Viewport
-
-        monkeypatch.setattr(
-            "gametool.gui.locate_viewport", lambda: Viewport(2, "LDPlayer", 0, 0, 540, 960)
-        )
-        monkeypatch.setattr(
-            "gametool.gui.WgcSource",
-            lambda viewport, locator, fallback: wgc_created.append(viewport) or source,
-        )
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
-    )
-    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
-    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
-    arrangement_calls = []
-    monkeypatch.setattr(
-        "gametool.gui.arrange_formation",
-        lambda *args, **kwargs: (
-            arrangement_calls.append(args[1].formation.board[2][0].name)
-            or SimpleNamespace(
-                frame=frame,
-                planned=(),
-                sent=(),
-                verified=False,
-                reason="board_unverified",
-                unresolved=("Clucky",),
-            )
-        ),
-    )
-    runtime = SimpleNamespace(
-        home=CampaignHomeDetector(reference),
-        stage=CampaignStageReader(assets),
-        board=SimpleNamespace(rank_slots=lambda image, recommended, previous=None: ()),
-        count=SimpleNamespace(read=lambda image: 15),
-        formation=lambda stage: resolve_campaign_positions(stage, assets),
-        save_diagnosis=lambda output, image, reason, slots=None, recommended=None: (
-            tmp_path / "campaign/output/diagnosis.json"
-        ),
-    )
-    monkeypatch.setattr(
-        "gametool.gui.CampaignRuntimeCache",
-        lambda asset_root: SimpleNamespace(get=lambda: runtime),
-    )
-    window = GameToolWindow.__new__(GameToolWindow)
-    window.messages = Queue()
-    window.campaign_control = DesktopControl()
-    if manual:
-        window._campaign_editor = CampaignFormationSelection()
-        window._campaign_editor.load("35-35", runtime.formation("35-35"))
-        window._campaign_editor.manual_enabled = True
-        window._campaign_editor.set_cell(3, 1, TatariCatalog(assets).get("Manteeny", 1))
-        window._campaign_resume = Event()
-        window._campaign_resume.set()
-
-    window.run_campaign_worker()
-
-    events = list(window.messages.queue)
-    expected = [
-        "device",
-        "campaign_home",
-        "campaign_formation",
-        "campaign_recall",
-        "campaign_arrange_progress",
-        "campaign_arrange",
-        "worker_done",
-    ]
-    if manual:
-        expected.insert(3, "campaign_manual_ready")
-    assert [event["event"] for event in events] == expected
-    assert arrangement_calls == ["Manteeny" if manual else "Serrabloom"]
-    assert (
-        next(event for event in events if event["event"] == "campaign_arrange")["reason"]
-        == "board_unverified"
-    )
-    assert events[1]["score"] > 0.9
-    assert events[2]["chapter"] == 35
-    assert events[2]["stage"] == 35
-    assert events[2]["board"][2][0] == "Serrabloom T3"
-    recall = next(event for event in events if event["event"] == "campaign_recall")
-    assert recall["recalled"] == []
-    assert recall["verified"] is True
-    assert recall["diagnosis"] is None
-    assert source.stopped
-    assert bool(wgc_created) is windows
-    assert (tmp_path / "campaign/output/events.jsonl").exists()
-
-
-@pytest.mark.parametrize("retry_not_found", [False, True])
-@pytest.mark.parametrize("windows", [False, True])
-def test_campaign_worker_deploys_missing_unit_from_verified_partial_board(
-    tmp_path: Path, monkeypatch, windows, retry_not_found
-):
-    from gametool.campaign_runtime import CampaignRuntime
-    from gametool.windows import Viewport, WindowOrAdbInput
-
-    root = Path(__file__).resolve().parents[1]
-    image = cv2.imread(
-        str(root / "tests/fixtures" / (
-            "campaign_stage_35-71_wgc_hidden_badge.png"
-            if windows else "campaign_stage_35-71_missing_zapup.png"
-        ))
-    )
-    assert image is not None
-    frame = Frame(image, 0.0, 1)
-    runtime = CampaignRuntime(root / "assets")
-    lookup = runtime.formation("35-70")
-    monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
-    monkeypatch.setattr(
-        runtime.board,
-        "rank_slots",
-        lambda *args, **kwargs: pytest.fail("Clear recommended board should skip full recall scan"),
-    )
-
-    class Adb:
-        def __init__(self, path, serial):
-            pass
-
-        def display_density(self):
-            return 480
-
-    class Source:
-        raw_width = 1080
-        raw_height = 1920
-
-        def __init__(self, adb):
-            self.stopped = False
-
-        def start(self):
-            pass
-
-        def latest(self):
-            return frame
-
-        def stop(self):
-            self.stopped = True
-
-    source = Source(None)
-    source.last_backend = "wgc" if windows else "adb"
-    observed = []
-    window = GameToolWindow.__new__(GameToolWindow)
-    window.messages = Queue()
-    window.campaign_control = DesktopControl()
-
-    def deploy(*args, **kwargs):
-        observed.append((kwargs["known_families"], args[5]))
-        if retry_not_found:
-            return SimpleNamespace(
-                frame=frame, deployed=(), missing=("Zapup",), reason="not_found", attempts=0
-            )
-        window.campaign_control.stop_event.set()
-        return SimpleNamespace(
-            frame=frame, deployed=(), missing=("Zapup",), reason="stopped", attempts=0
-        )
-
-    monkeypatch.setattr("gametool.gui.sys.platform", "win32" if windows else "darwin")
-    if windows:
-        monkeypatch.setattr(
-            "gametool.gui.locate_viewport", lambda: Viewport(2, "LDPlayer", 0, 0, 540, 960)
-        )
-        monkeypatch.setattr(
-            "gametool.gui.WgcSource", lambda viewport, locator, fallback: source
-        )
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
-    )
-    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
-    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
-    monkeypatch.setattr(
-        "gametool.gui.CampaignRuntimeCache",
-        lambda assets: SimpleNamespace(get=lambda: runtime),
-    )
-    monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
-    monkeypatch.setattr(
-        "gametool.gui.load_board_memory",
-        lambda *args: pytest.fail("Verified board should skip old snapshot scans"),
-    )
-
-    window.run_campaign_worker()
-
-    events = list(window.messages.queue)
-    assert observed and len(observed[0][0]) == 14
-    assert len(observed) == (2 if retry_not_found else 1)
-    if retry_not_found:
-        assert observed[1][0] == observed[0][0]
-        assert [event["retrying"] for event in events if event["event"] == "campaign_deploy"] == [
-            True, False
-        ]
-        assert any(
-            event["event"] == "campaign_deploy_progress" and "quét lại" in event["message"]
-            for event in events
-        )
-    assert "zapup" not in observed[0][0]
-    assert isinstance(observed[0][1], WindowOrAdbInput) is windows
-    assert any(event["event"] == "campaign_deploy" for event in events), events
-    assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
-    recall = next(event for event in events if event["event"] == "campaign_recall")
-    assert recall["capture_backend"] == ("wgc" if windows else "adb")
-    assert recall["scan_ms"] >= 0
-    assert source.stopped
-
-
-@pytest.mark.parametrize(
-    ("filename", "expected"),
-    [
-        (filename, case)
-        for filename, case in json.loads(
-            (Path(__file__).resolve().parent / "campaign_captures/cases.json").read_text(
-                encoding="utf-8"
-            )
-        ).items()
-        if "missing" in case and case["count"] < 15
-    ],
-)
-def test_campaign_worker_deploys_from_partial_board_with_hidden_badges(
-    tmp_path, monkeypatch, filename, expected
-):
-    from gametool.campaign_runtime import CampaignRuntime
-    from gametool.vision import normalize_campaign_screenshot
-
-    root = Path(__file__).resolve().parents[1]
-    captured = cv2.imread(str(root / "tests/campaign_captures" / filename))
-    assert captured is not None
-    image = normalize_campaign_screenshot(captured)
-    frame = Frame(image, 0.0, 1)
-    runtime = CampaignRuntime(root / "assets")
-    lookup = runtime.formation(expected["stage"])
-    assert lookup.formation is not None
-    monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
-    if "prior_board" in expected:
-        capture_root = root / "tests/campaign_captures"
-        output = tmp_path / "campaign/output"
-        output.mkdir(parents=True)
-        state = json.loads((capture_root / expected["prior_board"]).read_text(encoding="utf-8"))
-        state["serial"] = "one"
-        (output / "board_state.json").write_text(json.dumps(state), encoding="utf-8")
-        (output / "board_state.png").write_bytes(
-            (capture_root / expected["prior_board"].replace(".json", ".png")).read_bytes()
-        )
-    else:
-        monkeypatch.setattr(
-            runtime.board,
-            "rank_slots",
-            lambda *args: pytest.fail("A verified partial board must skip the full catalog scan"),
-        )
-
-    class Adb:
-        def __init__(self, path, serial):
-            pass
-
-        def display_density(self):
-            return 480
-
-    class Source:
-        raw_width = 1080
-        raw_height = 1920
-
-        def __init__(self, adb):
-            self.stopped = False
-
-        def start(self):
-            pass
-
-        def latest(self):
-            return frame
-
-        def stop(self):
-            self.stopped = True
-
-    source = Source(None)
-    window = GameToolWindow.__new__(GameToolWindow)
-    window.messages = Queue()
-    window.campaign_control = DesktopControl()
-    observed = []
-
-    def deploy(*args, **kwargs):
-        observed.append(kwargs["known_families"])
-        window.campaign_control.stop_event.set()
-        expected_missing = set(expected["missing"])
-        return SimpleNamespace(
-            frame=frame,
-            deployed=(),
-            missing=tuple(
-                placement.tatari.name
-                for placement in lookup.positions
-                if placement.tatari.family.casefold() in expected_missing
-            ),
-            reason="stopped", attempts=0,
-        )
-
-    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
-    )
-    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
-    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
-    monkeypatch.setattr(
-        "gametool.gui.CampaignRuntimeCache",
-        lambda assets: SimpleNamespace(get=lambda: runtime),
-    )
-    monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
-
-    window.run_campaign_worker()
-
-    assert len(observed) == 1
-    recommended = {placement.tatari.family.casefold() for placement in lookup.positions}
-    assert recommended - observed[0] == set(expected["missing"])
-    events = list(window.messages.queue)
-    assert next(event for event in events if event["event"] == "campaign_formation")[
-        "stage"
-    ] == int(expected["stage"].split("-")[1])
-    recall = next(event for event in events if event["event"] == "campaign_recall")
-    assert recall["diagnosis"] is None
-    assert recall["deployed_after"] == expected["count"]
-    assert any(event["event"] == "campaign_deploy" for event in events)
-    assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
-    assert source.stopped
-
-
-def test_campaign_worker_continues_recall_when_an_extra_unit_remains(tmp_path, monkeypatch):
-    from gametool.campaign_recall import CampaignSlot, DeployedTatari
-    from gametool.campaign_runtime import CampaignRuntime
-    from gametool.core import Rect
-    from gametool.vision import normalize_campaign_screenshot
-
-    root = Path(__file__).resolve().parents[1]
-    captures = root / "tests/campaign_captures"
-    images = [
-        normalize_campaign_screenshot(cv2.imread(str(captures / "photo_2026-12-03_18-40-33.jpg"))),
-        cv2.imread(str(captures / "restart_35-75_extra.png")),
-        cv2.imread(str(captures / "diagnosis_35-75.png")),
-    ]
-    assert all(image is not None for image in images)
-    runtime = CampaignRuntime(root / "assets")
-    lookup = runtime.formation("35-75")
-    assert lookup.formation is not None
-    monkeypatch.setattr(runtime, "formation", lambda stage: lookup)
-    state = json.loads((captures / "board_state_35-61.json").read_text(encoding="utf-8"))
-    state["serial"] = "one"
-    output = tmp_path / "campaign/output"
-    output.mkdir(parents=True)
-    (output / "board_state.json").write_text(json.dumps(state), encoding="utf-8")
-    (output / "board_state.png").write_bytes(
-        (captures / "board_state_35-61.png").read_bytes()
-    )
-
-    class Source:
-        raw_width = 1080
-        raw_height = 1920
-        index = 0
-
-        def __init__(self, adb):
-            pass
-
-        def start(self):
-            pass
-
-        def latest(self):
-            return Frame(images[self.index], 0.0, self.index)
-
-        def stop(self):
-            pass
-
-    source = Source(None)
-    taps = []
-
-    class Input:
-        def __init__(self, adb, capture):
-            pass
-
-        def tap(self, point):
-            taps.append(point)
-            source.index += 1
-
-    class Adb:
-        def __init__(self, path, serial):
-            pass
-
-        def display_density(self):
-            return 480
-
-    def slots(image, *args):
-        if source.index >= 2:
-            return ()
-        name = "Voltmare" if source.index == 0 else "Synthhog"
-        tatari = runtime.catalog.find_name(name)[0]
-        return (
-            CampaignSlot(4, 5, (DeployedTatari(tatari, 0.9, Rect(355, 410, 40, 40)),), 100),
-        )
-
-    window = GameToolWindow.__new__(GameToolWindow)
-    window.messages = Queue()
-    window.campaign_control = DesktopControl()
-    deployed = []
-
-    def deploy(*args, **kwargs):
-        deployed.append(kwargs["known_families"])
-        window.campaign_control.stop_event.set()
-        return SimpleNamespace(
-            frame=source.latest(), deployed=(), missing=(), reason="stopped", attempts=0
-        )
-
-    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
-    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
-    monkeypatch.setattr("gametool.gui.AdbFrameSource", lambda adb: source)
-    monkeypatch.setattr("gametool.gui.AdbInput", Input)
-    monkeypatch.setattr("gametool.gui.CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
-    monkeypatch.setattr("gametool.gui.rank_from_board_memory", lambda *args: None)
-    monkeypatch.setattr("gametool.gui.verified_campaign_inventory", lambda *args: None)
-    monkeypatch.setattr("gametool.gui.suppress_recall_for_complete_board", lambda image, board, names, count, candidates, **kwargs: candidates)
-    monkeypatch.setattr(runtime.board, "rank_slots", slots)
-    monkeypatch.setattr("gametool.gui.deploy_missing", deploy)
-
-    window.run_campaign_worker()
-
-    assert len(taps) == 2, list(window.messages.queue)
-    assert len(deployed) == 1
-    assert len(deployed[0]) == 13
-    events = list(window.messages.queue)
-    assert [event["deployed_after"] for event in events if event["event"] == "campaign_recall"] == [14, 13]
-    assert not any(event["event"] == "campaign_inventory_unverified" for event in events)
-
-
 def test_campaign_worker_opens_campaign_from_game_home(tmp_path, monkeypatch):
     from gametool.campaign_runtime import CampaignRuntime
 
@@ -638,6 +168,82 @@ def test_campaign_worker_opens_campaign_from_game_home(tmp_path, monkeypatch):
     assert len(taps) == 1
     assert 30 <= taps[0].x <= 90
     assert any(event["event"] == "campaign_game_home_entry" for event in window.messages.queue)
+
+
+def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch):
+    from gametool.campaign import CampaignUnlockDetector
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_unlock_map.png"))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    taps = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        captures = 0
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            self.captures += 1
+            if self.captures >= 3:
+                window.campaign_control.stop_event.set()
+            return frame
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def tap(point):
+        taps.append(point)
+        window.campaign_control.stop_event.set()
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+    )
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+    )
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", Source)
+    monkeypatch.setattr("gametool.gui.AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda assets: SimpleNamespace(get=lambda: runtime),
+    )
+
+    window.run_campaign_worker()
+
+    assert len(taps) == 1
+    assert 200 < taps[0].x < 340
+    assert 810 < taps[0].y < 880
+    assert any(
+        event["event"] == "campaign_chapter_battle_entry" for event in window.messages.queue
+    )
 
 
 @pytest.mark.parametrize("battle_until", [0, 80])
@@ -1030,7 +636,7 @@ def test_campaign_picker_shows_one_image_per_family_and_filters_elements():
                 if isinstance(widget, tk.Frame) and str(widget.cget("highlightthickness")) == "2"
             ]
 
-        assert len(cards()) == 70
+        assert len(cards()) == 71
         water = next(
             widget for widget in descendants(dialog)
             if isinstance(widget, tk.Button) and widget.cget("text") == "Nước"
