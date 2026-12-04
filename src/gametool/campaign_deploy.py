@@ -62,13 +62,23 @@ def _same_roster(first: np.ndarray, second: np.ndarray) -> bool:
 def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
     """Recover card centers even when level labels break their top borders."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    dark = gray[594, :] < 70
+    # The level labels can cover nearly every top border. The separator above
+    # the second row stays visible while the roster is scrolled.
+    dark = gray[694, :] < 70
     runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
     anchors = [
-        (int(left) + int(right)) // 2
+        (int(left) + int(right)) // 2 - 1
         for left, right in runs
         if right - left >= 55 and left >= 10 and right <= 500
     ]
+    if len(anchors) < 2:
+        dark = gray[594, :] < 70
+        runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
+        anchors = [
+            (int(left) + int(right)) // 2
+            for left, right in runs
+            if right - left >= 55 and left >= 10 and right <= 500
+        ]
     if len(anchors) < 2:
         return tuple(Point(x, y) for y in (645, 745) for x in anchors)
     first = anchors[0]
@@ -99,12 +109,12 @@ class CampaignCardFeatureMatcher:
         self.board = board
         self.sift = cv2.SIFT_create(nfeatures=200, contrastThreshold=0.01, edgeThreshold=5)  # type: ignore[attr-defined]
         self.matcher = cv2.BFMatcher()
-        self.templates: dict[str, list[tuple[TatariReference, np.ndarray]]] = {}
+        self.templates: dict[str, list[tuple[TatariReference, np.ndarray, np.ndarray]]] = {}
 
-    def _templates(self, element: str) -> list[tuple[TatariReference, np.ndarray]]:
+    def _templates(self, element: str) -> list[tuple[TatariReference, np.ndarray, np.ndarray]]:
         if element in self.templates:
             return self.templates[element]
-        found: list[tuple[TatariReference, np.ndarray]] = []
+        found: list[tuple[TatariReference, np.ndarray, np.ndarray]] = []
         seen: set[str] = set()
         for tatari, _, _, _, _ in self.board.templates:
             if tatari.element != element or tatari.name in seen:
@@ -115,9 +125,10 @@ class CampaignCardFeatureMatcher:
                 continue
             color = cv2.resize(sprite[:, :, :3], (280, 260))
             mask = np.uint8(cv2.resize(sprite[:, :, 3], (280, 260)) > 128) * 255
-            _, descriptors = self.sift.detectAndCompute(color, mask)
+            keypoints, descriptors = self.sift.detectAndCompute(color, mask)
             if descriptors is not None and len(descriptors) >= 2:
-                found.append((tatari, descriptors))
+                coordinates = np.asarray([point.pt for point in keypoints], dtype=np.float32)
+                found.append((tatari, descriptors, coordinates))
         self.templates[element] = found
         return found
 
@@ -134,13 +145,21 @@ class CampaignCardFeatureMatcher:
             image[point.y - 35 : point.y + 30, point.x - 35 : point.x + 35],
             (280, 260),
         )
-        _, card_descriptors = self.sift.detectAndCompute(card, None)
+        card_keypoints, card_descriptors = self.sift.detectAndCompute(card, None)
         if card_descriptors is None or len(card_descriptors) < 2:
             return None
         ranked: dict[str, tuple[int, TatariReference]] = {}
-        for tatari, descriptors in self._templates(element):
+        geometric_candidates: list[tuple[int, TatariReference, np.ndarray, np.ndarray]] = []
+        for tatari, descriptors, coordinates in self._templates(element):
             pairs = self.matcher.knnMatch(descriptors, card_descriptors, k=2)
-            count = sum(first.distance < 0.75 * second.distance for first, second in pairs)
+            good = [first for first, second in pairs if first.distance < 0.75 * second.distance]
+            count = len(good)
+            if count >= 7:
+                source_points = coordinates[[match.queryIdx for match in good]]
+                card_points = np.asarray(
+                    [card_keypoints[match.trainIdx].pt for match in good], dtype=np.float32
+                )
+                geometric_candidates.append((count, tatari, source_points, card_points))
             family = tatari.family.casefold()
             if family not in ranked or count > ranked[family][0]:
                 ranked[family] = (count, tatari)
@@ -167,6 +186,26 @@ class CampaignCardFeatureMatcher:
             and color_best[0] - color_second[0] >= 0.045
         ):
             return best[1]
+        # Similar blue sprites can tie on descriptor count. Require their
+        # matched details to agree on a single physical placement in the card.
+        geometric_ranked: list[tuple[int, TatariReference]] = []
+        for count, tatari, source_points, card_points in geometric_candidates:
+            if count < best[0] - 4:
+                continue
+            transform, inliers = cv2.estimateAffinePartial2D(
+                source_points, card_points, method=cv2.RANSAC, ransacReprojThreshold=8
+            )
+            if transform is None or inliers is None:
+                continue
+            scale = float(np.hypot(transform[0, 0], transform[0, 1]))
+            if 0.6 <= scale <= 1.8:
+                geometric_ranked.append((int(inliers.sum()), tatari))
+        geometric_ranked.sort(reverse=True, key=lambda item: item[0])
+        if geometric_ranked and geometric_ranked[0][0] >= 7 and (
+            len(geometric_ranked) == 1
+            or geometric_ranked[0][0] - geometric_ranked[1][0] >= 4
+        ):
+            return geometric_ranked[0][1]
         return None
 
 
@@ -221,7 +260,7 @@ def _identify_roster_card(
         _, descriptors = matcher.sift.detectAndCompute(card, None)
         if descriptors is not None and len(descriptors) >= 2:
             same_family = []
-            for tatari, template in matcher._templates(element):
+            for tatari, template, _ in matcher._templates(element):
                 if tatari.family != best[1].family:
                     continue
                 pairs = matcher.matcher.knnMatch(template, descriptors, k=2)
