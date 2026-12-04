@@ -27,6 +27,7 @@ from gametool.campaign_recall import (
     confirm_recall_count,
 )
 from gametool.core import Frame, FrameSource, InputController, Point
+from gametool.tatari_assets import TatariReference
 
 ROSTER_STABILITY_INTERVAL_S = 0.2
 
@@ -43,6 +44,25 @@ class DirectDeploymentError(RuntimeError):
         super().__init__(message)
         self.frame = frame
         self.diagnostics = diagnostics
+
+
+def _confirmed_new_slot(
+    before: np.ndarray,
+    after: np.ndarray,
+    board: CampaignBoardDetector,
+    target: tuple[int, int],
+    card: TatariReference,
+) -> tuple[int, int] | None:
+    observed = _new_slot(before, after, board)
+    if observed is not None and observed != target:
+        return observed
+    slot = board.identify_slot(after, target[0], target[1], card.element)
+    if slot.candidates:
+        best = slot.candidates[0]
+        second_score = slot.candidates[1].score if len(slot.candidates) > 1 else 0.0
+        if best.score >= 0.65 and best.score - second_score >= 0.15:
+            return target if best.tatari.family == card.family else None
+    return observed
 
 
 def _cell_changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, object]]:
@@ -331,12 +351,16 @@ def deploy_formation_direct(
                     )
                     if accepted:
                         target_slot = (placement.row, placement.column)
-                        observed_slot = _new_slot(before.image, current.image, board)
+                        observed_slot = _confirmed_new_slot(
+                            before.image, current.image, board, target_slot, card
+                        )
                         if observed_slot != target_slot:
                             time.sleep(ROSTER_STABILITY_INTERVAL_S)
                             confirmation = source.latest()
                             if confirmation is not None:
-                                confirmed_slot = _new_slot(before.image, confirmation.image, board)
+                                confirmed_slot = _confirmed_new_slot(
+                                    before.image, confirmation.image, board, target_slot, card
+                                )
                                 if (
                                     confirmed_slot == target_slot
                                     and count_reader.read(confirmation.image) == count + 1

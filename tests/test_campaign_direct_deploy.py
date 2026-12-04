@@ -199,6 +199,36 @@ def test_stage_32_55_regression_accepts_real_tideon_badge_below_old_threshold():
     assert _new_slot(before, after, board) == (4, 3)
 
 
+def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_clawzor_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-55_clawzor_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    clawzor = runtime.catalog.find_name("Clawzor")[0]
+    maskfry = runtime.catalog.find_name("Maskfry")[0]
+
+    assert _confirmed_new_slot(before, after, runtime.board, (2, 1), clawzor) == (2, 1)
+    assert _confirmed_new_slot(before, after, runtime.board, (2, 1), maskfry) is None
+
+
+def test_stage_32_55_regression_rejects_wrong_family_even_at_target_slot():
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_before_wrong_slot.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-55_after_wrong_slot.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    maskfry = runtime.catalog.find_name("Maskfry")[0]
+
+    assert _confirmed_new_slot(before, after, runtime.board, (2, 1), maskfry) is None
+
+
 def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch):
     from gametool import campaign_direct_deploy
     from gametool.campaign_direct_deploy import DirectDeploymentError
