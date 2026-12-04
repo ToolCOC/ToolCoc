@@ -627,6 +627,22 @@ def test_postmessage_drag_holds_card_until_destination(monkeypatch):
     assert calls[-1] == (0x202, 0, (360 << 16) | 210)
 
 
+def test_postmessage_drag_lifts_roster_card_before_moving_sideways(monkeypatch):
+    calls = []
+    monkeypatch.setattr(windows.time, "sleep", lambda seconds: None)
+    controller = PostMessageInput(
+        Viewport(2, "", 0, 0, 540, 960),
+        lambda hwnd, message, wparam, lparam: calls.append((message, wparam, lparam)),
+    )
+
+    controller.drag(Point(98, 645), Point(376, 490), 900)
+
+    moves = [Point(lparam & 0xFFFF, lparam >> 16) for message, _, lparam in calls if message == 0x200]
+    assert [point.x for point in moves[:4]] == [98, 98, 98, 98]
+    assert [point.y for point in moves[:4]] == [630, 615, 600, 585]
+    assert moves[-1] == Point(376, 490)
+
+
 def test_window_drag_uses_active_input_backend():
     source = SimpleNamespace(window_valid=True, last_input_backend="window")
     drags = []

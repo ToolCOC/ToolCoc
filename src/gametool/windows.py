@@ -512,11 +512,27 @@ class PostMessageInput:
     def drag(self, start: Point, end: Point, duration_ms: int) -> None:
         self._send(0x201, 1, start)
         time.sleep(0.2)
-        for step in range(1, 11):
-            point = Point(
-                round(start.x + (end.x - start.x) * step / 10),
-                round(start.y + (end.y - start.y) * step / 10),
-            )
+        if start.y >= 595 and end.y < 595:
+            lift = Point(start.x, 585)
+            points = [
+                Point(start.x, round(start.y + (lift.y - start.y) * step / 4))
+                for step in range(1, 5)
+            ] + [
+                Point(
+                    round(lift.x + (end.x - lift.x) * step / 6),
+                    round(lift.y + (end.y - lift.y) * step / 6),
+                )
+                for step in range(1, 7)
+            ]
+        else:
+            points = [
+                Point(
+                    round(start.x + (end.x - start.x) * step / 10),
+                    round(start.y + (end.y - start.y) * step / 10),
+                )
+                for step in range(1, 11)
+            ]
+        for point in points:
             self._send(0x200, 1, point)
             time.sleep(duration_ms / 10000)
         self._send(0x202, 0, end)
