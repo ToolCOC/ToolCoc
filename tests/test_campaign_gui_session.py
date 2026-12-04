@@ -163,6 +163,91 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
         )
 
 
+def test_campaign_gui_rebuilds_when_next_stage_recommends_new_formation(tmp_path, monkeypatch):
+    from gametool import gui
+
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    first = resolve_campaign_positions("35-35", assets)
+    next_stage = resolve_campaign_positions("35-40", assets)
+    assert formation_signature(first) != formation_signature(next_stage)
+    deployment = Frame(np.full((960, 540, 3), 1, np.uint8), 0.0, 1)
+    battle = Frame(np.full((960, 540, 3), 2, np.uint8), 0.0, 2)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    phase = ["deployment"]
+    stage = ["35-35"]
+    deployed = []
+    battles = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return deployment if phase[0] == "deployment" else battle
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def rebuild(frame, lookup, *args, **kwargs):
+        deployed.append(formation_signature(lookup))
+        return SimpleNamespace(frame=frame, deployed=tuple(p.tatari.name for p in lookup.positions))
+
+    def start_battle(*args):
+        battles.append(stage[0])
+        if len(battles) == 1:
+            stage[0] = "35-40"
+            phase[0] = "deployment"
+        else:
+            window.campaign_control.stop_event.set()
+        return SimpleNamespace(frame=battle, started=True)
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(
+            deployment_bar_visible=lambda image: image is deployment.image,
+            detect=lambda image: 0.99 if image is deployment.image else None,
+        ),
+        stage=SimpleNamespace(read=lambda image: tuple(map(int, stage[0].split("-")))),
+        formation=lambda code: first if code == "35-35" else next_stage,
+        board=object(),
+        count=object(),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+    )
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=lambda point: None))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime))
+    monkeypatch.setattr(gui, "CampaignCardCache", lambda root, profile, assets: object())
+    monkeypatch.setattr(gui, "deploy_formation_direct", rebuild)
+    monkeypatch.setattr(gui, "start_auto_battle", start_battle)
+    monkeypatch.setattr(gui, "retry_if_defeated", lambda *args: None)
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    assert deployed == [formation_signature(first), formation_signature(next_stage)]
+    assert battles == ["35-35", "35-40"]
+    assert not any(event["event"] == "campaign_retry" for event in window.messages.queue)
+
+
 def test_campaign_gui_reuses_persisted_formation_after_restart_on_defeat(tmp_path, monkeypatch):
     from gametool import gui
 

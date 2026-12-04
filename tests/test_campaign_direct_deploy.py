@@ -46,16 +46,15 @@ def test_formation_signature_reuses_identical_board_across_stages():
     assert formation_signature(original) != formation_signature(changed_board)
 
 
-def test_rebuild_decision_waits_for_defeat_after_first_deployment():
+def test_rebuild_decision_tracks_changed_formation():
     from gametool.campaign_direct_deploy import should_rebuild_formation
 
     original = ((3, 1, "pandaroo"),)
     changed = ((3, 2, "pandaroo"),)
 
-    assert should_rebuild_formation(None, original, after_defeat=False)
-    assert not should_rebuild_formation(original, changed, after_defeat=False)
-    assert not should_rebuild_formation(original, original, after_defeat=True)
-    assert should_rebuild_formation(original, changed, after_defeat=True)
+    assert should_rebuild_formation(None, original)
+    assert should_rebuild_formation(original, changed)
+    assert not should_rebuild_formation(original, original)
 
 
 def test_element_filter_waits_past_stale_roster_frame():

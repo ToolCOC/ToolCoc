@@ -104,10 +104,8 @@ def formation_signature(lookup: FormationLookup) -> tuple[tuple[int, int, str], 
 def should_rebuild_formation(
     deployed: tuple[tuple[int, int, str], ...] | None,
     proposed: tuple[tuple[int, int, str], ...],
-    *,
-    after_defeat: bool,
 ) -> bool:
-    return deployed is None or (after_defeat and deployed != proposed)
+    return deployed is None or deployed != proposed
 
 
 def _element_filter_selected(image: np.ndarray, x: int) -> bool:

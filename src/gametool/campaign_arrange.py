@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 from gametool.campaign_board_assignment import assign_families, verified_campaign_inventory
@@ -44,6 +45,31 @@ class BattleOutcome:
     started: bool
 
 
+def detect_incomplete_team_confirm(image: np.ndarray) -> Point | None:
+    """Find the green confirmation button below the incomplete-team warning."""
+    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+    green = cv2.inRange(hsv, (35, 100, 100), (75, 255, 255))
+    _, _, components, _ = cv2.connectedComponentsWithStats(green)
+    height, width = image.shape[:2]
+    for x, y, button_width, button_height, area in components[1:]:
+        if not (
+            x >= width * 0.5
+            and y >= height * 0.2
+            and y + button_height <= height * 0.85
+            and width * 0.25 <= button_width <= width * 0.45
+            and width * 0.07 <= button_height <= width * 0.16
+            and area >= button_width * button_height * 0.5
+        ):
+            continue
+        panel = hsv[
+            max(0, y - round(width * 0.23)) : max(0, y - round(width * 0.03)),
+            x : x + button_width,
+        ]
+        if panel.size and float(np.mean((panel[:, :, 1] < 55) & (panel[:, :, 2] > 190))) >= 0.6:
+            return Point(int(x + button_width // 2), int(y + button_height // 2))
+    return None
+
+
 def start_auto_battle(
     source: FrameSource,
     controller: InputController,
@@ -52,11 +78,21 @@ def start_auto_battle(
     """Start battle and wait for the deployment bar to leave the screen."""
     controller.tap(Point(425, 900))
     deadline = time.monotonic() + 20
+    confirmed_at: float | None = None
     while True:
         time.sleep(1)
         frame = source.latest()
         if frame is None:
             raise RuntimeError("Campaign battle screenshot is missing")
+        confirm = detect_incomplete_team_confirm(frame.image)
+        if confirm is not None:
+            now = time.monotonic()
+            if confirmed_at is None or now - confirmed_at >= 2:
+                controller.tap(confirm)
+                confirmed_at = now
+            if now >= deadline:
+                return BattleOutcome(frame, False)
+            continue
         if not deployment_bar_visible(frame.image):
             return BattleOutcome(frame, True)
         if time.monotonic() >= deadline:

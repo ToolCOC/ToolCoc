@@ -98,19 +98,24 @@ def retry_if_defeated(
     if point is None:
         return None
     controller.tap(point)
+    clicked_at = time.monotonic()
     current = frame
-    deadline = time.monotonic() + 15
+    deadline = clicked_at + 15
     while time.monotonic() < deadline:
         time.sleep(0.5)
         next_frame = source.latest()
         if next_frame is None:
-            break
+            continue
         current = next_frame
-        if not deployment_bar_visible(current.image):
+        retry_point = detect_retry(current.image)
+        if retry_point is not None:
+            if time.monotonic() - clicked_at >= 2:
+                controller.tap(retry_point)
+                clicked_at = time.monotonic()
             continue
-        stage_code = read_stage(current.image)
-        if stage_code is None:
-            continue
-        stage = f"{stage_code[0]}-{stage_code[1]}"
-        return CampaignRetryOutcome(current, stage, "retry")
+        if deployment_bar_visible(current.image):
+            stage_code = read_stage(current.image)
+            if stage_code is not None:
+                stage = f"{stage_code[0]}-{stage_code[1]}"
+                return CampaignRetryOutcome(current, stage, "retry")
     return CampaignRetryOutcome(current, None, "retry_unverified")

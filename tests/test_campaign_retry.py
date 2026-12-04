@@ -48,3 +48,31 @@ def test_campaign_retry_discovers_stage_after_click(tmp_path, monkeypatch):
     assert result.stage == "35-45"
     assert result.frame is home
     assert taps == [Point(196, 831)]
+
+
+def test_campaign_retry_clicks_again_when_button_stays_visible(monkeypatch):
+    clock = [0.0]
+    defeat = Frame(np.zeros((960, 540, 3), np.uint8), 0, 1)
+    home = Frame(np.ones((960, 540, 3), np.uint8), 1, 2)
+    taps = []
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr("gametool.campaign_retry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("gametool.campaign_retry.time.sleep", advance)
+
+    result = retry_if_defeated(
+        defeat,
+        SimpleNamespace(latest=lambda: defeat if len(taps) < 2 else home),
+        SimpleNamespace(tap=lambda point: taps.append((clock[0], point))),
+        lambda image: Point(196, 831) if image is defeat.image else None,
+        lambda image: True,
+        lambda image: (32, 10),
+    )
+
+    assert result is not None
+    assert result.reason == "retry"
+    assert result.stage == "32-10"
+    assert [point for _, point in taps] == [Point(196, 831)] * 2
+    assert taps[1][0] - taps[0][0] >= 2

@@ -299,6 +299,36 @@ def test_campaign_battle_waits_for_deployment_bar_to_disappear(monkeypatch):
     assert taps == [Point(425, 900)]
 
 
+def test_campaign_battle_confirms_incomplete_team_popup_until_it_disappears(monkeypatch):
+    image = cv2.imread(
+        str(Path(__file__).resolve().parent / "fixtures/campaign_incomplete_team_confirm.jpg")
+    )
+    assert image is not None
+    popup = np.zeros((960, 540, 3), np.uint8)
+    popup[200:727] = cv2.resize(image, (540, 527))
+    battle = np.zeros_like(popup)
+    assert campaign_arrange.detect_incomplete_team_confirm(popup) == Point(389, 610)
+    assert campaign_arrange.detect_incomplete_team_confirm(battle) is None
+    clock = [0.0]
+    frames = iter((popup, popup, popup, battle))
+    taps = []
+
+    def wait(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(campaign_arrange.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(campaign_arrange.time, "sleep", wait)
+    outcome = campaign_arrange.start_auto_battle(
+        SimpleNamespace(latest=lambda: Frame(next(frames), clock[0], int(clock[0]))),
+        SimpleNamespace(tap=taps.append),
+        lambda image: False,
+    )
+
+    assert outcome.started
+    assert outcome.frame.image is battle
+    assert taps == [Point(425, 900), Point(389, 610), Point(389, 610)]
+
+
 def test_campaign_arrangement_sends_independent_batches_then_verifies():
     lookup, frame, board, source, controller, current, count = _arrangement_game()
     outcome = campaign_arrange.arrange_formation(

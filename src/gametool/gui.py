@@ -1820,8 +1820,7 @@ class GameToolWindow:
                             battle_stage = retry.stage
                             after_defeat = True
                             pending_defeat = True
-                            if deployed_signature is None:
-                                deployed_signature = loss_tracker.deployed_signature()
+                            deployed_signature = loss_tracker.deployed_signature()
                             transition_deadline = time.monotonic() + 60
                             continue
                         continue_point = runtime.continue_button.detect(frame.image)
@@ -2029,9 +2028,7 @@ class GameToolWindow:
                                 "reason": "loss_limit",
                             })
                             return
-                        if should_rebuild_formation(
-                            deployed_signature, signature, after_defeat=after_defeat
-                        ):
+                        if should_rebuild_formation(deployed_signature, signature):
                             emit({"event": "campaign_deploy_progress", "message": "Đang thu hồi và đặt đội hình trực tiếp"})
                             try:
                                 deployment = deploy_formation_direct(
