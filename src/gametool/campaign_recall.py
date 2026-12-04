@@ -84,8 +84,21 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
         )
         for x, y in badge_centers
     )
-    if intermediate_badges >= 2:
+    if intermediate_badges >= 1:
         return CampaignBoardGrid(False, True)
+    compact_badges = sum(
+        any(
+            abs(x + 115 - (165 + 45 * column)) <= 3
+            and abs(y + 260 - (300 + 46 * row)) <= 3
+            for row in range(5) for column in range(5)
+        )
+        for (_, _, width, height, area), (x, y) in zip(
+            components[1:], centers[1:]
+        )
+        if 55 <= area <= 80 and 11 <= width <= 13 and 11 <= height <= 13
+    )
+    if compact_badges >= 1:
+        return CampaignBoardGrid(True)
     return CampaignBoardGrid(small >= 2 and small >= large)
 
 

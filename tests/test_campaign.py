@@ -293,6 +293,24 @@ def test_campaign_board_grid_tracks_camera_zoom_from_deployment_badges():
     assert CampaignDeploymentCountReader(root / "assets")._occupied_count(small) == 15
 
 
+def test_campaign_board_grid_recognizes_a_single_intermediate_badge():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_top_title.png"))
+    assert image is not None
+    single_badge = np.zeros_like(image)
+    single_badge[303:319, 137:153] = image[303:319, 137:153]
+
+    assert campaign_board_grid(single_badge).center(1, 1) == Point(160, 270)
+
+
+def test_campaign_board_grid_recognizes_a_single_compact_badge():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png"))
+    assert image is not None
+
+    assert campaign_board_grid(image).center(1, 1) == Point(180, 312)
+
+
 def test_campaign_board_grid_tracks_intermediate_zoom_at_stage_35_61():
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_top_title.png"))

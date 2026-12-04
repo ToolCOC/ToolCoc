@@ -254,12 +254,13 @@ def deploy_formation_direct(
                 seen_alternates.setdefault(family, set()).add(f"{card.name} T{card.tier}")
                 if should_stop():
                     raise InterruptedError("Campaign deployment stopped")
-                destination = CampaignBoardGrid(True).center(placement.row, placement.column)
                 on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
                 card_frame = current
                 accepted = False
                 for drag_number in range(3):
                     before = current
+                    grid = campaign_board_grid(before.image) if count else CampaignBoardGrid(True)
+                    destination = grid.center(placement.row, placement.column)
                     attempt_destination = (
                         destination
                         if drag_number == 0

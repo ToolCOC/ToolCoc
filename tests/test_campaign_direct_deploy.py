@@ -213,6 +213,29 @@ def test_direct_deploy_uses_compact_row_four_target_on_empty_board():
     )
 
 
+def test_direct_deploy_uses_current_grid_after_first_card(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_recall import CampaignBoardGrid
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "campaign_board_grid",
+        lambda _image: CampaignBoardGrid(False, True) if count[0] else CampaignBoardGrid(True),
+    )
+
+    campaign_direct_deploy.deploy_formation_direct(frame, lookup, source, controller, board, reader)
+
+    drags = [action for action in actions if action[0] == "drag"]
+    assert len(drags) == 2
+    assert drags[1][2] == CampaignBoardGrid(False, True).center(1, 1)
+
+
 def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
     from gametool.campaign_direct_deploy import deploy_formation_direct
 
