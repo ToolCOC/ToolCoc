@@ -1,4 +1,4 @@
-"""Run one campaign deployment and battle entry on an AVD."""
+"""Run campaign automation on an AVD until it stops or exhausts retries."""
 
 from __future__ import annotations
 
@@ -7,19 +7,37 @@ import json
 import queue
 import threading
 import time
+import tkinter as tk
 from collections.abc import Sequence
 from pathlib import Path
+from tkinter import messagebox
 
 from gametool.desktop import DesktopControl, find_adb
 from gametool.gui import GameToolWindow
 
 
+def _show_loss_limit_dialog(stage: str | None) -> None:
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            messagebox.showerror(
+                "Chiến dịch đã dừng",
+                f"Ải {stage or 'hiện tại'} đã thua 3 lần. Tool đã dừng.",
+                parent=root,
+            )
+        finally:
+            root.destroy()
+    except tk.TclError:
+        pass
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Test the current campaign worker on an AVD")
+    parser = argparse.ArgumentParser(description="Run the campaign worker on an AVD")
     parser.add_argument("serial", nargs="?", default="emulator-5554")
     parser.add_argument("--adb", type=Path)
     parser.add_argument("--output", type=Path, default=Path("output/campaign_e2e"))
-    parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument("--timeout", type=float)
     args = parser.parse_args(argv)
 
     window = GameToolWindow.__new__(GameToolWindow)
@@ -31,10 +49,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         daemon=True,
     )
     thread.start()
-    deadline = time.monotonic() + args.timeout
+    deadline = time.monotonic() + args.timeout if args.timeout is not None else None
     result = 1
+    loss_limit_stage: str | None = None
     try:
-        while time.monotonic() < deadline:
+        while deadline is None or time.monotonic() < deadline:
             try:
                 event = window.messages.get(timeout=0.5)
             except queue.Empty:
@@ -43,7 +62,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 continue
             print(json.dumps(event, ensure_ascii=False, default=str), flush=True)
             if event["event"] == "campaign_battle":
-                result = 0 if event["started"] else 1
+                if not event["started"]:
+                    break
+                continue
+            if event["event"] == "campaign_retry" and event["reason"] == "loss_limit":
+                loss_limit_stage = event["stage"]
                 break
             if event["event"] in (
                 "error",
@@ -58,6 +81,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         window.campaign_control.stop_event.set()
         thread.join(timeout=5)
+    if loss_limit_stage is not None:
+        _show_loss_limit_dialog(loss_limit_stage)
     return result
 
 

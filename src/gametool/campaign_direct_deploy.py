@@ -247,8 +247,6 @@ def deploy_formation_direct(
                 card = _identify_roster_card(current.image, point, board, group.element, card_cache)
                 if card is None:
                     continue
-                if card_cache is not None and cached is None:
-                    card_cache.remember_available(current.image, point, card)
                 family = card.family.casefold()
                 if family not in wanted:
                     continue
@@ -258,6 +256,7 @@ def deploy_formation_direct(
                     raise InterruptedError("Campaign deployment stopped")
                 destination = CampaignBoardGrid(True).center(placement.row, placement.column)
                 on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
+                card_frame = current
                 accepted = False
                 for drag_number in range(3):
                     before = current
@@ -276,7 +275,7 @@ def deploy_formation_direct(
                         if next_frame is None:
                             continue
                         current = next_frame
-                        if _card_is_deployed(current.image, point):
+                        if count_reader.read(current.image) == count + 1:
                             accepted = True
                             break
                     drag_attempts.append(
@@ -290,8 +289,7 @@ def deploy_formation_direct(
                             current,
                         )
                     )
-                    if accepted or count_reader.read(current.image) == count + 1:
-                        accepted = True
+                    if accepted:
                         break
                     if drag_number < 2:
                         on_progress(f"Đang kéo lại {card.name} vào ô {placement.row}-{placement.column}")
@@ -307,6 +305,8 @@ def deploy_formation_direct(
                     )
                 count += 1
                 deployed.append(card.name)
+                if card_cache is not None and cached is None:
+                    card_cache.remember_available(card_frame.image, point, card)
                 if (
                     card.name.casefold() != placement.tatari.name.casefold()
                     or card.tier != placement.tatari.tier

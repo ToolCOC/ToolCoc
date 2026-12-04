@@ -113,15 +113,18 @@ Muốn thay đội hình, bấm **Tùy chỉnh** trước **Start**. Khi tool n�
 bấm ô cần đổi, tìm Tatari theo tên hoặc hệ, chọn Tatari rồi bấm **Start** lần nữa để tiếp tục.
 Nút **Dùng đề xuất** chuyển lại đội hình mặc định. Chỉnh sửa được giữ cho cùng mã màn
 trong phiên chạy hiện tại; sang màn khác sẽ nạp đội hình của màn mới.
-Lần đầu chạy, tool bấm **Thu hồi tất cả**, lọc túi theo hệ rồi kéo đúng Tatari và tier
+Lần đầu vào màn xếp đội, tool bấm **Thu hồi tất cả**, lọc túi theo hệ rồi kéo đúng family Tatari
 đến ô của đội hình đề xuất. Tool không quét toàn bộ bàn cờ; sau khi kéo hết mới đọc tổng số
 đã triển khai. Cache thẻ được nạp khi worker bắt đầu và cập nhật ngay sau khi nhận diện;
 tiến hóa hoặc đổi sao làm ảnh thẻ đổi sẽ khiến cache miss và nhận diện lại.
 
 Sau khi vào **Tự Động Chiến Đấu**, tool giữ chu kỳ kiểm tra hiện tại và không xếp lại
 giữa các màn. Chỉ sau khi thua, nếu đội hình đề xuất khác đội hình đã đặt, tool mới thu hồi
-và kéo lại. Tool tự bấm **Chiến Đấu** trên bản đồ chương. Nếu thiếu đúng Tatari/tier,
-tổng triển khai cuối không đủ, hoặc ảnh không rõ, tool dừng và ghi chẩn đoán tại thư mục log.
+và kéo lại. Mỗi đội hình đã đặt được thử tối đa 3 lần thua, kể cả qua nhiều màn; đội hình
+mới đặt sẽ reset bộ đếm. Khi đủ 3 lần thua, tool dừng và hiện dialog. Tool tự bấm
+**Chiến Đấu** trên bản đồ chương. Nếu gặp lỗi khi tìm family Tatari,
+tổng triển khai cuối không đủ, hoặc ảnh không rõ, tool tự chạy lại một lần từ màn hiện tại;
+nếu vẫn lỗi, tool dừng và ghi chẩn đoán tại thư mục log.
 Chẩn đoán lỗi kéo chứa số lượng, thẻ đã chọn, tọa độ kéo và thay đổi ảnh ở từng ô.
 
 Để thử trực tiếp trên AVD đang hiển thị màn Chiến dịch:
@@ -130,8 +133,8 @@ Chẩn đoán lỗi kéo chứa số lượng, thẻ đã chọn, tọa độ k�
 bun run test:campaign -- emulator-5554
 ```
 
-Lệnh thử nghiệm gọi cùng worker với tab Chiến dịch, dừng sau khi vào trận đầu tiên và
-ghi sự kiện JSON vào terminal. Ảnh và chẩn đoán nằm trong `output/campaign_e2e/`.
+Lệnh này gọi cùng worker với tab Chiến dịch, tiếp tục theo dõi sau mỗi trận và ghi sự kiện
+JSON vào terminal. Bấm Ctrl+C để dừng. Ảnh và chẩn đoán nằm trong `output/campaign_e2e/`.
 
 Đội hình được chuẩn hóa thành `CampaignFormation` với lưới 5 × 5 và đường dẫn ảnh Tatari
 cục bộ. `CampaignFormationResolver` thử các nguồn theo thứ tự: bản JSON đóng gói trước,

@@ -166,6 +166,36 @@ def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
     assert outcome.deployed == ("Pandaroot",)
 
 
+def test_direct_deploy_rejects_checked_card_without_new_board_unit():
+    from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
+
+    frame, lookup, source, controller, board, reader, count, _ = _single_pandaroot_game()
+    original_drag = controller.drag
+
+    def drag_without_new_unit(start, end, duration_ms):
+        original_drag(start, end, duration_ms)
+        count[0] = 0
+
+    controller.drag = drag_without_new_unit
+
+    class Cache:
+        remembered = False
+
+        def match(self, *args):
+            return None
+
+        def remember_available(self, *args):
+            self.remembered = True
+
+    cache = Cache()
+
+    with pytest.raises(DirectDeploymentError, match="Campaign drag was not accepted"):
+        deploy_formation_direct(frame, lookup, source, controller, board, reader, card_cache=cache)
+
+    assert count[0] == 0
+    assert not cache.remembered
+
+
 def test_direct_deploy_uses_compact_row_four_target_on_empty_board():
     from gametool.campaign_direct_deploy import deploy_formation_direct
 
@@ -322,7 +352,7 @@ def test_direct_deploy_identifies_each_unchanged_roster_card_once(monkeypatch):
     assert len([action for action in actions if action[0] == "drag"]) == 2
 
 
-def test_direct_deploy_reads_count_only_after_all_drags():
+def test_direct_deploy_confirms_count_before_dragging_next_card():
     from gametool.campaign_direct_deploy import deploy_formation_direct
     from gametool.campaign_runtime import CampaignRuntime
 
@@ -342,7 +372,7 @@ def test_direct_deploy_reads_count_only_after_all_drags():
 
     drags = [index for index, action in enumerate(actions) if action[0] == "drag"]
     assert len(drags) == 2
-    assert all(action[0] != "read" for action in actions[drags[0] + 1 : drags[1]])
+    assert any(action[0] == "read" for action in actions[drags[0] + 1 : drags[1]])
     assert any(action[0] == "read" for action in actions[drags[1] + 1 :])
 
 
@@ -494,6 +524,25 @@ def test_live_roster_identifies_zapantler_after_other_cards_are_deployed():
 
     assert card is not None
     assert (card.name, card.tier) == ("Zapantler", 3)
+
+
+@pytest.mark.parametrize(
+    ("point", "family"),
+    [(Point(144, 745), "Voltfawn"), (Point(233, 745), "Zappur")],
+)
+def test_production_lightning_roster_separates_similar_adjacent_families(point, family):
+    from gametool.campaign_deploy import _identify_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/roster_lightning_production_31_66.png"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    card = _identify_roster_card(image, point, board, "lightning")
+
+    assert card is not None
+    assert card.family == family
 
 
 def test_direct_deploy_reuses_cached_family_on_next_run(tmp_path, monkeypatch):

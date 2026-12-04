@@ -128,6 +128,7 @@ class CampaignCardFeatureMatcher:
         element: str,
         color_best: tuple[float, TatariReference],
         color_second: tuple[float, TatariReference | None],
+        color_scores: dict[str, float],
     ) -> TatariReference | None:
         card = cv2.resize(
             image[point.y - 35 : point.y + 30, point.x - 35 : point.x + 35],
@@ -150,6 +151,14 @@ class CampaignCardFeatureMatcher:
         second = ordered[1] if len(ordered) > 1 else (0, None)
         if best[0] >= 18 and best[0] - second[0] >= 6:
             return best[1]
+        feature_color = color_scores.get(best[1].family, 0.0)
+        if (
+            best[0] >= 11
+            and best[0] - second[0] >= 3
+            and feature_color >= 0.4
+            and color_best[0] - feature_color <= 0.1
+        ):
+            return best[1]
         if (
             best[0] >= 10
             and best[0] - second[0] >= 3
@@ -169,7 +178,8 @@ def _identify_roster_card(
     card_cache: CampaignCardCache | None = None,
 ) -> TatariReference | None:
     """Match the portrait under its tier background using cached transparent sprites."""
-    if card_cache is not None:
+    partly_visible = point.x - 40 < 10 or point.x + 40 > image.shape[1] - 20
+    if card_cache is not None and not partly_visible:
         cached = card_cache.match(image, point, "available", element)
         if cached is not None:
             for tatari, _, _, _, _ in board.templates:
@@ -193,13 +203,17 @@ def _identify_roster_card(
     best = ordered[0]
     second = ordered[1] if len(ordered) > 1 else (0.0, None)
     confident_color = best[0] >= 0.5 and best[0] - second[0] >= 0.08
+    if partly_visible and not confident_color:
+        return None
     if confident_color and best[0] >= 0.6:
         return best[1]
     matcher = getattr(board, "_roster_feature_matcher", None)
     if matcher is None:
         matcher = CampaignCardFeatureMatcher(board)
         board._roster_feature_matcher = matcher
-    featured = matcher.match(image, point, element, best, second)
+    featured = matcher.match(
+        image, point, element, best, second, {family: score for family, (score, _) in ranked.items()}
+    )
     if featured is not None:
         return featured
     if best[0] >= 0.4 and best[0] - second[0] >= 0.045:

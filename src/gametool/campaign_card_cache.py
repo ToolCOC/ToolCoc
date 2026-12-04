@@ -18,6 +18,7 @@ class CampaignCardCache:
     def __init__(self, root: Path, profile: str, asset_root: Path):
         catalog = asset_root / "tatari"
         catalog_hash = hashlib.sha256()
+        catalog_hash.update(b"recognition-v2")
         for path in sorted(catalog.rglob("*")):
             if path.is_file() and path.suffix.lower() in (".json", ".png"):
                 catalog_hash.update(path.relative_to(catalog).as_posix().encode())

@@ -1647,10 +1647,12 @@ class GameToolWindow:
         *,
         device: tuple[Path, str, str] | None = None,
         output: Path | None = None,
+        retry_after_error: bool = True,
     ) -> None:
         output = output or data_root() / "campaign/output"
         runtime = None
         last_frame = None
+        retrying = False
 
         def emit(event: dict[str, Any]) -> None:
             if event["event"].startswith("campaign_"):
@@ -1691,14 +1693,17 @@ class GameToolWindow:
             try:
                 capture_deadline = time.monotonic() + 10
                 transition_deadline: float | None = None
+                stage_read_deadline: float | None = None
                 next_wait_notice = 0.0
                 boss_clicked = False
                 game_home_clicked = False
                 continue_clicked = False
-                chapter_battle_clicked = False
+                chapter_battle_clicked_at: float | None = None
+                chapter_battle_attempts = 0
                 battle_stage: str | None = None
                 deployed_signature: tuple[tuple[int, int, str], ...] | None = None
                 after_defeat = False
+                pending_defeat = False
                 while not self.campaign_control.stop_event.is_set():
                     frame = source.latest()
                     if frame is None:
@@ -1711,7 +1716,66 @@ class GameToolWindow:
                     if not fast_capture:
                         check_resolution(source.raw_width, source.raw_height)
                     check_density(density)
+                    now = time.monotonic()
+                    unlock = getattr(runtime, "unlock", None)
+                    unlock_point = (
+                        unlock.unlock_button(frame.image) if unlock is not None else None
+                    )
+                    if unlock_point is not None:
+                        controller.tap(unlock_point)
+                        emit({"event": "campaign_unlock"})
+                        transition_deadline = now + 60
+                        self.campaign_control.stop_event.wait(0.5)
+                        continue
+                    chapter_battle_point = (
+                        unlock.battle_button(frame.image) if unlock is not None else None
+                    )
+                    if chapter_battle_point is None:
+                        chapter_battle_clicked_at = None
+                        chapter_battle_attempts = 0
+                    elif chapter_battle_attempts < 3 and (
+                        chapter_battle_clicked_at is None
+                        or now - chapter_battle_clicked_at >= 2
+                    ):
+                        use_adb = chapter_battle_attempts > 0 and fallback_input is not None
+                        if use_adb:
+                            assert fallback_source is not None
+                            assert fallback_input is not None
+                            started_fallback = not fallback_source.running
+                            if started_fallback:
+                                fallback_source.start()
+                            try:
+                                if fallback_source.latest() is None:
+                                    raise RuntimeError("ADB screenshot unavailable for campaign click")
+                                fallback_input.tap(chapter_battle_point)
+                            finally:
+                                if started_fallback:
+                                    fallback_source.stop()
+                        else:
+                            controller.tap(chapter_battle_point)
+                        chapter_battle_attempts += 1
+                        chapter_battle_clicked_at = now
+                        emit({
+                            "event": "campaign_chapter_battle_entry",
+                            "attempt": chapter_battle_attempts,
+                            "input": "adb" if use_adb else "window" if fast_capture else "adb",
+                        })
+                        transition_deadline = now + 60
+                        self.campaign_control.stop_event.wait(0.5)
+                        continue
+                    close_point = (
+                        unlock.close_button(frame.image)
+                        if unlock is not None and chapter_battle_point is None
+                        else None
+                    )
+                    if close_point is not None and runtime.retry_button.detect(frame.image) is None:
+                        controller.tap(close_point)
+                        emit({"event": "campaign_reward_close"})
+                        transition_deadline = now + 60
+                        self.campaign_control.stop_event.wait(0.5)
+                        continue
                     if not detector.deployment_bar_visible(frame.image):
+                        stage_read_deadline = None
                         game_home_battle = getattr(runtime, "game_home_battle", None)
                         home_point = (
                             game_home_battle.detect(frame.image)
@@ -1733,8 +1797,6 @@ class GameToolWindow:
                         observed_stage = stage_reader.read(frame.image)
                         if observed_stage is not None:
                             observed = f"{observed_stage[0]}-{observed_stage[1]}"
-                            if battle_stage is not None and observed != battle_stage:
-                                loss_tracker.clear(battle_stage)
                             battle_stage = observed
                         retry = retry_if_defeated(
                             frame,
@@ -1743,48 +1805,31 @@ class GameToolWindow:
                             runtime.retry_button.detect,
                             detector.deployment_bar_visible,
                             stage_reader.read,
-                            loss_tracker,
-                            stage_hint=battle_stage,
                         )
                         if retry is not None:
-                            emit(
-                                {
-                                    "event": "campaign_retry",
-                                    "stage": retry.stage,
-                                    "losses": retry.losses,
-                                    "reason": retry.reason,
-                                }
-                            )
                             if retry.reason != "retry":
+                                emit({
+                                    "event": "campaign_retry",
+                                    "stage": battle_stage,
+                                    "losses": loss_tracker.count(),
+                                    "reason": retry.reason,
+                                })
                                 return
                             battle_stage = retry.stage
                             after_defeat = True
+                            pending_defeat = True
+                            if deployed_signature is None:
+                                deployed_signature = loss_tracker.deployed_signature()
                             transition_deadline = time.monotonic() + 60
                             continue
                         continue_point = runtime.continue_button.detect(frame.image)
                         if continue_point is not None and not continue_clicked:
-                            if battle_stage is not None:
-                                loss_tracker.clear(battle_stage)
-                                battle_stage = None
                             controller.tap(continue_point)
                             emit({"event": "campaign_continue"})
                             continue_clicked = True
                             transition_deadline = time.monotonic() + 60
                         elif continue_point is None:
                             continue_clicked = False
-                        unlock = getattr(runtime, "unlock", None)
-                        chapter_battle_point = (
-                            unlock.battle_button(frame.image) if unlock is not None else None
-                        )
-                        if chapter_battle_point is None:
-                            chapter_battle_clicked = False
-                        elif not chapter_battle_clicked:
-                            controller.tap(chapter_battle_point)
-                            emit({"event": "campaign_chapter_battle_entry"})
-                            chapter_battle_clicked = True
-                            transition_deadline = time.monotonic() + 60
-                            self.campaign_control.stop_event.wait(0.5)
-                            continue
                         boss_point = runtime.boss.detect(frame.image)
                         if continue_point is None and boss_point is not None and not boss_clicked:
                             controller.tap(boss_point)
@@ -1819,6 +1864,11 @@ class GameToolWindow:
                         emit({"event": "campaign_home", "score": score})
                         stage_code = stage_reader.read(frame.image)
                         if stage_code is None:
+                            if stage_read_deadline is None:
+                                stage_read_deadline = time.monotonic() + 10
+                            if time.monotonic() < stage_read_deadline:
+                                self.campaign_control.stop_event.wait(0.5)
+                                continue
                             screenshot = output / "unknown_stage.png"
                             output.mkdir(parents=True, exist_ok=True)
                             if not cv2.imwrite(str(screenshot), frame.image):
@@ -1832,6 +1882,7 @@ class GameToolWindow:
                                 }
                             )
                             return
+                        stage_read_deadline = None
                         chapter, stage = stage_code
                         lookup = runtime.formation(f"{chapter}-{stage}")
                         formation = lookup.formation
@@ -1883,6 +1934,36 @@ class GameToolWindow:
                                 return
                         lookup = editor.active_lookup()
                         signature = formation_signature(lookup)
+                        if pending_defeat:
+                            formation_changed = (
+                                deployed_signature is not None and deployed_signature != signature
+                            )
+                            losses = 0 if formation_changed else loss_tracker.record()
+                            reason = (
+                                "formation_changed"
+                                if formation_changed
+                                else "loss_limit" if losses >= 3 else "retry"
+                            )
+                            emit({
+                                "event": "campaign_retry",
+                                "stage": f"{chapter}-{stage}",
+                                "losses": losses,
+                                "reason": reason,
+                            })
+                            pending_defeat = False
+                            if reason == "loss_limit":
+                                return
+                        elif (
+                            loss_tracker.deployed_signature() == signature
+                            and loss_tracker.count() >= 3
+                        ):
+                            emit({
+                                "event": "campaign_retry",
+                                "stage": f"{chapter}-{stage}",
+                                "losses": 3,
+                                "reason": "loss_limit",
+                            })
+                            return
                         if should_rebuild_formation(
                             deployed_signature, signature, after_defeat=after_defeat
                         ):
@@ -1907,6 +1988,7 @@ class GameToolWindow:
                             frame = deployment.frame
                             last_frame = frame
                             deployed_signature = signature
+                            loss_tracker.remember_deployed(signature)
                             screenshot = output / "deployment_after.png"
                             output.mkdir(parents=True, exist_ok=True)
                             if not cv2.imwrite(str(screenshot), frame.image):
@@ -1982,9 +2064,10 @@ class GameToolWindow:
                     diagnosis = runtime.save_diagnosis(output, last_frame.image, str(error))
                 except OSError:
                     pass
-            emit(
-                {
-                    "event": "error",
+            control = getattr(self, "campaign_control", None)
+            if retry_after_error and control is not None and not control.stop_event.is_set():
+                emit({
+                    "event": "campaign_worker_retry",
                     "reason": str(error),
                     **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
                     **(
@@ -1992,10 +2075,25 @@ class GameToolWindow:
                         if isinstance(error, DirectDeploymentError)
                         else {}
                     ),
-                }
-            )
+                })
+                retrying = True
+                self.run_campaign_worker(device=device, output=output, retry_after_error=False)
+            else:
+                emit(
+                    {
+                        "event": "error",
+                        "reason": str(error),
+                        **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                        **(
+                            {"drag_diagnostics": error.diagnostics}
+                            if isinstance(error, DirectDeploymentError)
+                            else {}
+                        ),
+                    }
+                )
         finally:
-            self.messages.put({"event": "worker_done"})
+            if not retrying:
+                self.messages.put({"event": "worker_done"})
 
     def poll(self) -> None:
         try:
@@ -2092,6 +2190,11 @@ class GameToolWindow:
                     case "campaign_deploy_progress":
                         self.campaign_status_var.set(event["message"])
                         self.append_log("Triển khai", event["message"], module="campaign")
+                    case "campaign_worker_retry":
+                        self.campaign_status_var.set("Gặp lỗi; đang thử lại một lần")
+                        self.append_log("Thử lại", event["reason"], module="campaign")
+                        if event.get("diagnosis"):
+                            self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
                     case "campaign_deploy":
                         self.campaign_status_var.set(
                             f"Đã kéo {len(event['deployed'])} Tatari vào đội hình"
@@ -2122,13 +2225,30 @@ class GameToolWindow:
                         self.campaign_status_var.set("Đã mở Trùm; đang chờ thanh đội hình")
                     case "campaign_chapter_battle_entry":
                         self.campaign_status_var.set("Đã bấm Chiến Đấu; đang chờ màn kế tiếp")
-                        self.append_log("Chiến Đấu", "Đã bấm nút trên bản đồ", module="campaign")
+                        self.append_log(
+                            "Chiến Đấu",
+                            f"Đã gửi click trên bản đồ · lần {event['attempt']}/3 · {event['input']}",
+                            module="campaign",
+                        )
                     case "campaign_continue":
                         self.campaign_status_var.set("Đã bấm Tiếp Tục; đang chờ màn kế tiếp")
                     case "campaign_retry":
                         if event["reason"] == "retry":
                             self.campaign_status_var.set(
                                 f"Ải {event['stage']} thua {event['losses']}/3 · đang thử lại"
+                            )
+                        elif event["reason"] == "formation_changed":
+                            self.campaign_status_var.set(
+                                f"Ải {event['stage']} dùng đội hình mới · đang sắp xếp lại"
+                            )
+                        elif event["reason"] == "loss_limit":
+                            self.campaign_status_var.set(
+                                f"Dừng ải {event['stage']} · đã thua 3 lần"
+                            )
+                            messagebox.showerror(
+                                "Chiến dịch đã dừng",
+                                f"Ải {event['stage']} đã thua 3 lần. Tool đã dừng.",
+                                parent=self.root,
                             )
                         else:
                             self.campaign_status_var.set(

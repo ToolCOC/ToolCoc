@@ -7,9 +7,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from gametool.campaign_direct_deploy import formation_signature
 from gametool.campaign_formations import resolve_campaign_positions
+from gametool.campaign_retry import CampaignLossTracker
 from gametool.campaign_selection import CampaignFormationSelection
-from gametool.core import Frame
+from gametool.core import Frame, Point
 from gametool.desktop import DesktopControl
 from gametool.gui import GameToolWindow
 from gametool.tatari_assets import TatariCatalog
@@ -131,7 +133,7 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
     monkeypatch.setattr(
         gui,
         "CampaignCardCache",
-        lambda root, profile: loaded_card_caches.append(object()) or loaded_card_caches[-1],
+        lambda root, profile, assets: loaded_card_caches.append(object()) or loaded_card_caches[-1],
     )
     monkeypatch.setattr(gui, "start_auto_battle", start_battle)
     monkeypatch.setattr(gui, "retry_if_defeated", retry)
@@ -150,6 +152,114 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
     assert "campaign_deploy" in events
     if not formation_changes:
         assert "campaign_formation_reused" in events
+        assert any(
+            item["event"] == "campaign_retry" and item["losses"] == 1
+            for item in window.messages.queue
+        )
+    else:
+        assert any(
+            item["event"] == "campaign_retry" and item["reason"] == "formation_changed"
+            for item in window.messages.queue
+        )
+
+
+def test_campaign_gui_reuses_persisted_formation_after_restart_on_defeat(tmp_path, monkeypatch):
+    from gametool import gui
+
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    lookup = resolve_campaign_positions("35-35", assets)
+    output = tmp_path / "campaign/output"
+    tracker = CampaignLossTracker(output / "losses.json", "one")
+    tracker.remember_deployed(formation_signature(lookup))
+    tracker.record()
+    deployment = Frame(np.full((960, 540, 3), 1, np.uint8), 0.0, 1)
+    defeat = Frame(np.full((960, 540, 3), 2, np.uint8), 0.0, 2)
+    phase = ["defeat"]
+    taps = []
+    battles = []
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return defeat if phase[0] == "defeat" else deployment
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def tap(point):
+        taps.append(point)
+        phase[0] = "deployment"
+
+    def start_battle(*args):
+        battles.append(True)
+        phase[0] = "defeat"
+        return SimpleNamespace(frame=defeat, started=True)
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(
+            deployment_bar_visible=lambda image: image is deployment.image,
+            detect=lambda image: 0.99 if image is deployment.image else None,
+        ),
+        stage=SimpleNamespace(
+            read=lambda image: (35, 36) if image is deployment.image else None,
+        ),
+        formation=lambda stage: lookup,
+        board=SimpleNamespace(),
+        count=SimpleNamespace(),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        retry_button=SimpleNamespace(
+            detect=lambda image: Point(196, 831) if image is defeat.image else None,
+        ),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr("gametool.campaign_retry.time.sleep", lambda seconds: None)
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime))
+    monkeypatch.setattr(gui, "CampaignCardCache", lambda root, profile, assets: object())
+    monkeypatch.setattr(
+        gui,
+        "deploy_formation_direct",
+        lambda *args, **kwargs: pytest.fail("Same formation should not be recalled"),
+    )
+    monkeypatch.setattr(gui, "start_auto_battle", start_battle)
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=output)
+
+    events = list(window.messages.queue)
+    assert {event["event"] for event in events} >= {
+        "campaign_retry", "campaign_formation_reused", "campaign_battle"
+    }
+    assert [event["losses"] for event in events if event["event"] == "campaign_retry"] == [2, 3]
+    assert [event["reason"] for event in events if event["event"] == "campaign_retry"] == [
+        "retry", "loss_limit"
+    ]
+    assert battles == [True]
+    assert len(taps) == 2
+    assert tracker.count() == 3
 
 
 def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path, monkeypatch):
@@ -163,6 +273,7 @@ def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path,
     window.messages = Queue()
     window.campaign_control = DesktopControl()
     battles = []
+    deployments = []
 
     class Source:
         raw_width = 1080
@@ -206,20 +317,69 @@ def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path,
     monkeypatch.setattr(
         gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime)
     )
-    monkeypatch.setattr(
-        gui,
-        "deploy_formation_direct",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            DirectDeploymentError("Final count mismatch", frame, {"expected_count": 15})
-        ),
-        raising=False,
-    )
+    def failed_deployment(*args, **kwargs):
+        deployments.append(True)
+        raise DirectDeploymentError("Final count mismatch", frame, {"expected_count": 15})
+
+    monkeypatch.setattr(gui, "deploy_formation_direct", failed_deployment)
     monkeypatch.setattr(gui, "start_auto_battle", lambda *args: battles.append(True))
 
     window.run_campaign_worker()
 
     assert battles == []
+    assert deployments == [True, True]
+    assert sum(item["event"] == "campaign_worker_retry" for item in window.messages.queue) == 1
     assert any(
         item["event"] == "error" and item["drag_diagnostics"] == {"expected_count": 15}
         for item in window.messages.queue
     )
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_campaign_worker_retries_one_unexpected_error_then_stops(tmp_path, monkeypatch, failures):
+    from gametool import gui
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    starts = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            starts.append(True)
+
+        def latest(self):
+            if len(starts) <= failures:
+                raise RuntimeError("Temporary capture failure")
+            window.campaign_control.stop_event.set()
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    runtime = SimpleNamespace(home=object(), stage=object())
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: object())
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime))
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    events = list(window.messages.queue)
+    assert len(starts) == 2
+    assert [event["event"] for event in events].count("campaign_worker_retry") == 1
+    assert [event["event"] for event in events].count("worker_done") == 1
+    assert [event["event"] for event in events].count("error") == failures - 1

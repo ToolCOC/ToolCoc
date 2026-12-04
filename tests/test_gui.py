@@ -222,6 +222,7 @@ def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch)
         boss=SimpleNamespace(detect=lambda image: None),
         auto_battle=SimpleNamespace(detect=lambda image: False),
         unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
     )
     monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
@@ -244,6 +245,328 @@ def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch)
     assert any(
         event["event"] == "campaign_chapter_battle_entry" for event in window.messages.queue
     )
+
+
+@pytest.mark.parametrize(
+    "fixture,event_name,expected_x,expected_y,bar_visible",
+    [
+        ("campaign_unlock.png", "campaign_unlock", 421, 567, False),
+        ("campaign_unlock.png", "campaign_unlock", 421, 567, True),
+        ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False),
+        ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, True),
+    ],
+)
+def test_campaign_worker_advances_reward_popups(
+    tmp_path, monkeypatch, fixture, event_name, expected_x, expected_y, bar_visible
+):
+    from gametool.campaign import CampaignUnlockDetector
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures" / fixture))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    taps = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        captures = 0
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            self.captures += 1
+            if self.captures >= 3:
+                window.campaign_control.stop_event.set()
+            return frame
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def tap(point):
+        taps.append(point)
+        window.campaign_control.stop_event.set()
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(
+            deployment_bar_visible=lambda image: bar_visible,
+            detect=lambda image: None,
+        ),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", Source)
+    monkeypatch.setattr("gametool.gui.AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda assets: SimpleNamespace(get=lambda: runtime),
+    )
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    assert len(taps) == 1
+    assert abs(taps[0].x - expected_x) <= 5
+    assert abs(taps[0].y - expected_y) <= 5
+    assert any(event["event"] == event_name for event in window.messages.queue)
+
+
+def test_campaign_worker_prioritizes_defeat_over_close_button(tmp_path, monkeypatch):
+    from gametool import gui
+    from gametool.campaign import CampaignRetryDetector, CampaignUnlockDetector
+    from gametool.campaign_retry import CampaignRetryOutcome
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_defeat.png"))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    taps = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return frame
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def tap(point):
+        taps.append(point)
+        window.campaign_control.stop_event.set()
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=CampaignRetryDetector(root / "assets/campaign/retry_button.png"),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+    monkeypatch.setattr(
+        gui, "retry_if_defeated",
+        lambda *args: CampaignRetryOutcome(frame, None, "retry_unverified"),
+    )
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    assert taps == []
+    assert any(
+        event["event"] == "campaign_retry" and event["reason"] == "retry_unverified"
+        for event in window.messages.queue
+    )
+
+
+def test_campaign_worker_waits_for_stage_title_to_settle(tmp_path, monkeypatch):
+    from gametool import gui
+    from gametool.campaign import CampaignHomeDetector, CampaignStageReader, CampaignUnlockDetector
+
+    root = Path(__file__).resolve().parents[1]
+    captures = [
+        cv2.imread(str(root / "tests/campaign_captures" / name))
+        for name in ("stage_36_11_transient.png", "stage_36_11_settled.png")
+    ]
+    assert all(image is not None for image in captures)
+    stage_reader = CampaignStageReader(root / "assets")
+    assert stage_reader.read(captures[0]) is None
+    assert stage_reader.read(captures[1]) == (36, 11)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    requested = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        index = 0
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            image = captures[min(self.index, 1)]
+            self.index += 1
+            return Frame(image, 0.0, self.index)
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def formation(stage):
+        requested.append(stage)
+        return SimpleNamespace(formation=None, errors=())
+
+    runtime = SimpleNamespace(
+        home=CampaignHomeDetector(root / "assets/campaign/home_reference.png"),
+        stage=stage_reader,
+        formation=formation,
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=lambda point: None))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    assert requested == ["36-11"]
+    assert any(event["event"] == "campaign_formation_missing" for event in window.messages.queue)
+    assert not any(event["event"] == "campaign_stage_unknown" for event in window.messages.queue)
+
+
+def test_campaign_worker_retries_still_visible_chapter_battle_button_with_adb(tmp_path, monkeypatch):
+    from gametool import gui
+    from gametool.campaign import CampaignUnlockDetector
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_unlock_map.png"))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    clock = [0.0]
+    stopped = [False]
+    taps = []
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+
+    class StopEvent:
+        def is_set(self):
+            return stopped[0]
+
+        def set(self):
+            stopped[0] = True
+
+        def wait(self, seconds):
+            clock[0] += seconds
+            return stopped[0]
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        window_valid = True
+
+        def __init__(self, *args, **kwargs):
+            self.running = False
+            self.captured = False
+
+        def start(self):
+            self.running = True
+
+        def latest(self):
+            assert self.running
+            self.captured = True
+            return frame
+
+        def stop(self):
+            self.running = False
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def input_for(backend, source=None):
+        def tap(point):
+            if backend == "adb":
+                assert source is not None and source.captured
+            taps.append((backend, point))
+            if backend == "adb":
+                stopped[0] = True
+
+        return SimpleNamespace(tap=tap)
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    window.campaign_control = SimpleNamespace(stop_event=StopEvent())
+    monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(gui.sys, "platform", "win32")
+    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr(gui, "locate_viewport", lambda: object())
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "WgcSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: input_for("adb", source))
+    monkeypatch.setattr(gui, "PostMessageInput", lambda viewport, delay_s: input_for("window"))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+
+    window.run_campaign_worker(output=tmp_path / "campaign/output")
+
+    assert [backend for backend, _ in taps] == ["window", "adb"]
+    assert all(200 < point.x < 340 and 810 < point.y < 880 for _, point in taps)
+    assert clock[0] >= 2
 
 
 @pytest.mark.parametrize("battle_until", [0, 80])
@@ -469,6 +792,38 @@ def test_retry_events_show_delay_and_exhaustion_in_gui():
     window.poll()
     assert "5" in window.status_var.value
     assert logs[-1][0] == "Hết lượt thử"
+
+
+def test_campaign_third_loss_shows_dialog(monkeypatch):
+    from gametool import gui
+
+    class Status:
+        value = ""
+
+        def set(self, value):
+            self.value = value
+
+    class Root:
+        def after(self, delay, callback):
+            pass
+
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.campaign_status_var = Status()
+    window.root = Root()
+    window.messages = Queue()
+    window.append_log = lambda *args, **kwargs: None
+    window._apply_update = lambda: None
+    window._tick_cozy_schedule = lambda: None
+    dialogs = []
+    monkeypatch.setattr(gui.messagebox, "showerror", lambda *args, **kwargs: dialogs.append(args))
+
+    window.messages.put({
+        "event": "campaign_retry", "stage": "36-5", "losses": 3, "reason": "loss_limit"
+    })
+    window.poll()
+
+    assert window.campaign_status_var.value == "Dừng ải 36-5 · đã thua 3 lần"
+    assert dialogs == [("Chiến dịch đã dừng", "Ải 36-5 đã thua 3 lần. Tool đã dừng.")]
 
 
 def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):

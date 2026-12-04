@@ -265,6 +265,15 @@ def test_campaign_stage_reader_decodes_six_in_boss_stage():
     assert reader.read(image) == (35, 60)
 
 
+def test_campaign_stage_reader_decodes_36_10_after_boss_entry():
+    root = Path(__file__).resolve().parents[1]
+    reader = CampaignStageReader(root / "assets")
+    image = cv2.imread(str(root / "tests/campaign_captures/stage_36_10_after_boss.png"))
+    assert image is not None
+
+    assert reader.read(image) == (36, 10)
+
+
 def test_campaign_board_grid_tracks_camera_zoom_from_deployment_badges():
     root = Path(__file__).resolve().parents[1]
     large = cv2.imread(str(root / "tests/fixtures/campaign_fifteen_two_hidden.png"))
@@ -590,6 +599,22 @@ def test_campaign_roster_finds_sealoon_when_card_borders_are_interrupted():
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
     tatari = _identify_roster_card(image, sealoon, runtime.board, "water")
     assert tatari is not None and tatari.family == "Sealing"
+
+
+def test_campaign_roster_waits_for_cut_off_capobeetle_to_scroll_into_view():
+    root = Path(__file__).resolve().parents[1]
+    cut_off = cv2.imread(
+        str(root / "tests/campaign_captures/roster_grass_capobeetle_cutoff.png")
+    )
+    visible = cv2.imread(
+        str(root / "tests/campaign_captures/roster_grass_capobeetle_visible.png")
+    )
+    assert cut_off is not None and visible is not None
+    board = CampaignRuntime(root / "assets").board
+
+    assert _identify_roster_card(cut_off, Point(499, 645), board, "grass") is None
+    card = _identify_roster_card(visible, Point(364, 645), board, "grass")
+    assert card is not None and card.name == "Capobeetle"
 
 
 def test_campaign_roster_identifies_sprite_inside_tier_background():

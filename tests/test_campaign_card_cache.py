@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 
 import cv2
@@ -100,3 +102,35 @@ def test_campaign_card_cache_reidentifies_sharpup_after_catalog_update(tmp_path:
     )
     assert detected is not None
     assert (detected.family, detected.tier) == ("Sharpup", 1)
+
+
+def test_campaign_card_cache_discards_labels_from_previous_recognizer(tmp_path: Path):
+    root = Path(__file__).resolve().parents[1]
+    assets = root / "assets"
+    image = cv2.imread(str(root / "tests/campaign_captures/roster_lightning_production_31_66.png"))
+    assert image is not None
+    point = Point(233, 745)
+    catalog_hash = hashlib.sha256()
+    catalog = assets / "tatari"
+    for path in sorted(catalog.rglob("*")):
+        if path.is_file() and path.suffix.lower() in (".json", ".png"):
+            catalog_hash.update(path.relative_to(catalog).as_posix().encode())
+            catalog_hash.update(path.read_bytes())
+    legacy = tmp_path / hashlib.sha256(b"emulator-5554").hexdigest()[:16] / catalog_hash.hexdigest()[:16]
+    legacy.mkdir(parents=True)
+    crop = image[point.y - 35 : point.y + 48, point.x - 35 : point.x + 35]
+    assert cv2.imwrite(str(legacy / "wrong.png"), crop)
+    (legacy / "index.json").write_text(
+        json.dumps([{
+            "family": "voltfawn",
+            "tier": 2,
+            "state": "available",
+            "element": "lightning",
+            "file": "wrong.png",
+        }]),
+        encoding="utf-8",
+    )
+
+    refreshed = CampaignCardCache(tmp_path, "emulator-5554", assets)
+
+    assert refreshed.match(image, point, "available", "lightning") is None
