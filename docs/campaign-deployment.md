@@ -22,6 +22,11 @@ xác định ô, lấy thêm một khung hình để xác nhận; nếu vẫn kh
 chưa xác nhận. Khi đã có một Tatari mà huy hiệu chưa đủ rõ để phân loại camera, dùng tọa độ
 lưới trung gian thay vì mặc định lưới phóng to.
 
+Để tìm ô mới, trước tiên dùng ngưỡng huy hiệu mạnh như trước. Nếu có nhiều ô mạnh cùng thay
+đổi, kết quả vẫn là chưa xác định vì bàn có thể đang dịch chuyển. Chỉ khi không có ô mạnh nào,
+chấp nhận một huy hiệu yếu hơn nếu nó mới xuất hiện, tăng rõ so với ảnh trước và là ứng viên
+duy nhất. Cách này giữ được lượt kéo đúng khi màu huy hiệu biến đổi theo hiệu ứng hình ảnh.
+
 ## Sự cố 32-55 ngày 2026-12-04
 
 Ở các khung hình `tests/fixtures/campaign_32-55_before_wrong_slot.jpg` và
@@ -32,5 +37,9 @@ coi lượt kéo thành công. Lượt sau muốn đặt Clawzor ở (2, 1) và 
 
 Bài kiểm tra hồi quy dùng đúng cặp khung hình này để chặn nhầm family và xác nhận ô mới là
 (2, 1), cùng bài kiểm tra riêng cho trường hợp bộ đếm tăng nhưng ô mới sai hoặc không rõ.
+Lần chạy tiếp theo tại cùng màn cho thấy Tideon đã ở đúng ô (4, 3) và bộ đếm tăng 0/15→1/15,
+nhưng ảnh PNG sau kéo chỉ có 37 pixel huy hiệu, dưới ngưỡng cũ 50. Cặp
+`campaign_32-55_low_badge_before.jpg` và `campaign_32-55_low_badge_after.png` giữ lại ca này;
+test yêu cầu nhận đúng (4, 3) mà vẫn từ chối ca nhiều ô đổi do bàn tự sắp lại.
 Chạy `bun run test`, `bun run lint`, và `bun run typecheck` trước khi phát hành thay đổi
 nhận diện hay kéo đội hình.

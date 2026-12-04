@@ -314,14 +314,21 @@ def _scroll_roster(
 def _new_slot(
     before: np.ndarray, after: np.ndarray, board: CampaignBoardDetector
 ) -> tuple[int, int] | None:
-    changed = []
+    strong: list[tuple[int, int]] = []
+    faint: list[tuple[int, int]] = []
     for row in range(1, 6):
         for column in range(1, 6):
             before_center = campaign_board_grid(before).center(row, column)
             after_center = campaign_board_grid(after).center(row, column)
-            if board._badge_pixels(before, before_center) < 50 <= board._badge_pixels(after, after_center):
-                changed.append((row, column))
-    return changed[0] if len(changed) == 1 else None
+            before_pixels = board._badge_pixels(before, before_center)
+            after_pixels = board._badge_pixels(after, after_center)
+            if before_pixels < 50 <= after_pixels:
+                strong.append((row, column))
+            elif before_pixels < 30 <= after_pixels and after_pixels - before_pixels >= 20:
+                faint.append((row, column))
+    if strong:
+        return strong[0] if len(strong) == 1 else None
+    return faint[0] if len(faint) == 1 else None
 
 
 def _confident_identity(slot: CampaignSlot | None) -> DeployedTatari | None:

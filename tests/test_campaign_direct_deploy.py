@@ -186,6 +186,19 @@ def test_stage_32_55_regression_rejects_wrong_family_and_landing():
     assert _new_slot(before, after, runtime.board) == (2, 1)
 
 
+def test_stage_32_55_regression_accepts_real_tideon_badge_below_old_threshold():
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_low_badge_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-55_low_badge_after.png"))
+    assert before is not None and after is not None
+
+    board = CampaignRuntime(root / "assets").board
+    assert _new_slot(before, after, board) == (4, 3)
+
+
 def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch):
     from gametool import campaign_direct_deploy
     from gametool.campaign_direct_deploy import DirectDeploymentError
