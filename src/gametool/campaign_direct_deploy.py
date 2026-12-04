@@ -27,6 +27,8 @@ from gametool.campaign_recall import (
 )
 from gametool.core import Frame, FrameSource, InputController, Point
 
+ROSTER_STABILITY_INTERVAL_S = 0.2
+
 
 @dataclass(frozen=True, slots=True)
 class DirectDeploymentOutcome:
@@ -254,8 +256,12 @@ def deploy_formation_direct(
                 seen_alternates.setdefault(family, set()).add(f"{card.name} T{card.tier}")
                 if should_stop():
                     raise InterruptedError("Campaign deployment stopped")
-                fresh = source.latest()
-                if fresh is not None:
+                for check_number in range(2):
+                    if check_number:
+                        time.sleep(ROSTER_STABILITY_INTERVAL_S)
+                    fresh = source.latest()
+                    if fresh is None:
+                        continue
                     fresh_portrait = cv2.resize(
                         fresh.image[point.y - 25 : point.y + 25, point.x - 25 : point.x + 25],
                         (16, 16),
@@ -273,6 +279,8 @@ def deploy_formation_direct(
                         rescan = True
                         break
                     current = fresh
+                if rescan:
+                    break
                 on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
                 card_frame = current
                 accepted = False

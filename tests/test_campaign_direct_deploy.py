@@ -479,7 +479,8 @@ def test_direct_deploy_rechecks_last_roster_page_before_reporting_missing(monkey
     assert calls == [Point(276, 645)] * 3
 
 
-def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch):
+@pytest.mark.parametrize("stable_reads", [0, 1])
+def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch, stable_reads):
     from gametool import campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
@@ -487,6 +488,7 @@ def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch
     shifted[595:795, 10:470] = np.roll(frame.image[595:795, 10:470], 24, axis=1)
     wanted = lookup.positions[0].tatari
     identified = False
+    reads_after_identification = 0
 
     def identify(image, point, board, element, card_cache):
         nonlocal identified
@@ -496,7 +498,12 @@ def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch
     original_latest = source.latest
 
     def latest():
-        return Frame(shifted, 0.0, 3) if identified else original_latest()
+        nonlocal reads_after_identification
+        if identified:
+            reads_after_identification += 1
+            if reads_after_identification > stable_reads:
+                return Frame(shifted, 0.0, 3)
+        return original_latest()
 
     source.latest = latest
     monkeypatch.setattr(
