@@ -62,20 +62,19 @@ def _same_roster(first: np.ndarray, second: np.ndarray) -> bool:
 def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
     """Recover card centers even when level labels break their top borders."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    # The level labels can cover nearly every top border. The separator above
-    # the second row stays visible while the roster is scrolled.
-    dark = gray[694, :] < 70
+    dark = gray[594, :] < 70
     runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
     anchors = [
-        (int(left) + int(right)) // 2 - 1
+        (int(left) + int(right)) // 2
         for left, right in runs
         if right - left >= 55 and left >= 10 and right <= 500
     ]
     if len(anchors) < 2:
-        dark = gray[594, :] < 70
+        # Level labels can cover the top borders; use the second row instead.
+        dark = gray[694, :] < 70
         runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
         anchors = [
-            (int(left) + int(right)) // 2
+            (int(left) + int(right)) // 2 - 1
             for left, right in runs
             if right - left >= 55 and left >= 10 and right <= 500
         ]
@@ -355,6 +354,7 @@ def _new_slot(
 ) -> tuple[int, int] | None:
     strong: list[tuple[int, int]] = []
     faint: list[tuple[int, int]] = []
+    noisy: list[tuple[int, int]] = []
     for row in range(1, 6):
         for column in range(1, 6):
             before_center = campaign_board_grid(before).center(row, column)
@@ -365,9 +365,13 @@ def _new_slot(
                 strong.append((row, column))
             elif before_pixels < 30 <= after_pixels and after_pixels - before_pixels >= 20:
                 faint.append((row, column))
+            elif after_pixels >= 50 and after_pixels - before_pixels >= 50:
+                noisy.append((row, column))
     if strong:
         return strong[0] if len(strong) == 1 else None
-    return faint[0] if len(faint) == 1 else None
+    if faint:
+        return faint[0] if len(faint) == 1 else None
+    return noisy[0] if len(noisy) == 1 else None
 
 
 def _confident_identity(slot: CampaignSlot | None) -> DeployedTatari | None:

@@ -199,6 +199,31 @@ def test_stage_32_55_regression_accepts_real_tideon_badge_below_old_threshold():
     assert _new_slot(before, after, board) == (4, 3)
 
 
+@pytest.mark.parametrize("attempt", (1, 2))
+def test_stage_32_61_confirms_solaflora_when_empty_cell_has_badge_noise(attempt):
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_recall import campaign_board_grid
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(
+        str(root / f"tests/fixtures/campaign_32-61_solaflora_before_{attempt}.jpg")
+    )
+    after = cv2.imread(
+        str(root / f"tests/fixtures/campaign_32-61_solaflora_after_{attempt}.jpg")
+    )
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    center = campaign_board_grid(before).center(4, 1)
+    solaflora = runtime.catalog.find_name("Solaflora")[0]
+
+    assert runtime.board._badge_pixels(before, center) >= 50
+    assert _new_slot(before, after, runtime.board) == (4, 1)
+    assert _confirmed_new_slot(before, after, runtime.board, (4, 1), solaflora) == (4, 1)
+    assert _confirmed_new_slot(before, after, runtime.board, (4, 2), solaflora) == (4, 1)
+
+
 def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
     from gametool.campaign_direct_deploy import _confirmed_new_slot
     from gametool.campaign_runtime import CampaignRuntime
