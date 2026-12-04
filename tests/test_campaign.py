@@ -306,6 +306,16 @@ def test_campaign_board_grid_recognizes_a_single_intermediate_badge():
     assert campaign_board_grid(single_badge).center(1, 1) == Point(160, 270)
 
 
+def test_campaign_board_grid_recognizes_top_row_badge():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_35-61_top_title.png"))
+    assert image is not None
+    single_badge = np.zeros_like(image)
+    single_badge[249:265, 191:207] = image[303:319, 137:153]
+
+    assert campaign_board_grid(single_badge).center(2, 2) == Point(214, 325)
+
+
 def test_campaign_board_grid_recognizes_a_single_compact_badge():
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png"))

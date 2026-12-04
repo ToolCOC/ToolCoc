@@ -305,6 +305,8 @@ class WgcSource:
         self.last_viewport_check_at: float | None = None
         self.condition = threading.Condition()
         self.pending: tuple[np.ndarray, float] | None = None
+        self.frame_observer: Callable[[np.ndarray, float], None] | None = None
+        self.frame_observer_error: str | None = None
         self.error: Exception | None = None
         self.closed = False
         self.capture: Any | None = None
@@ -348,6 +350,12 @@ class WgcSource:
             with self.condition:
                 self.pending = image, captured_at
                 self.condition.notify_all()
+            observer = self.frame_observer
+            if observer is not None:
+                try:
+                    observer(image, captured_at)
+                except Exception as error:  # noqa: BLE001 - logging must not stop game capture
+                    self.frame_observer_error = str(error)
 
         def on_closed() -> None:
             with self.condition:

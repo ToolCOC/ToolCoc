@@ -284,6 +284,8 @@ def test_wgc_waits_through_missing_frames_until_window_updates(monkeypatch):
         sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=lambda **kwargs: capture)
     )
     source = windows.WgcSource(Viewport(2, "", 0, 0, 540, 960))
+    observed = []
+    source.frame_observer = lambda image, timestamp: observed.append((image, timestamp))
     source.start()
 
     assert source.latest() is None
@@ -294,6 +296,8 @@ def test_wgc_waits_through_missing_frames_until_window_updates(monkeypatch):
 
     assert frame is not None and frame.index == 1
     assert frame.image[100, 100, 0] == 17
+    assert len(observed) == 1
+    assert observed[0][1] > 0
     source.stop()
 
 

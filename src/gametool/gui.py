@@ -26,6 +26,7 @@ from gametool.campaign_direct_deploy import (
     formation_signature,
     should_rebuild_formation,
 )
+from gametool.campaign_frame_log import CampaignFrameLog
 from gametool.campaign_retry import CampaignLossTracker, retry_if_defeated
 from gametool.campaign_runtime import CampaignRuntimeCache
 from gametool.campaign_selection import CampaignFormationSelection
@@ -1653,6 +1654,7 @@ class GameToolWindow:
         runtime = None
         last_frame = None
         retrying = False
+        frame_log: CampaignFrameLog | None = None
 
         def emit(event: dict[str, Any]) -> None:
             if event["event"].startswith("campaign_"):
@@ -2030,6 +2032,12 @@ class GameToolWindow:
                             return
                         if should_rebuild_formation(deployed_signature, signature):
                             emit({"event": "campaign_deploy_progress", "message": "Đang thu hồi và đặt đội hình trực tiếp"})
+                            frame_log = CampaignFrameLog()
+                            frame_log.capture(frame.image, time.monotonic())
+                            if isinstance(source, WgcSource):
+                                source.frame_observer = partial(
+                                    frame_log.capture, normalize=source.normalizer.normalize
+                                )
                             try:
                                 deployment = deploy_formation_direct(
                                     frame,
@@ -2047,6 +2055,10 @@ class GameToolWindow:
                             except InterruptedError:
                                 emit({"event": "stopped"})
                                 return
+                            finally:
+                                if isinstance(source, WgcSource):
+                                    source.frame_observer = None
+                            frame_log = None
                             frame = deployment.frame
                             last_frame = frame
                             deployed_signature = signature
@@ -2120,6 +2132,14 @@ class GameToolWindow:
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             if isinstance(error, DirectDeploymentError):
                 last_frame = error.frame
+            saved_frame_log = None
+            if frame_log is not None:
+                if last_frame is not None:
+                    frame_log.capture(last_frame.image, time.monotonic(), force=True)
+                try:
+                    saved_frame_log = frame_log.save(output)
+                except OSError:
+                    pass
             diagnosis = None
             if runtime is not None and last_frame is not None:
                 try:
@@ -2132,6 +2152,7 @@ class GameToolWindow:
                     "event": "campaign_worker_retry",
                     "reason": str(error),
                     **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                    **({"frame_log": str(saved_frame_log)} if saved_frame_log is not None else {}),
                     **(
                         {"drag_diagnostics": error.diagnostics}
                         if isinstance(error, DirectDeploymentError)
@@ -2146,6 +2167,7 @@ class GameToolWindow:
                         "event": "error",
                         "reason": str(error),
                         **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                        **({"frame_log": str(saved_frame_log)} if saved_frame_log is not None else {}),
                         **(
                             {"drag_diagnostics": error.diagnostics}
                             if isinstance(error, DirectDeploymentError)

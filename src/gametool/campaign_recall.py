@@ -61,7 +61,7 @@ class CampaignBoardGrid:
 
 def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
     """Infer whether the camera has compressed the five-by-five board."""
-    hsv = cv2.cvtColor(image[260:530, 115:420], cv2.COLOR_BGR2HSV)
+    hsv = cv2.cvtColor(image[215:530, 115:420], cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (35, 80, 140), (90, 255, 255))
     _, _, components, centers = cv2.connectedComponentsWithStats(mask)
     small = sum(
@@ -73,7 +73,7 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
         for _, _, width, height, area in components[1:]
     )
     badge_centers = [
-        (center[0] + 115, center[1] + 260)
+        (center[0] + 115, center[1] + 215)
         for (_, _, width, height, area), center in zip(components[1:], centers[1:])
         if 55 <= area <= 130 and 11 <= width <= 18 and 11 <= height <= 18
     ]
@@ -89,7 +89,7 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
     compact_badges = sum(
         any(
             abs(x + 115 - (165 + 45 * column)) <= 3
-            and abs(y + 260 - (300 + 46 * row)) <= 3
+            and abs(y + 215 - (300 + 46 * row)) <= 3
             for row in range(5) for column in range(5)
         )
         for (_, _, width, height, area), (x, y) in zip(

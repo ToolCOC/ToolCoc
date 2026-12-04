@@ -150,6 +150,7 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
         assert rebuilt[0].formation.board[2][0].name == "Manteeny"
     events = [item["event"] for item in window.messages.queue]
     assert "campaign_deploy" in events
+    assert not (tmp_path / "campaign/output/deployment_frames").exists()
     if not formation_changes:
         assert "campaign_formation_reused" in events
         assert any(
@@ -418,6 +419,13 @@ def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path,
         item["event"] == "error" and item["drag_diagnostics"] == {"expected_count": 15}
         for item in window.messages.queue
     )
+    frame_logs = [
+        Path(item["frame_log"])
+        for item in window.messages.queue
+        if item["event"] in ("campaign_worker_retry", "error")
+    ]
+    assert len(frame_logs) == 2
+    assert all((folder / "timeline.jsonl").is_file() for folder in frame_logs)
 
 
 @pytest.mark.parametrize("failures", [1, 2])
