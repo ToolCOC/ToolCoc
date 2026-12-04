@@ -149,7 +149,7 @@ class CampaignCardFeatureMatcher:
         ordered = sorted(ranked.values(), reverse=True, key=lambda item: item[0])
         best = ordered[0]
         second = ordered[1] if len(ordered) > 1 else (0, None)
-        if best[0] >= 18 and best[0] - second[0] >= 6:
+        if best[0] >= 15 and best[0] - second[0] >= 6:
             return best[1]
         feature_color = color_scores.get(best[1].family, 0.0)
         if (

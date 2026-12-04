@@ -131,7 +131,13 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     detector = CampaignUnlockDetector(root / "assets/campaign")
     unlock = cv2.imread(str(root / "tests/fixtures/campaign_unlock.png"))
     reward = cv2.imread(str(root / "tests/fixtures/campaign_unlock_reward.png"))
+    timeline_reward = cv2.imread(
+        str(root / "tests/fixtures/campaign_unlock_reward_timeline.png")
+    )
     chapter = cv2.imread(str(root / "tests/fixtures/campaign_unlock_map.png"))
+    chapter_with_close = cv2.imread(
+        str(root / "tests/campaign_captures/chapter_36_map_with_battle_and_close.png")
+    )
     victory = cv2.imread(str(root / "tests/fixtures/campaign_victory.png"))
 
     assert detector.unlock_button(unlock) is not None
@@ -139,7 +145,10 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert detector.unlock_button(chapter) is None
     assert detector.unlock_button(victory) is None
     assert detector.close_button(reward) is None
-    assert detector.close_button(unlock) is not None
+    assert detector.close_button(timeline_reward) is not None
+    assert detector.close_button(unlock) is None
+    assert detector.close_button(chapter) is None
+    assert detector.close_button(chapter_with_close) is None
     assert detector.battle_button(chapter) is not None
     assert detector.battle_button(unlock) is None
     assert detector.battle_button(victory) is None
@@ -615,6 +624,17 @@ def test_campaign_roster_waits_for_cut_off_capobeetle_to_scroll_into_view():
     assert _identify_roster_card(cut_off, Point(499, 645), board, "grass") is None
     card = _identify_roster_card(visible, Point(364, 645), board, "grass")
     assert card is not None and card.name == "Capobeetle"
+
+
+def test_campaign_roster_identifies_rockwu_with_weak_color_match():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/roster_31_66_rockwu.png"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    card = _identify_roster_card(image, Point(55, 745), board, "rock")
+
+    assert card is not None and card.name == "Rockwu"
 
 
 def test_campaign_roster_identifies_sprite_inside_tier_background():
