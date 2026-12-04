@@ -7,8 +7,9 @@ tier và tên tiến hóa cụ thể không cần trùng mẫu. Ví dụ Armorja
 family Maskfry. Một thẻ của family Snowcub, như Polarpaw, không được dùng thay cho family đó.
 
 Chỉ chấp nhận nhãn thẻ khi hình ảnh có đủ bằng chứng. Phép so khớp phần dưới sprite là đường
-dự phòng cho thẻ bị che mặt; kết quả này phải cùng family với phép so khớp toàn chân dung.
-Nếu hai phép so không đồng ý, bỏ qua thẻ và tiếp tục tìm thay vì đoán family. Khi thay đổi quy
+dự phòng cho thẻ bị che mặt; family đó vẫn phải nằm trong các ứng viên mạnh nhất và đạt điểm
+tối thiểu khi so toàn chân dung. Nếu ảnh toàn chân dung không đủ ủng hộ, bỏ qua thẻ và tiếp
+tục tìm thay vì đoán family. Khi thay đổi quy
 tắc nhận diện, đổi phiên bản cache để loại nhãn đã học từ bộ nhận diện cũ.
 
 ## Quy tắc xác nhận kéo

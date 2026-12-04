@@ -260,7 +260,8 @@ def _identify_roster_card(
         lower_best[0] >= 0.52
         and lower_best[0] - lower_second[0] >= 0.018
         and lower_best[1] is not None
-        and lower_best[1].family == best[1].family
+        and lower_best[1].family in {tatari.family for _, tatari in ordered[:5]}
+        and ranked[lower_best[1].family][0] >= 0.3
     ):
         return lower_best[1]
     return None
