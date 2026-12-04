@@ -569,6 +569,99 @@ def test_campaign_worker_retries_still_visible_chapter_battle_button_with_adb(tm
     assert clock[0] >= 2
 
 
+def test_campaign_worker_retries_still_visible_boss_button_with_adb(tmp_path, monkeypatch):
+    from gametool import gui
+    from gametool.campaign import CampaignBossEntryDetector
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/chapter_31_70_boss_button.png"))
+    assert image is not None
+    frame = Frame(image, 0.0, 1)
+    boss = CampaignBossEntryDetector(root / "assets/campaign/boss_button.png")
+    assert boss.detect(image) is not None
+    clock = [0.0]
+    stopped = [False]
+    taps = []
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+
+    class StopEvent:
+        def is_set(self):
+            return stopped[0]
+
+        def set(self):
+            stopped[0] = True
+
+        def wait(self, seconds):
+            clock[0] += seconds
+            return stopped[0]
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+        window_valid = True
+
+        def __init__(self, *args, **kwargs):
+            self.running = False
+
+        def start(self):
+            self.running = True
+
+        def latest(self):
+            return frame
+
+        def stop(self):
+            self.running = False
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def input_for(backend):
+        def tap(point):
+            taps.append((backend, point))
+            if backend == "adb":
+                stopped[0] = True
+
+        return SimpleNamespace(tap=tap)
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=boss,
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=SimpleNamespace(
+            unlock_button=lambda image: None,
+            battle_button=lambda image: None,
+            close_button=lambda image: None,
+        ),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    window.campaign_control = SimpleNamespace(stop_event=StopEvent())
+    monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(gui.sys, "platform", "win32")
+    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr(gui, "locate_viewport", lambda: object())
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "WgcSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: input_for("adb"))
+    monkeypatch.setattr(gui, "PostMessageInput", lambda viewport, delay_s: input_for("window"))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+
+    window.run_campaign_worker(output=tmp_path / "campaign/output")
+
+    assert [backend for backend, _ in taps] == ["window", "adb"]
+    assert all(200 < point.x < 300 and 810 < point.y < 880 for _, point in taps)
+    assert clock[0] >= 2
+
+
 @pytest.mark.parametrize("battle_until", [0, 80])
 def test_campaign_worker_limits_transition_wait_and_resets_for_auto_battle(
     tmp_path, monkeypatch, battle_until

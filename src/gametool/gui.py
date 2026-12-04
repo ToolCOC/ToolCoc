@@ -1695,7 +1695,8 @@ class GameToolWindow:
                 transition_deadline: float | None = None
                 stage_read_deadline: float | None = None
                 next_wait_notice = 0.0
-                boss_clicked = False
+                boss_clicked_at: float | None = None
+                boss_click_attempts = 0
                 game_home_clicked = False
                 continue_clicked = False
                 chapter_battle_clicked_at: float | None = None
@@ -1831,13 +1832,38 @@ class GameToolWindow:
                         elif continue_point is None:
                             continue_clicked = False
                         boss_point = runtime.boss.detect(frame.image)
-                        if continue_point is None and boss_point is not None and not boss_clicked:
-                            controller.tap(boss_point)
-                            emit({"event": "campaign_boss_entry"})
-                            boss_clicked = True
-                            transition_deadline = time.monotonic() + 60
-                        elif boss_point is None:
-                            boss_clicked = False
+                        if boss_point is None:
+                            boss_clicked_at = None
+                            boss_click_attempts = 0
+                        elif continue_point is None and boss_click_attempts < 3 and (
+                            boss_clicked_at is None or now - boss_clicked_at >= 2
+                        ):
+                            use_adb = boss_click_attempts > 0 and fallback_input is not None
+                            if use_adb:
+                                assert fallback_source is not None
+                                assert fallback_input is not None
+                                started_fallback = not fallback_source.running
+                                if started_fallback:
+                                    fallback_source.start()
+                                try:
+                                    if fallback_source.latest() is None:
+                                        raise RuntimeError("ADB screenshot unavailable for campaign click")
+                                    fallback_input.tap(boss_point)
+                                finally:
+                                    if started_fallback:
+                                        fallback_source.stop()
+                            else:
+                                controller.tap(boss_point)
+                            boss_click_attempts += 1
+                            boss_clicked_at = now
+                            emit({
+                                "event": "campaign_boss_entry",
+                                "attempt": boss_click_attempts,
+                                "input": "adb" if use_adb else "window" if fast_capture else "adb",
+                            })
+                            transition_deadline = now + 60
+                            self.campaign_control.stop_event.wait(0.5)
+                            continue
                         now = time.monotonic()
                         if transition_deadline is not None and now >= transition_deadline:
                             screenshot = output / "deployment_timeout.png"
@@ -1859,6 +1885,8 @@ class GameToolWindow:
                         self.campaign_control.stop_event.wait(0.5)
                         continue
                     transition_deadline = None
+                    boss_clicked_at = None
+                    boss_click_attempts = 0
                     score = detector.detect(frame.image)
                     if score is not None:
                         emit({"event": "campaign_home", "score": score})
