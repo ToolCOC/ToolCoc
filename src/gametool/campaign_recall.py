@@ -717,14 +717,16 @@ class CampaignBoardDetector:
             for index, (row, column, center) in enumerate(slots)
         )
 
-    def identify_slot(self, image: np.ndarray, row: int, column: int, element: str) -> CampaignSlot:
+    def identify_slot(
+        self, image: np.ndarray, row: int, column: int, element: str, *, require_badge: bool = True
+    ) -> CampaignSlot:
         """Identify one newly deployed unit using the already loaded sprite templates."""
         if image.shape[:2] != (960, 540) or not (1 <= row <= 5 and 1 <= column <= 5):
             raise ValueError("Invalid campaign slot or frame")
         grid = campaign_board_grid(image)
         center = grid.center(row, column)
         badge_pixels = self._badge_pixels(image, center)
-        if badge_pixels < 50:
+        if require_badge and badge_pixels < 50:
             return CampaignSlot(row, column, (), badge_pixels)
         board = grid.board_rect
         board_image = board.crop(image)

@@ -241,6 +241,23 @@ def test_stage_36_15_prefers_cheerspring_at_target_over_star_effect_below():
     assert _confirmed_new_slot(before, settled, runtime.board, (4, 4), cheerspring) == (4, 4)
 
 
+@pytest.mark.parametrize("attempt", (1, 2))
+def test_stage_36_15_confirms_blitzmane_with_covered_element_badge(attempt):
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(
+        str(root / f"tests/fixtures/campaign_36-15_blitzmane_hidden_badge_{attempt}.jpg")
+    )
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    blitzmane = runtime.catalog.find_name("Blitzmane")[0]
+
+    assert not runtime.board.identify_slot(image, 3, 2, "lightning").candidates
+    assert _confirmed_new_slot(image, image, runtime.board, (3, 2), blitzmane) == (3, 2)
+
+
 def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
     from gametool.campaign_direct_deploy import _confirmed_new_slot
     from gametool.campaign_runtime import CampaignRuntime

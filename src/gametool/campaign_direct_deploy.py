@@ -55,14 +55,19 @@ def _confirmed_new_slot(
     card: TatariReference,
 ) -> tuple[int, int] | None:
     observed = _new_slot(before, after, board)
-    slot = board.identify_slot(after, target[0], target[1], card.element)
+    slot = board.identify_slot(after, target[0], target[1], card.element, require_badge=False)
     if slot.candidates:
         best = slot.candidates[0]
         other_score = max(
             (candidate.score for candidate in slot.candidates if candidate.tatari.family != best.tatari.family),
             default=0.0,
         )
-        if best.score >= 0.5 and best.score - other_score >= 0.07:
+        center = campaign_board_grid(after).center(*target)
+        match_center = best.rect.center
+        close_to_target = abs(match_center.x - center.x) <= 20 and abs(
+            match_center.y - center.y
+        ) <= 20
+        if close_to_target and best.score >= 0.44 and best.score - other_score >= 0.05:
             return target if best.tatari.family == card.family else None
     return observed
 
