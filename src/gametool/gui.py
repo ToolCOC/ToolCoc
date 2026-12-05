@@ -1837,11 +1837,21 @@ class GameToolWindow:
                         if retry is not None:
                             battle_started_at = None
                             if retry.reason != "retry":
+                                screenshot = output / "retry_unverified.png"
+                                output.mkdir(parents=True, exist_ok=True)
+                                if not cv2.imwrite(str(screenshot), retry.frame.image):
+                                    raise OSError(f"Could not save screenshot: {screenshot}")
+                                diagnosis = runtime.save_diagnosis(
+                                    output, retry.frame.image, retry.reason
+                                )
                                 emit({
                                     "event": "campaign_retry",
-                                    "stage": battle_stage,
+                                    "stage": None,
+                                    "last_known_stage": battle_stage,
                                     "losses": loss_tracker.count(),
                                     "reason": retry.reason,
+                                    "frame": str(screenshot),
+                                    "diagnosis": str(diagnosis),
                                 })
                                 return
                             battle_stage = retry.stage
@@ -2370,7 +2380,11 @@ class GameToolWindow:
                     case "campaign_continue_confirmed":
                         self.campaign_status_var.set("Đã qua màn chiến thắng; đang chờ màn kế tiếp")
                     case "campaign_retry":
-                        if event["reason"] == "retry":
+                        if event["reason"] == "retry_unverified":
+                            self.campaign_status_var.set(
+                                "Đã dừng: chưa xác nhận được màn sau khi thử lại"
+                            )
+                        elif event["reason"] == "retry":
                             self.campaign_status_var.set(
                                 f"Ải {event['stage']} thua {event['losses']}/3 · đang thử lại"
                             )
@@ -2391,9 +2405,12 @@ class GameToolWindow:
                             self.campaign_status_var.set(
                                 f"Dừng ải {event['stage']} · {event['reason']}"
                             )
+                        stage_label = event.get("stage") or event.get("last_known_stage")
                         self.append_log(
                             "Thử lại",
-                            f"Ải {event['stage']} · thua {event['losses']}/3 · {event['reason']}",
+                            f"Ải xác nhận cuối {stage_label} · thua {event['losses']}/3 · {event['reason']}"
+                            if event["reason"] == "retry_unverified"
+                            else f"Ải {event['stage']} · thua {event['losses']}/3 · {event['reason']}",
                             module="campaign",
                         )
                     case "campaign_battle_progress":

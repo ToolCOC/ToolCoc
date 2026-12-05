@@ -402,9 +402,13 @@ def test_campaign_worker_prioritizes_defeat_over_close_button(tmp_path, monkeypa
 
     assert taps == []
     assert any(
-        event["event"] == "campaign_retry" and event["reason"] == "retry_unverified"
+        event["event"] == "campaign_retry"
+        and event["reason"] == "retry_unverified"
+        and event["stage"] is None
+        and event["frame"] == str(tmp_path / "retry_unverified.png")
         for event in window.messages.queue
     )
+    assert (tmp_path / "retry_unverified.png").exists()
 
 
 def test_campaign_worker_waits_for_stage_title_to_settle(tmp_path, monkeypatch):

@@ -94,6 +94,8 @@ def retry_if_defeated(
     deployment_bar_visible: Callable[[np.ndarray], bool],
     read_stage: Callable[[np.ndarray], tuple[int, int] | None],
 ) -> CampaignRetryOutcome | None:
+    if deployment_bar_visible(frame.image):
+        return None
     point = detect_retry(frame.image)
     if point is None:
         return None
@@ -107,15 +109,15 @@ def retry_if_defeated(
         if next_frame is None:
             continue
         current = next_frame
+        if deployment_bar_visible(current.image):
+            stage_code = read_stage(current.image)
+            if stage_code is not None:
+                stage = f"{stage_code[0]}-{stage_code[1]}"
+                return CampaignRetryOutcome(current, stage, "retry")
         retry_point = detect_retry(current.image)
         if retry_point is not None:
             if time.monotonic() - clicked_at >= 2:
                 controller.tap(retry_point)
                 clicked_at = time.monotonic()
             continue
-        if deployment_bar_visible(current.image):
-            stage_code = read_stage(current.image)
-            if stage_code is not None:
-                stage = f"{stage_code[0]}-{stage_code[1]}"
-                return CampaignRetryOutcome(current, stage, "retry")
     return CampaignRetryOutcome(current, None, "retry_unverified")
