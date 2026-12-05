@@ -1178,6 +1178,16 @@ def test_campaign_count_reader_handles_seven_joined_to_slash():
     assert reader.read(image) == 7
 
 
+def test_campaign_count_reader_does_not_choose_seven_as_slash(monkeypatch):
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    reader = CampaignDeploymentCountReader(assets)
+    image = cv2.imread(str(assets.parent / "tests/fixtures/campaign_count_7_prod.png"))
+    assert image is not None
+    monkeypatch.setattr(reader, "_occupied_count", lambda _image: 8)
+
+    assert reader.read(image) == 7
+
+
 def test_campaign_count_reader_prefers_clear_digits_during_recall_animation():
     assets = Path(__file__).resolve().parents[1] / "assets"
     reader = CampaignDeploymentCountReader(assets)
@@ -1215,6 +1225,31 @@ def test_campaign_count_confirmation_captures_until_expected_value():
     assert result.readings == (12, 11)
     assert observed == [12, 11]
     assert source.calls == 2
+
+
+def test_campaign_count_confirmation_waits_out_transient_recall_zero():
+    class Source:
+        def __init__(self):
+            self.values = (15, 0, 15, 0)
+            self.calls = 0
+
+        def latest(self):
+            value = self.values[min(self.calls, len(self.values) - 1)]
+            self.calls += 1
+            return Frame(np.full((960, 540, 3), value, np.uint8), 0.0, self.calls)
+
+    class Reader:
+        def read(self, image):
+            return int(image[0, 0, 0])
+
+    source = Source()
+    result = campaign_recall.confirm_recall_count(
+        source, Reader(), 0, timeout_s=1, stable_for_s=0.06
+    )
+
+    assert result.verified
+    assert result.readings == (15, 0, 15, 0)
+    assert source.calls >= 6
 
 
 def test_campaign_count_confirmation_reports_unmet_target_after_timeout():

@@ -566,6 +566,52 @@ def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
     assert not any(action[0] == "drag" for action in actions)
 
 
+def test_direct_deploy_retries_unstable_recall_once(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_recall import CampaignCountConfirmation
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    confirm = campaign_direct_deploy.confirm_recall_count
+    calls = [0]
+
+    def unstable_once(*args, **kwargs):
+        calls[0] += 1
+        if calls[0] == 1:
+            return CampaignCountConfirmation(frame, 1, (0, 1), False, False, 0)
+        return confirm(*args, **kwargs)
+
+    monkeypatch.setattr(campaign_direct_deploy, "confirm_recall_count", unstable_once)
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert [action for action in actions if action == ("tap", Point(505, 443))] == [
+        ("tap", Point(505, 443)),
+        ("tap", Point(505, 443)),
+    ]
+
+
+def test_direct_deploy_stops_if_recalled_board_reappears_during_filter(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_direct_deploy import DirectDeploymentError
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+
+    def reverted_filter(_source, _controller, current, _x, _should_stop):
+        count[0] = 1
+        return current
+
+    monkeypatch.setattr(campaign_direct_deploy, "_wait_for_element_filter", reverted_filter)
+    with pytest.raises(DirectDeploymentError, match="count changed") as failure:
+        campaign_direct_deploy.deploy_formation_direct(
+            frame, lookup, source, controller, board, reader
+        )
+
+    assert failure.value.diagnostics["observed_count"] == 1
+    assert not any(action[0] == "drag" for action in actions)
+
+
 def test_direct_deploy_raises_when_drag_does_not_add_unit():
     from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
 

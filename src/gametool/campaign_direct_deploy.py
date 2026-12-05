@@ -31,6 +31,7 @@ from gametool.core import Frame, FrameSource, InputController, Point
 from gametool.tatari_assets import TatariReference
 
 ROSTER_STABILITY_INTERVAL_S = 0.2
+RECALL_STABILITY_INTERVAL_S = 0.4
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,8 +220,20 @@ def deploy_formation_direct(
         raise RuntimeError("Campaign deployment count is unreadable")
 
     on_progress("Đang thu hồi toàn bộ Tatari")
-    controller.tap(Point(505, 443))
-    cleared = confirm_recall_count(source, count_reader, 0, timeout_s=6, should_stop=should_stop)
+    for attempt in range(2):
+        if attempt:
+            on_progress("Đang thử thu hồi lại toàn bộ Tatari")
+        controller.tap(Point(505, 443))
+        cleared = confirm_recall_count(
+            source,
+            count_reader,
+            0,
+            timeout_s=6,
+            should_stop=should_stop,
+            stable_for_s=RECALL_STABILITY_INTERVAL_S,
+        )
+        if cleared.stopped or cleared.verified:
+            break
     if cleared.stopped:
         raise InterruptedError("Campaign deployment stopped")
     if not cleared.verified or cleared.frame is None:
@@ -252,6 +265,13 @@ def deploy_formation_direct(
             ],
             should_stop,
         )
+        observed_count = count_reader.read(current.image)
+        if observed_count != count:
+            raise DirectDeploymentError(
+                "Campaign deployment count changed while switching elements",
+                current,
+                {"expected_count": count, "observed_count": observed_count},
+            )
         seen_cards: list[np.ndarray] = []
         direction = -1
         final_rescan = False

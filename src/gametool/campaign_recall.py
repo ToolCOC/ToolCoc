@@ -261,8 +261,22 @@ class CampaignDeploymentCountReader:
             1.0 - float(np.abs(glyph.astype(float) - self.slash.astype(float)).mean())
             for glyph in glyphs
         ]
-        slash_index = int(np.argmax(slash_scores))
-        if slash_scores[slash_index] < 0.7 or slash_index not in (1, 2):
+        slash_candidates = [
+            index
+            for index in (1, 2)
+            if index + 2 < len(glyphs)
+            and slash_scores[index] >= 0.7
+            and all(
+                max(
+                    1.0 - float(np.abs(glyphs[index + offset].astype(float) - sample.astype(float)).mean())
+                    for sample in self.templates[digit]
+                ) >= 0.75
+                for offset, digit in ((1, 1), (2, 5))
+            )
+        ]
+        if not slash_candidates:
+            if any(slash_scores[index] >= 0.7 for index in (1, 2) if index < len(glyphs)):
+                return None
             badge_count = self._occupied_count(image)
             if badge_count is not None and any(
                 all(
@@ -277,6 +291,7 @@ class CampaignDeploymentCountReader:
             ):
                 return badge_count
             return None
+        slash_index = max(slash_candidates, key=lambda index: slash_scores[index])
         suffix = glyphs[slash_index + 1 :]
         if len(suffix) < 2 or any(
             max(
@@ -367,12 +382,14 @@ def confirm_recall_count(
     timeout_s: float,
     on_read: Callable[[int | None, float], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
+    stable_for_s: float = 0,
 ) -> CampaignCountConfirmation:
     """Capture immediately, then keep reading until the deployed count settles."""
     started = time.monotonic()
     last_frame: Frame | None = None
     last_count: int | None = None
     readings: list[int | None] = []
+    expected_since: float | None = None
     while True:
         elapsed_ms = (time.monotonic() - started) * 1000
         if should_stop is not None and should_stop():
@@ -389,7 +406,11 @@ def confirm_recall_count(
             elapsed_ms = (time.monotonic() - started) * 1000
             if on_read is not None and changed:
                 on_read(last_count, elapsed_ms)
-            if last_count == expected:
+            if last_count != expected:
+                expected_since = None
+            elif expected_since is None:
+                expected_since = time.monotonic()
+            if expected_since is not None and time.monotonic() - expected_since >= stable_for_s:
                 return CampaignCountConfirmation(
                     frame, last_count, tuple(readings), True, False, elapsed_ms
                 )
