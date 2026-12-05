@@ -19,6 +19,7 @@ from gametool.campaign_recall import (
     recall_slot_reason,
 )
 from gametool.core import Frame, FrameSource, InputController, Point
+from gametool.tatari_assets import TatariReference
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,6 +184,59 @@ def _board_map(
     return current
 
 
+def _reconcile_visible_targets(
+    image: np.ndarray,
+    current: dict[tuple[int, int], str],
+    targets: dict[str, tuple[int, int]],
+    references: dict[str, TatariReference],
+    board: CampaignBoardDetector,
+) -> dict[tuple[int, int], str]:
+    """Check a disputed empty target directly before moving its assigned family."""
+    if not hasattr(board, "templates"):
+        return current
+    corrected = current.copy()
+    grid = campaign_board_grid(image)
+    for family, target in targets.items():
+        source = next((position for position, name in corrected.items() if name == family), None)
+        if source is None or source == target or target in corrected:
+            continue
+        reference = references[family]
+        slot = board.identify_slot(
+            image, *target, reference.element, require_badge=False
+        )
+        if not slot.candidates:
+            continue
+        best = slot.candidates[0]
+        other_score = max(
+            (
+                candidate.score
+                for candidate in slot.candidates
+                if candidate.tatari.family.casefold() != family
+            ),
+            default=0.0,
+        )
+        if (
+            best.tatari.family.casefold() != family
+            or best.score < 0.65
+            or best.score - other_score < 0.15
+        ):
+            continue
+        match_center = best.rect.center
+        nearest = min(
+            (
+                (match_center.x - grid.center(row, column).x) ** 2
+                + (match_center.y - grid.center(row, column).y) ** 2,
+                (row, column),
+            )
+            for row in range(1, 6)
+            for column in range(1, 6)
+        )[1]
+        if nearest == target:
+            corrected.pop(source)
+            corrected[target] = family
+    return corrected
+
+
 def arrange_formation(
     frame: Frame,
     lookup: FormationLookup,
@@ -257,6 +311,7 @@ def arrange_formation(
             if current is None or name not in current.values()
         )
         return ArrangementOutcome(frame, (), (), False, "board_unverified", unresolved)
+    current = _reconcile_visible_targets(frame.image, current, targets, references, board)
     if on_observed_board is not None:
         on_observed_board(current, frame.image)
     planned: list[CampaignSwap] = []
@@ -327,6 +382,9 @@ def arrange_formation(
         if current is None:
             reason = "count_unverified" if observed_count != len(targets) else "board_unverified"
             return ArrangementOutcome(current_frame, tuple(planned), tuple(sent), False, reason)
+        current = _reconcile_visible_targets(
+            current_frame.image, current, targets, references, board
+        )
         if on_observed_board is not None:
             on_observed_board(current, current_frame.image)
         if current == before_batch:

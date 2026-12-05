@@ -244,6 +244,52 @@ def test_campaign_arrangement_verifies_stage_35_61_intermediate_board_without_dr
     assert not outcome.planned
 
 
+def test_campaign_arrangement_rechecks_false_cluckeroo_move_before_swiping():
+    from gametool.campaign_board_assignment import verified_campaign_inventory
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_37-15_false_cluckeroo_move.png"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    names = (
+        (None, None, None, None, None),
+        (None, None, "Hellhound", None, None),
+        ("Rockwu", "Serrabloom", "Silversear", "Stoodbeak", None),
+        ("Clucky", "Cheerspring", "Hyphoria", "Charflutter", "Frostique"),
+        ("Clangnaga", "Chronerva", "Azurion", "Waveflutter", "Tideon"),
+    )
+    lookup = FormationLookup(
+        CampaignFormation(
+            37, (15,), "Lv.796", "test",
+            tuple(tuple(runtime.catalog.find_name(name)[0] if name else None for name in row)
+                  for row in names),
+        ),
+        "test", (),
+    )
+    families = {placement.tatari.family.casefold() for placement in lookup.positions}
+    preferred_names = {placement.tatari.name.casefold() for placement in lookup.positions}
+    scanned = verified_campaign_inventory(image, runtime.board, families, preferred_names, 15)
+    assert scanned is not None
+    assert scanned[(2, 4)] == "clucky"
+    assert (4, 1) not in scanned
+
+    class Controller:
+        def swipe(self, *args):
+            pytest.fail("False Cluckeroo move should not be sent")
+
+    class Source:
+        def latest(self):
+            pytest.fail("Already arranged board should not need another screenshot")
+
+    outcome = campaign_arrange.arrange_formation(
+        Frame(image, 0, 1), lookup, Source(), Controller(), runtime.board, runtime.count.read
+    )
+
+    assert outcome.verified
+    assert outcome.reason == "complete"
+    assert not outcome.planned
+
+
 def test_campaign_arrangement_verifies_stage_35_71_after_direct_drag(monkeypatch):
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_35_71_before_drag.png"))
