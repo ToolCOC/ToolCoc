@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from gametool.campaign_arrange import arrange_formation
 from gametool.campaign_card_cache import CampaignCardCache
 from gametool.campaign_deploy import (
     _card_is_deployed,
@@ -54,13 +55,14 @@ def _confirmed_new_slot(
     card: TatariReference,
 ) -> tuple[int, int] | None:
     observed = _new_slot(before, after, board)
-    if observed is not None and observed != target:
-        return observed
     slot = board.identify_slot(after, target[0], target[1], card.element)
     if slot.candidates:
         best = slot.candidates[0]
-        second_score = slot.candidates[1].score if len(slot.candidates) > 1 else 0.0
-        if best.score >= 0.65 and best.score - second_score >= 0.15:
+        other_score = max(
+            (candidate.score for candidate in slot.candidates if candidate.tatari.family != best.tatari.family),
+            default=0.0,
+        )
+        if best.score >= 0.5 and best.score - other_score >= 0.07:
             return target if best.tatari.family == card.family else None
     return observed
 
@@ -188,6 +190,7 @@ def deploy_formation_direct(
     on_progress: Callable[[str], None] = lambda _message: None,
     card_cache: CampaignCardCache | None = None,
     max_duration_s: float = 300,
+    verify_board: bool = False,
 ) -> DirectDeploymentOutcome:
     """Recall once, then drag each identified roster card to its proposed cell."""
     if lookup.formation is None:
@@ -355,35 +358,38 @@ def deploy_formation_direct(
                             before.image, current.image, board, target_slot, card
                         )
                         if observed_slot != target_slot:
-                            time.sleep(ROSTER_STABILITY_INTERVAL_S)
-                            confirmation = source.latest()
-                            if confirmation is not None:
-                                confirmed_slot = _confirmed_new_slot(
-                                    before.image, confirmation.image, board, target_slot, card
-                                )
-                                if (
-                                    confirmed_slot == target_slot
-                                    and count_reader.read(confirmation.image) == count + 1
-                                ):
-                                    current = confirmation
-                                    break
+                            for _ in range(6):
+                                if should_stop():
+                                    raise InterruptedError("Campaign deployment stopped")
+                                time.sleep(ROSTER_STABILITY_INTERVAL_S)
+                                confirmation = source.latest()
+                                if confirmation is None:
+                                    continue
                                 current = confirmation
+                                if count_reader.read(current.image) != count + 1:
+                                    continue
+                                confirmed_slot = _confirmed_new_slot(
+                                    before.image, current.image, board, target_slot, card
+                                )
+                                if confirmed_slot == target_slot:
+                                    break
                                 observed_slot = confirmed_slot or observed_slot
-                            raise DirectDeploymentError(
-                                (
-                                    f"Campaign drag landed in wrong slot: {card.name}"
-                                    if observed_slot is not None
-                                    else f"Campaign drag slot unverified: {card.name}"
-                                ),
-                                current,
-                                {
-                                    "expected_slot": [placement.row, placement.column],
-                                    "observed_slot": list(observed_slot) if observed_slot else None,
-                                    "expected_count": count + 1,
-                                    "observed_count": count_reader.read(current.image),
-                                    "attempts": _diagnose_drags(drag_attempts, count_reader),
-                                },
-                            )
+                            else:
+                                raise DirectDeploymentError(
+                                    (
+                                        f"Campaign drag landed in wrong slot: {card.name}"
+                                        if observed_slot is not None
+                                        else f"Campaign drag slot unverified: {card.name}"
+                                    ),
+                                    current,
+                                    {
+                                        "expected_slot": [placement.row, placement.column],
+                                        "observed_slot": list(observed_slot) if observed_slot else None,
+                                        "expected_count": count + 1,
+                                        "observed_count": count_reader.read(current.image),
+                                        "attempts": _diagnose_drags(drag_attempts, count_reader),
+                                    },
+                                )
                         break
                     if _card_is_deployed(current.image, point):
                         break
@@ -477,4 +483,29 @@ def deploy_formation_direct(
                 "attempts": _diagnose_drags(drag_attempts, count_reader),
             },
         )
-    return DirectDeploymentOutcome(confirmed.frame, tuple(deployed), tuple(substitutions))
+    result_frame = confirmed.frame
+    if verify_board:
+        on_progress("Đang kiểm tra và chỉnh lại toàn bộ đội hình")
+        arrangement = arrange_formation(
+            result_frame,
+            lookup,
+            source,
+            controller,
+            board,
+            count_reader.read,
+            should_stop=should_stop,
+        )
+        if not arrangement.verified:
+            raise DirectDeploymentError(
+                f"Campaign board unverified: {arrangement.reason}",
+                arrangement.frame,
+                {
+                    "reason": arrangement.reason,
+                    "unresolved": arrangement.unresolved,
+                    "expected_count": count,
+                    "observed_count": count_reader.read(arrangement.frame.image),
+                    "attempts": _diagnose_drags(drag_attempts, count_reader),
+                },
+            )
+        result_frame = arrangement.frame
+    return DirectDeploymentOutcome(result_frame, tuple(deployed), tuple(substitutions))

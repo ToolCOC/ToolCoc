@@ -2051,6 +2051,7 @@ class GameToolWindow:
                                         {"event": "campaign_deploy_progress", "message": message}
                                     ),
                                     card_cache=card_cache,
+                                    verify_board=True,
                                 )
                             except InterruptedError:
                                 emit({"event": "stopped"})
