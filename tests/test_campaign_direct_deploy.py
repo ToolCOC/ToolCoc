@@ -258,6 +258,26 @@ def test_stage_36_15_confirms_blitzmane_with_covered_element_badge(attempt):
     assert _confirmed_new_slot(image, image, runtime.board, (3, 2), blitzmane) == (3, 2)
 
 
+def test_stage_36_41_confirms_rockwu_at_nearest_cell_without_visible_badge():
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_recall import campaign_board_grid
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_36-41_rockwu_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_36-41_rockwu_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    rockwu = runtime.catalog.find_name("Rockwu")[0]
+    center = campaign_board_grid(after).center(2, 3)
+
+    assert runtime.board._badge_pixels(after, center) == 0
+    assert _new_slot(before, after, runtime.board) is None
+    assert _confirmed_new_slot(before, after, runtime.board, (2, 3), rockwu) == (2, 3)
+    assert _confirmed_new_slot(before, after, runtime.board, (3, 3), rockwu) is None
+
+
 def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
     from gametool.campaign_direct_deploy import _confirmed_new_slot
     from gametool.campaign_runtime import CampaignRuntime
@@ -352,6 +372,48 @@ def test_direct_deploy_requires_full_board_verification_before_completion(monkey
                 frame, lookup, source, controller, board, reader, verify_board=True
             )
     assert len(checked) == 1
+
+
+@pytest.mark.parametrize("verified", (True, False))
+def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(monkeypatch, verified):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_arrange import ArrangementOutcome
+    from gametool.campaign_direct_deploy import DirectDeploymentError
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    checked = []
+
+    monkeypatch.setattr(campaign_direct_deploy, "_confirmed_new_slot", lambda *_args: None)
+    monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
+
+    def arrange(current, *args, **kwargs):
+        checked.append(current)
+        return ArrangementOutcome(
+            current, (), (), verified, "complete" if verified else "board_unverified"
+        )
+
+    monkeypatch.setattr(campaign_direct_deploy, "arrange_formation", arrange)
+    if verified:
+        outcome = campaign_direct_deploy.deploy_formation_direct(
+            frame, lookup, source, controller, board, reader, verify_board=True
+        )
+        assert outcome.deployed == ("Pandaroot",)
+    else:
+        with pytest.raises(DirectDeploymentError, match="board unverified") as failure:
+            campaign_direct_deploy.deploy_formation_direct(
+                frame, lookup, source, controller, board, reader, verify_board=True
+            )
+        assert failure.value.diagnostics["deferred_slots"] == [
+            {
+                "name": "Pandaroot",
+                "expected_slot": [3, 2],
+                "observed_slot": None,
+                "expected_count": 1,
+                "observed_count": 1,
+            }
+        ]
+    assert len(checked) == 1
+    assert len([action for action in actions if action[0] == "drag"]) == 1
 
 
 def test_direct_deploy_rejects_checked_card_without_new_board_unit():

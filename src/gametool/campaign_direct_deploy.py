@@ -62,12 +62,19 @@ def _confirmed_new_slot(
             (candidate.score for candidate in slot.candidates if candidate.tatari.family != best.tatari.family),
             default=0.0,
         )
-        center = campaign_board_grid(after).center(*target)
+        grid = campaign_board_grid(after)
         match_center = best.rect.center
-        close_to_target = abs(match_center.x - center.x) <= 20 and abs(
-            match_center.y - center.y
-        ) <= 20
-        if close_to_target and best.score >= 0.44 and best.score - other_score >= 0.05:
+        distances = sorted(
+            (
+                (match_center.x - grid.center(row, column).x) ** 2
+                + (match_center.y - grid.center(row, column).y) ** 2,
+                (row, column),
+            )
+            for row in range(1, 6)
+            for column in range(1, 6)
+        )
+        nearest_target = distances[0][1] == target and distances[0][0] < distances[1][0]
+        if nearest_target and best.score >= 0.44 and best.score - other_score >= 0.05:
             return target if best.tatari.family == card.family else None
     return observed
 
@@ -228,6 +235,7 @@ def deploy_formation_direct(
     deployed: list[str] = []
     substitutions: list[tuple[str, str]] = []
     drag_attempts: list[tuple[str, int, int, Point, Point, Frame, Frame]] = []
+    deferred_slots: list[dict[str, object]] = []
     deadline = time.monotonic() + max_duration_s
     for group in lookup.groups:
         wanted = {family.family.casefold(): family.placements[0] for family in group.families}
@@ -380,21 +388,32 @@ def deploy_formation_direct(
                                     break
                                 observed_slot = confirmed_slot or observed_slot
                             else:
-                                raise DirectDeploymentError(
-                                    (
-                                        f"Campaign drag landed in wrong slot: {card.name}"
-                                        if observed_slot is not None
-                                        else f"Campaign drag slot unverified: {card.name}"
-                                    ),
-                                    current,
-                                    {
-                                        "expected_slot": [placement.row, placement.column],
-                                        "observed_slot": list(observed_slot) if observed_slot else None,
-                                        "expected_count": count + 1,
-                                        "observed_count": count_reader.read(current.image),
-                                        "attempts": _diagnose_drags(drag_attempts, count_reader),
-                                    },
-                                )
+                                slot_diagnosis: dict[str, object] = {
+                                    "name": card.name,
+                                    "expected_slot": [placement.row, placement.column],
+                                    "observed_slot": list(observed_slot) if observed_slot else None,
+                                    "expected_count": count + 1,
+                                    "observed_count": count_reader.read(current.image),
+                                }
+                                if (
+                                    not verify_board
+                                    or slot_diagnosis["observed_count"] != count + 1
+                                    or not _card_is_deployed(current.image, point)
+                                ):
+                                    raise DirectDeploymentError(
+                                        (
+                                            f"Campaign drag landed in wrong slot: {card.name}"
+                                            if observed_slot is not None
+                                            else f"Campaign drag slot unverified: {card.name}"
+                                        ),
+                                        current,
+                                        {
+                                            **slot_diagnosis,
+                                            "attempts": _diagnose_drags(drag_attempts, count_reader),
+                                        },
+                                    )
+                                deferred_slots.append(slot_diagnosis)
+                                on_progress(f"Đang chờ kiểm tra vị trí {card.name} trên toàn bàn")
                         break
                     if _card_is_deployed(current.image, point):
                         break
@@ -485,6 +504,7 @@ def deploy_formation_direct(
             {
                 "expected_count": count,
                 "observed_count": confirmed.count,
+                "deferred_slots": deferred_slots,
                 "attempts": _diagnose_drags(drag_attempts, count_reader),
             },
         )
@@ -509,6 +529,7 @@ def deploy_formation_direct(
                     "unresolved": arrangement.unresolved,
                     "expected_count": count,
                     "observed_count": count_reader.read(arrangement.frame.image),
+                    "deferred_slots": deferred_slots,
                     "attempts": _diagnose_drags(drag_attempts, count_reader),
                 },
             )
