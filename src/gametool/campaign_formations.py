@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Protocol, cast
+from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import Request, urlopen
 
@@ -291,10 +292,17 @@ class CritterFormationsProvider:
         self.asset_root = asset_root
         self.fetch_page = fetch_page or _fetch_critter_page
         self._tatari = tatari
+        self._pages: dict[int, str] = {}
 
     def get(self, chapter: int, stage: int) -> CampaignFormation | None:
+        page = self._pages.get(chapter)
+        if page is None:
+            try:
+                page = self.fetch_page(chapter)
+            except (TimeoutError, URLError):
+                page = self.fetch_page(chapter)
         parser = _CritterStageParser(chapter, stage)
-        parser.feed(self.fetch_page(chapter))
+        parser.feed(page)
         if parser.result is None:
             return None
         stages, article_id, level, cells = parser.result
@@ -306,7 +314,9 @@ class CritterFormationsProvider:
         url = f"https://critterformations.com/chapter/{chapter}/"
         if article_id:
             url += f"#{article_id}"
-        return CampaignFormation(chapter, stages, level, url, board)
+        formation = CampaignFormation(chapter, stages, level, url, board)
+        self._pages[chapter] = page
+        return formation
 
 
 def resolve_campaign_positions(

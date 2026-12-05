@@ -417,6 +417,59 @@ def test_unbundled_campaign_stages_use_live_formation_source(
     assert lookup.formation.board[4][4].name == "Silversear"
 
 
+def test_live_formations_reuse_chapter_page_across_stages():
+    assets = Path(__file__).resolve().parents[1] / "assets"
+
+    def article(stage: int, name: str) -> str:
+        cells = ['<div class="cell"></div>' for _ in range(25)]
+        cells[5] = f'<div class="cell"><img src="/sprites/{name}.png"></div>'
+        return (
+            f'<article class="stage" id="stage-37-{stage}" data-chapter="37" '
+            f'data-stages="{stage}"><span class="level">Lv.799</span>'
+            '<div class="board">' + "".join(cells) + "</div></article>"
+        )
+
+    calls = []
+
+    def fetch(chapter: int) -> str:
+        calls.append(chapter)
+        if len(calls) > 1:
+            raise TimeoutError("The read operation timed out")
+        return article(75, "blitzmane") + article(80, "serrabloom")
+
+    provider = CritterFormationsProvider(assets, fetch_page=fetch)
+    first = provider.get(37, 75)
+    next_stage = provider.get(37, 80)
+
+    assert first is not None and first.board[1][0].name == "Blitzmane"
+    assert next_stage is not None and next_stage.board[1][0].name == "Serrabloom"
+    assert calls == [37]
+
+
+def test_live_formations_retry_first_page_timeout():
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    cells = ['<div class="cell"></div>' for _ in range(25)]
+    cells[5] = '<div class="cell"><img src="/sprites/serrabloom.png"></div>'
+    html = (
+        '<article class="stage" id="stage-37-80" data-chapter="37" data-stages="80">'
+        '<span class="level">Lv.799</span><div class="board">'
+        + "".join(cells)
+        + "</div></article>"
+    )
+    calls = []
+
+    def fetch(chapter: int) -> str:
+        calls.append(chapter)
+        if len(calls) == 1:
+            raise TimeoutError("The read operation timed out")
+        return html
+
+    formation = CritterFormationsProvider(assets, fetch_page=fetch).get(37, 80)
+
+    assert formation is not None and formation.board[1][0].name == "Serrabloom"
+    assert calls == [37, 37]
+
+
 def test_campaign_positions_api_returns_1_based_row_and_column():
     assets = Path(__file__).resolve().parents[1] / "assets"
     lookup = resolve_campaign_positions(
