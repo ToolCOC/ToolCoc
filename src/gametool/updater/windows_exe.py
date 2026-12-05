@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -31,19 +32,25 @@ class WindowsExeInstaller:
         if not os.access(self.current.parent, os.W_OK):
             raise PermissionError("Move GameTool to a writable user folder")
         old = self.current.with_suffix(".old")
-        old.unlink(missing_ok=True)
-        self.current.rename(old)
+        staged = self.current.with_suffix(".update")
+        staged.unlink(missing_ok=True)
         try:
-            new_exe.replace(self.current)
-            if state is not None:
-                state.update(pending_verify={"version": version, "attempts": 0})
-            self.launch(self.current)
-        except Exception:
-            self.current.unlink(missing_ok=True)
-            old.rename(self.current)
-            if state is not None:
-                state.update(pending_verify=None)
-            raise
+            shutil.copyfile(new_exe, staged)
+            old.unlink(missing_ok=True)
+            self.current.rename(old)
+            try:
+                staged.replace(self.current)
+                if state is not None:
+                    state.update(pending_verify={"version": version, "attempts": 0})
+                self.launch(self.current)
+            except Exception:
+                self.current.unlink(missing_ok=True)
+                old.rename(self.current)
+                if state is not None:
+                    state.update(pending_verify=None)
+                raise
+        finally:
+            staged.unlink(missing_ok=True)
 
 
 def post_update_guard(state: JsonStateStore, current: Path | None = None) -> None:

@@ -73,6 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "campaign_formation_missing",
                 "campaign_stage_unknown",
                 "campaign_deployment_timeout",
+                "campaign_battle_timeout",
                 "worker_done",
             ):
                 break

@@ -1695,6 +1695,8 @@ class GameToolWindow:
             try:
                 capture_deadline = time.monotonic() + 10
                 transition_deadline: float | None = None
+                battle_started_at: float | None = None
+                last_battle_evidence_at: float | None = None
                 stage_read_deadline: float | None = None
                 next_wait_notice = 0.0
                 boss_clicked_at: float | None = None
@@ -1780,10 +1782,36 @@ class GameToolWindow:
                         continue
                     if not detector.deployment_bar_visible(frame.image):
                         stage_read_deadline = None
+                        now = time.monotonic()
+                        observed_stage = stage_reader.read(frame.image)
+                        auto_battle = getattr(runtime, "auto_battle", None)
+                        auto_battle_visible = (
+                            auto_battle is not None and auto_battle.detect(frame.image)
+                        )
+                        if auto_battle_visible and battle_started_at is None:
+                            battle_started_at = now
+                            transition_deadline = None
+                        battle_visible = battle_started_at is not None and (
+                            auto_battle_visible
+                            or (
+                                observed_stage is not None
+                                and f"{observed_stage[0]}-{observed_stage[1]}" == battle_stage
+                            )
+                        )
+                        if battle_visible:
+                            last_battle_evidence_at = now
                         game_home_battle = getattr(runtime, "game_home_battle", None)
                         home_point = (
                             game_home_battle.detect(frame.image)
-                            if game_home_battle is not None else None
+                            if game_home_battle is not None
+                            and (
+                                battle_started_at is None
+                                or (
+                                    last_battle_evidence_at is not None
+                                    and now - last_battle_evidence_at >= 3
+                                )
+                            )
+                            else None
                         )
                         if home_point is None:
                             game_home_clicked = False
@@ -1791,14 +1819,10 @@ class GameToolWindow:
                             controller.tap(home_point)
                             emit({"event": "campaign_game_home_entry"})
                             game_home_clicked = True
+                            battle_started_at = None
                             transition_deadline = time.monotonic() + 60
                             self.campaign_control.stop_event.wait(0.5)
                             continue
-                        auto_battle = getattr(runtime, "auto_battle", None)
-                        now = time.monotonic()
-                        if auto_battle is not None and auto_battle.detect(frame.image):
-                            transition_deadline = now + 60
-                        observed_stage = stage_reader.read(frame.image)
                         if observed_stage is not None:
                             observed = f"{observed_stage[0]}-{observed_stage[1]}"
                             battle_stage = observed
@@ -1811,6 +1835,7 @@ class GameToolWindow:
                             stage_reader.read,
                         )
                         if retry is not None:
+                            battle_started_at = None
                             if retry.reason != "retry":
                                 emit({
                                     "event": "campaign_retry",
@@ -1851,6 +1876,7 @@ class GameToolWindow:
                                         fallback_source.stop()
                             else:
                                 controller.tap(continue_point)
+                            battle_started_at = None
                             if continue_clicked_at is None:
                                 transition_deadline = now + 60
                             continue_clicked_at = now
@@ -1885,6 +1911,7 @@ class GameToolWindow:
                                         fallback_source.stop()
                             else:
                                 controller.tap(boss_point)
+                            battle_started_at = None
                             boss_click_attempts += 1
                             boss_clicked_at = now
                             emit({
@@ -1896,7 +1923,19 @@ class GameToolWindow:
                             self.campaign_control.stop_event.wait(0.5)
                             continue
                         now = time.monotonic()
-                        if transition_deadline is not None and now >= transition_deadline:
+                        if battle_started_at is not None and now - battle_started_at >= 600:
+                            screenshot = output / "battle_timeout.png"
+                            output.mkdir(parents=True, exist_ok=True)
+                            if not cv2.imwrite(str(screenshot), frame.image):
+                                raise OSError(f"Could not save screenshot: {screenshot}")
+                            diagnosis = runtime.save_diagnosis(output, frame.image, "battle_timeout")
+                            emit({
+                                "event": "campaign_battle_timeout",
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis),
+                            })
+                            return
+                        if battle_started_at is None and transition_deadline is not None and now >= transition_deadline:
                             screenshot = output / "deployment_timeout.png"
                             output.mkdir(parents=True, exist_ok=True)
                             if not cv2.imwrite(str(screenshot), frame.image):
@@ -1923,6 +1962,8 @@ class GameToolWindow:
                         continue_clicked_at = None
                         continue_attempts = 0
                     transition_deadline = None
+                    battle_started_at = None
+                    last_battle_evidence_at = None
                     boss_clicked_at = None
                     boss_click_attempts = 0
                     score = detector.detect(frame.image)
@@ -2107,6 +2148,9 @@ class GameToolWindow:
                             "frame": str(battle_frame),
                         })
                         if battle.started:
+                            battle_started_at = time.monotonic()
+                            last_battle_evidence_at = battle_started_at
+                            transition_deadline = None
                             continue
                         return
                 if self.campaign_control.stop_event.is_set():
@@ -2240,6 +2284,10 @@ class GameToolWindow:
                     case "campaign_deployment_timeout":
                         self.campaign_status_var.set("Hết 1 phút chờ màn xếp đội")
                         self.append_log("Chờ đội hình", event["frame"], module="campaign")
+                        self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_battle_timeout":
+                        self.campaign_status_var.set("Trận đấu kéo dài quá 10 phút")
+                        self.append_log("Chờ trận đấu", event["frame"], module="campaign")
                         self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
                     case "campaign_formation_missing":
                         code = f"{event['chapter']}-{event['stage']}"

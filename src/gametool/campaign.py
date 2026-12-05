@@ -61,9 +61,15 @@ class GameHomeBattleDetector:
             0.8,
             roi=Rect(0, 820, 120, 140),
         )
+        self.mode_button = TemplateMatcher.from_file(
+            reference_path.parent / "game_home_mode.png",
+            (0.97, 1.0, 1.03),
+            0.8,
+            roi=Rect(105, 860, 120, 100),
+        )
 
     def detect(self, image: np.ndarray) -> Point | None:
-        if image.shape[:2] != (960, 540):
+        if image.shape[:2] != (960, 540) or self.mode_button.match(image) is None:
             return None
         match = self.swords.match(image)
         return match.rect.center if match is not None else None
@@ -286,12 +292,17 @@ class CampaignStageReader:
         for x, y, width, height in glyphs:
             crop = binary[y : y + height, x : x + width]
             normalized = cv2.resize(crop, (16, 24), interpolation=cv2.INTER_NEAREST)
+            component_count, _ = cv2.connectedComponents(
+                cv2.copyMakeBorder(cv2.bitwise_not(crop), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255)
+            )
+            has_closed_loop = component_count > 2
             scores = sorted(
                 (
                     max(float(np.mean(normalized == template)) for template in templates),
                     digit,
                 )
                 for digit, templates in self.digits.items()
+                if digit != "9" or has_closed_loop
             )
             gap = minimum_gap if stage_digits == 2 else min(minimum_gap, 0.015)
             if scores[-1][0] < minimum_score or scores[-1][0] - scores[-2][0] < gap:

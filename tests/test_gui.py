@@ -768,7 +768,7 @@ def test_campaign_worker_retries_continue_until_victory_screen_disappears(
 
 
 @pytest.mark.parametrize("battle_until", [0, 80])
-def test_campaign_worker_limits_transition_wait_and_resets_for_auto_battle(
+def test_campaign_worker_uses_separate_transition_and_battle_timeouts(
     tmp_path, monkeypatch, battle_until
 ):
     from gametool import gui
@@ -783,7 +783,7 @@ def test_campaign_worker_limits_transition_wait_and_resets_for_auto_battle(
 
     class StopEvent:
         def is_set(self):
-            return clock[0] >= 160
+            return clock[0] >= 700
 
         def wait(self, seconds):
             waits.append(seconds)
@@ -847,11 +847,142 @@ def test_campaign_worker_limits_transition_wait_and_resets_for_auto_battle(
     window.run_campaign_worker()
 
     assert taps == [Point(400, 900)]
-    assert battle_until + 59.5 <= clock[0] <= battle_until + 60
+    assert (
+        59.5 <= clock[0] <= 60
+        if battle_until == 0
+        else 600 <= clock[0] <= 601
+    )
     assert waits and all(seconds == pytest.approx(0.5) for seconds in waits)
     assert any(
-        event["event"] == "campaign_deployment_timeout" for event in window.messages.queue
+        event["event"] == (
+            "campaign_deployment_timeout" if battle_until == 0 else "campaign_battle_timeout"
+        )
+        for event in window.messages.queue
     )
+
+
+@pytest.mark.parametrize("end_screen", ("deployment", "game_home"))
+def test_campaign_worker_keeps_battle_state_when_speed_icon_is_missed(
+    tmp_path, monkeypatch, end_screen
+):
+    from gametool import gui
+    from gametool.campaign_arrange import BattleOutcome
+    from gametool.campaign_direct_deploy import DirectDeploymentOutcome
+    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.core import Point
+
+    root = Path(__file__).resolve().parents[1]
+    battle = cv2.imread(str(root / "tests/fixtures/campaign_36-69_battle.png"))
+    deployment = cv2.imread(str(root / "tests/fixtures/campaign_36-69_deployment.png"))
+    game_home = cv2.imread(str(root / "tests/campaign_captures/game_home_avd.png"))
+    assert battle is not None and deployment is not None and game_home is not None
+    runtime = CampaignRuntime(root / "assets")
+    runtime.unlock = None
+    monkeypatch.setattr(runtime.auto_battle, "detect", lambda image: False)
+    original_game_home_detect = runtime.game_home_battle.detect
+    monkeypatch.setattr(
+        runtime.game_home_battle,
+        "detect",
+        lambda image: Point(60, 900) if image is battle else original_game_home_detect(image),
+    )
+    monkeypatch.setattr(runtime.retry_button, "detect", lambda image: None)
+    monkeypatch.setattr(runtime.continue_button, "detect", lambda image: None)
+    monkeypatch.setattr(runtime.boss, "detect", lambda image: None)
+    clock = [0.0]
+    started = [False]
+    taps = []
+    formation_calls = []
+
+    class StopEvent:
+        def is_set(self):
+            return bool(taps) or clock[0] >= 100
+
+        def wait(self, seconds):
+            clock[0] += seconds
+            return False
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            image = (
+                deployment if not started[0]
+                else battle if clock[0] < 80
+                else deployment if end_screen == "deployment"
+                else game_home
+            )
+            return Frame(image, clock[0], round(clock[0] * 2))
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    formation = SimpleNamespace(level="Lv.965", source_url="", board=((None,) * 5,) * 5)
+
+    def get_formation(stage):
+        formation_calls.append(stage)
+        return SimpleNamespace(
+            formation=formation if len(formation_calls) == 1 else None,
+            errors=(),
+            provider="test",
+        )
+
+    monkeypatch.setattr(runtime, "formation", get_formation)
+    monkeypatch.setattr(runtime, "save_diagnosis", lambda *args: tmp_path / "diagnosis.json")
+    monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=taps.append))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+    monkeypatch.setattr(gui, "formation_signature", lambda lookup: ((3, 1, "test"),))
+    monkeypatch.setattr(gui, "retry_if_defeated", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        gui,
+        "deploy_formation_direct",
+        lambda frame, *args, **kwargs: DirectDeploymentOutcome(frame, ("test",)),
+    )
+
+    def start_battle(*args):
+        started[0] = True
+        return BattleOutcome(Frame(battle, clock[0], 1), True)
+
+    monkeypatch.setattr(gui, "start_auto_battle", start_battle)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = SimpleNamespace(stop_event=StopEvent())
+
+    window.run_campaign_worker(output=tmp_path / "campaign/output")
+
+    events = [event["event"] for event in window.messages.queue]
+    assert formation_calls == (["36-69", "36-69"] if end_screen == "deployment" else ["36-69"])
+    assert clock[0] >= 80
+    if end_screen == "deployment":
+        assert taps == []
+        assert "campaign_formation_missing" in events
+        assert "campaign_game_home_entry" not in events
+    else:
+        assert len(taps) == 1
+        assert clock[0] >= 83
+        assert "campaign_game_home_entry" in events
+        assert "campaign_formation_missing" not in events
+    assert "campaign_deployment_timeout" not in events
+    assert "campaign_battle_timeout" not in events
 
 
 def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monkeypatch):

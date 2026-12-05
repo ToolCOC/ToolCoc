@@ -53,7 +53,8 @@ def test_campaign_battle_icon_detects_game_home_only(filename):
     runtime = CampaignRuntime(root / "assets")
     game_home = cv2.imread(str(root / "tests/campaign_captures" / filename))
     deployment = cv2.imread(str(root / "tests/campaign_captures/avd_35-75_arranged.png"))
-    assert game_home is not None and deployment is not None
+    battle = cv2.imread(str(root / "tests/fixtures/campaign_36-69_battle.png"))
+    assert game_home is not None and deployment is not None and battle is not None
 
     point = runtime.game_home_battle.detect(game_home)
 
@@ -61,6 +62,7 @@ def test_campaign_battle_icon_detects_game_home_only(filename):
     assert 30 <= point.x <= 90
     assert 860 <= point.y <= 930
     assert runtime.game_home_battle.detect(deployment) is None
+    assert runtime.game_home_battle.detect(battle) is None
 
 
 
@@ -90,6 +92,21 @@ def test_campaign_auto_battle_detector_does_not_match_deployment():
 
     assert runtime.auto_battle.detect(battle)
     assert not runtime.auto_battle.detect(deployment)
+
+
+def test_campaign_36_69_reads_stage_even_when_speed_icon_is_unrecognized():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    battle = cv2.imread(str(root / "tests/fixtures/campaign_36-69_battle.png"))
+    deployment = cv2.imread(str(root / "tests/fixtures/campaign_36-69_deployment.png"))
+    assert battle is not None and deployment is not None
+
+    assert runtime.stage.read(battle) == (36, 69)
+    assert not runtime.auto_battle.detect(battle)
+    assert not runtime.home.deployment_bar_visible(battle)
+    assert runtime.stage.read(deployment) == (36, 69)
+    assert not runtime.auto_battle.detect(deployment)
+    assert runtime.home.deployment_bar_visible(deployment)
 
 
 def test_campaign_continue_detector_uses_button_only():
