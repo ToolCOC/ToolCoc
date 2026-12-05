@@ -94,6 +94,45 @@ def test_element_filter_waits_past_stale_roster_frame():
     assert controller.taps == [Point(360, 835)]
 
 
+def test_direct_deploy_uses_stable_cheerspring_identity_over_wrong_cache():
+    from gametool.campaign_direct_deploy import _confirmed_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_before.jpg"))
+    fresh = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_fresh.jpg"))
+    assert before is not None and fresh is not None
+    board = CampaignRuntime(root / "assets").board
+
+    class WrongCache:
+        def match(self, *_args):
+            return ("zaplet", 1)
+
+    card = _confirmed_roster_card(before, fresh, Point(143, 645), board, "lightning", WrongCache())
+
+    assert card is not None
+    assert card.name == "Cheerspring"
+
+
+def test_direct_deploy_rejects_identity_change_during_roster_animation():
+    from gametool.campaign_direct_deploy import _confirmed_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    transition = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_transition.jpg"))
+    fresh = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_fresh.jpg"))
+    assert transition is not None and fresh is not None
+    board = CampaignRuntime(root / "assets").board
+
+    class WrongCache:
+        def match(self, *_args):
+            return ("zaplet", 1)
+
+    assert _confirmed_roster_card(
+        transition, fresh, Point(143, 645), board, "lightning", WrongCache()
+    ) is None
+
+
 def _single_pandaroot_game():
     from gametool.campaign_runtime import CampaignRuntime
 

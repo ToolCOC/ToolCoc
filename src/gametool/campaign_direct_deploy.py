@@ -48,6 +48,31 @@ class DirectDeploymentError(RuntimeError):
         self.diagnostics = diagnostics
 
 
+def _confirmed_roster_card(
+    before: np.ndarray,
+    after: np.ndarray,
+    point: Point,
+    board: CampaignBoardDetector,
+    element: str,
+    card_cache: CampaignCardCache | None,
+) -> TatariReference | None:
+    """Require stable visual identity before a cached roster label can drive a drag."""
+    first = _identify_roster_card(before, point, board, element, None)
+    second = _identify_roster_card(after, point, board, element, None)
+    if first is not None and second is not None:
+        return second if (first.family, first.tier) == (second.family, second.tier) else None
+    cached = _identify_roster_card(after, point, board, element, card_cache)
+    if cached is None:
+        return None
+    observed = first or second
+    if observed is not None and (observed.family, observed.tier) != (
+        cached.family,
+        cached.tier,
+    ):
+        return None
+    return cached
+
+
 def _confirmed_new_slot(
     before: np.ndarray,
     after: np.ndarray,
@@ -308,11 +333,14 @@ def deploy_formation_direct(
                 seen_cards.append(portrait)
                 family = card.family.casefold()
                 if family not in wanted:
-                    continue
-                placement = wanted[family]
-                seen_alternates.setdefault(family, set()).add(f"{card.name} T{card.tier}")
+                    if cached is None:
+                        continue
+                    uncached = _identify_roster_card(current.image, point, board, group.element, None)
+                    if uncached is None or uncached.family.casefold() not in wanted:
+                        continue
                 if should_stop():
                     raise InterruptedError("Campaign deployment stopped")
+                candidate_image = current.image
                 for check_number in range(2):
                     if check_number:
                         time.sleep(ROSTER_STABILITY_INTERVAL_S)
@@ -338,6 +366,23 @@ def deploy_formation_direct(
                     current = fresh
                 if rescan:
                     break
+                confirmed_card = (
+                    _confirmed_roster_card(
+                        candidate_image, current.image, point, board, group.element, card_cache
+                    )
+                    if card_cache is not None
+                    else card
+                )
+                if confirmed_card is None:
+                    seen_cards.clear()
+                    rescan = True
+                    break
+                card = confirmed_card
+                family = card.family.casefold()
+                if family not in wanted:
+                    continue
+                placement = wanted[family]
+                seen_alternates.setdefault(family, set()).add(f"{card.name} T{card.tier}")
                 on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
                 card_frame = current
                 accepted = False
