@@ -252,6 +252,58 @@ class CampaignDeploymentCountReader:
         )
         return binary, intervals
 
+    def _joined_slash_count(
+        self, binary: np.ndarray, intervals: np.ndarray, glyphs: list[np.ndarray]
+    ) -> int | None:
+        """Read a count whose last digit touches the slash in the game font."""
+        candidates: list[tuple[float, int]] = []
+        for joined_index in (0, 1):
+            if joined_index + 2 >= len(glyphs):
+                continue
+            if any(
+                max(
+                    1.0 - float(np.abs(glyphs[joined_index + offset].astype(float) - sample.astype(float)).mean())
+                    for sample in self.templates[digit]
+                ) < 0.75
+                for offset, digit in ((1, 1), (2, 5))
+            ):
+                continue
+            if joined_index and max(
+                1.0 - float(np.abs(glyphs[0].astype(float) - sample.astype(float)).mean())
+                for sample in self.templates[1]
+            ) < 0.85:
+                continue
+            start, end = (int(value) for value in intervals[joined_index])
+            if end - start < 14:
+                continue
+            for split in range(start + 6, end - 4):
+                left = binary[:, start:split]
+                right = binary[:, split:end]
+                if not left.any() or not right.any():
+                    continue
+                digit_glyph = self._normalize(left)
+                slash_glyph = self._normalize(right)
+                slash_score = 1.0 - float(
+                    np.abs(slash_glyph.astype(float) - self.slash.astype(float)).mean()
+                )
+                if slash_score < 0.9:
+                    continue
+                digit_scores = sorted(
+                    (
+                        max(
+                            1.0 - float(np.abs(digit_glyph.astype(float) - sample.astype(float)).mean())
+                            for sample in samples
+                        ),
+                        digit,
+                    )
+                    for digit, samples in self.templates.items()
+                )
+                score, digit = digit_scores[-1]
+                value = 10 * joined_index + digit
+                if score >= 0.85 and score - digit_scores[-2][0] >= 0.05 and value <= 15:
+                    candidates.append((score + slash_score, value))
+        return max(candidates)[1] if candidates else None
+
     def read(self, image: np.ndarray) -> int | None:
         binary, intervals = self._glyphs(image)
         if not 4 <= len(intervals) <= 6:
@@ -275,10 +327,13 @@ class CampaignDeploymentCountReader:
             )
         ]
         if not slash_candidates:
+            joined_count = self._joined_slash_count(binary, intervals, glyphs)
+            if joined_count is not None:
+                return joined_count
             if any(slash_scores[index] >= 0.7 for index in (1, 2) if index < len(glyphs)):
                 return None
             badge_count = self._occupied_count(image)
-            if badge_count is not None and any(
+            if badge_count is not None and 0 <= badge_count <= 15 and any(
                 all(
                     max(
                         1.0 - float(np.abs(glyph.astype(float) - sample.astype(float)).mean())
@@ -787,6 +842,8 @@ class CampaignBoardDetector:
     def _badge_pixels(image: np.ndarray, center: Point) -> int:
         crop = image[center.y - 26 : center.y - 4, center.x - 27 : center.x - 6]
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        if float(np.mean(hsv[:, :, 0])) < 30 and float(np.std(hsv[:, :, 1])) < 20:
+            return 0
         bright = (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 100)
         yellow_effect = (hsv[:, :, 0] >= 12) & (hsv[:, :, 0] <= 42)
         return int(np.count_nonzero(bright & ~yellow_effect))

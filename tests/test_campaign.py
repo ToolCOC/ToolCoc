@@ -1241,6 +1241,16 @@ def test_campaign_count_reader_does_not_choose_seven_as_slash(monkeypatch):
     assert reader.read(image) == 7
 
 
+def test_campaign_count_reader_splits_seven_joined_to_slash(monkeypatch):
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    reader = CampaignDeploymentCountReader(assets)
+    image = cv2.imread(str(assets.parent / "tests/fixtures/campaign_count_7_joined_prod.png"))
+    assert image is not None
+    monkeypatch.setattr(reader, "_occupied_count", lambda _image: 25)
+
+    assert reader.read(image) == 7
+
+
 def test_campaign_count_reader_prefers_clear_digits_during_recall_animation():
     assets = Path(__file__).resolve().parents[1] / "assets"
     reader = CampaignDeploymentCountReader(assets)

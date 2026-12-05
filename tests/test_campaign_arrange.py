@@ -21,6 +21,59 @@ from gametool.core import Frame, Point, Rect
 from gametool.tatari_assets import TatariCatalog
 
 
+def test_campaign_arrangement_accepts_complete_board_on_orange_chapter():
+    root = Path(__file__).resolve().parents[1]
+    runtime = CampaignRuntime(root / "assets")
+    image = cv2.imread(str(root / "tests/fixtures/campaign_38-10_orange_board.jpg"))
+    assert image is not None
+    rows = [[None] * 5 for _ in range(5)]
+    placements = {
+        (1, 2): "Serrabloom",
+        (2, 1): "Dreadclaw",
+        (2, 2): "Cheerspring",
+        (2, 3): "Voltverine",
+        (2, 5): "Blitzmane",
+        (3, 1): "Zapantler",
+        (3, 3): "Hyphoria",
+        (3, 4): "Charflutter",
+        (3, 5): "Sonarbat",
+        (4, 1): "Solaflora",
+        (4, 3): "Clangnaga",
+        (4, 5): "Clucky",
+        (5, 2): "Azurion",
+        (5, 3): "Waveflutter",
+        (5, 4): "Tideon",
+    }
+    for (row, column), name in placements.items():
+        found = runtime.catalog.find_name(name)
+        assert len(found) == 1
+        rows[row - 1][column - 1] = found[0]
+    lookup = FormationLookup(
+        CampaignFormation(38, (10,), "Lv.800", "fixture", tuple(tuple(row) for row in rows)),
+        "fixture",
+        (),
+    )
+    frame = Frame(image, 0.0, 1)
+
+    class Source:
+        def latest(self):
+            return frame
+
+    class Controller:
+        def swipe(self, *args):
+            raise AssertionError("Verified board must not be rearranged")
+
+    assert runtime.count.read(image) == 15
+    assert runtime.board._badge_pixels(image, Point(160, 270)) == 0
+    outcome = campaign_arrange.arrange_formation(
+        frame, lookup, Source(), Controller(), runtime.board, runtime.count.read
+    )
+
+    assert outcome.verified
+    assert outcome.reason == "complete"
+    assert outcome.sent == ()
+
+
 def _minimum_swaps(start: tuple[str | None, ...], target: tuple[str | None, ...]) -> int:
     goal = tuple((index, name) for index, name in enumerate(target) if name is not None)
     pending = deque([(start, 0)])
