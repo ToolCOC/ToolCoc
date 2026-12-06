@@ -74,6 +74,70 @@ def test_campaign_card_cache_invalidates_when_stars_change(tmp_path: Path):
     assert restored.match(upgraded, point, "available", "lightning") is None
 
 
+def test_verified_cheerspring_portrait_overrides_poisoned_cache(monkeypatch):
+    from gametool.campaign_deploy import CampaignCardFeatureMatcher, _identify_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_fresh.jpg"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+    zaplet = TatariCatalog(root / "assets").get("Zaplet", 1)
+    assert zaplet is not None
+    monkeypatch.setattr(CampaignCardFeatureMatcher, "match", lambda *_args: zaplet)
+
+    class WrongCache:
+        def match(self, *_args):
+            return ("zaplet", 1)
+
+    card = _identify_roster_card(image, Point(143, 645), board, "lightning", WrongCache())
+    uncached = _identify_roster_card(image, Point(143, 645), board, "lightning")
+    other = _identify_roster_card(image, Point(55, 645), board, "lightning", WrongCache())
+
+    assert card is not None
+    assert (card.family, card.tier) == ("Cheerling", 3)
+    assert uncached is not None
+    assert (uncached.family, uncached.tier) == ("Cheerling", 3)
+    assert other is not None
+    assert (other.family, other.tier) == ("Zaplet", 1)
+
+
+def test_campaign_card_cache_discards_mislabeled_verified_portrait(tmp_path: Path):
+    root = Path(__file__).resolve().parents[1]
+    portrait = cv2.imread(str(root / "assets/campaign/roster_verified/cheerling/3/pose-2.png"))
+    assert portrait is not None
+    image = np.zeros((960, 540, 3), np.uint8)
+    point = Point(143, 645)
+    image[point.y - 35 : point.y + 30, point.x - 35 : point.x + 35] = portrait
+    zaplet = TatariCatalog(root / "assets").get("Zaplet", 1)
+    assert zaplet is not None
+    cache = CampaignCardCache(tmp_path, "emulator-5554", root / "assets")
+    cache.directory.mkdir(parents=True)
+    assert cv2.imwrite(
+        str(cache.directory / "wrong.png"),
+        image[point.y - 35 : point.y + 48, point.x - 35 : point.x + 35],
+    )
+    (cache.directory / "index.json").write_text(
+        json.dumps([{
+            "family": "zaplet",
+            "tier": 1,
+            "state": "available",
+            "element": "lightning",
+            "file": "wrong.png",
+        }]),
+        encoding="utf-8",
+    )
+
+    restored = CampaignCardCache(tmp_path, "emulator-5554", root / "assets")
+
+    assert restored.match(image, point, "available", "lightning") is None
+    restored.remember_available(image, point, zaplet)
+    assert restored.match(image, point, "available", "lightning") is None
+    cheerling = TatariCatalog(root / "assets").find_name("Cheerspring")[0]
+    restored.remember_available(image, point, cheerling)
+    assert restored.match(image, point, "available", "lightning") == ("cheerling", 3)
+
+
 def test_campaign_card_cache_reidentifies_sharpup_after_catalog_update(tmp_path: Path):
     from gametool.campaign_deploy import _identify_roster_card
     from gametool.campaign_runtime import CampaignRuntime

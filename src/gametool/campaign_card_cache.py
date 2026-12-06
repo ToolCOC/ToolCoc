@@ -29,15 +29,37 @@ class CampaignCardCache:
             / catalog_hash.hexdigest()[:16]
         )
         self.samples: dict[tuple[str, int, str, str], np.ndarray] = {}
+        self.verified_portraits: dict[tuple[str, int], tuple[np.ndarray, ...]] = {}
+        for path in sorted((asset_root / "campaign/roster_verified").glob("*/*/*.png")):
+            portrait = cv2.imread(str(path))
+            if portrait is None or portrait.shape != (65, 70, 3):
+                raise ValueError(f"Invalid verified roster portrait: {path}")
+            key = (path.parent.parent.name, int(path.parent.name))
+            self.verified_portraits[key] = (*self.verified_portraits.get(key, ()), portrait)
         manifest = self.directory / "index.json"
         if not manifest.is_file():
             return
         for entry in json.loads(manifest.read_text(encoding="utf-8")):
             image = cv2.imread(str(self.directory / entry["file"]))
-            if image is not None and image.shape[:2] == (83, 70):
-                self.samples[(entry["family"], entry["tier"], entry["state"], entry["element"])] = (
-                    image
-                )
+            sample_key = (entry["family"], entry["tier"], entry["state"], entry["element"])
+            if (
+                image is not None
+                and image.shape[:2] == (83, 70)
+                and not self._conflicts_with_verified(image, sample_key)
+            ):
+                self.samples[sample_key] = image
+
+    def _conflicts_with_verified(
+        self, crop: np.ndarray, key: tuple[str, int, str, str]
+    ) -> bool:
+        if key[2] != "available":
+            return False
+        return any(
+            (family, tier) != key[:2]
+            and float(np.mean(cv2.absdiff(crop[:65], portrait))) < 12
+            for (family, tier), portraits in self.verified_portraits.items()
+            for portrait in portraits
+        )
 
     def remember(
         self,
@@ -64,6 +86,8 @@ class CampaignCardCache:
         if crop.shape[:2] != (83, 70):
             return
         key = (tatari.family.casefold(), tatari.tier, state, tatari.element)
+        if self._conflicts_with_verified(crop, key):
+            return
         filename = hashlib.sha256(":".join(map(str, key)).encode()).hexdigest()[:16] + ".png"
         if not cv2.imwrite(str(self.directory / filename), crop):
             raise OSError(f"Could not save campaign card: {filename}")

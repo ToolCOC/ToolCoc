@@ -216,6 +216,41 @@ def _identify_roster_card(
     card_cache: CampaignCardCache | None = None,
 ) -> TatariReference | None:
     """Match the portrait under its tier background using cached transparent sprites."""
+    # Curated portraits exclude the star row, which changes without changing the Tatari.
+    verified: list[tuple[float, TatariReference]] = []
+    for (family, tier), samples in board.verified_roster_templates.items():
+        reference = next(
+            (
+                tatari
+                for tatari, _, _, _, _ in board.templates
+                if tatari.family.casefold() == family
+                and tatari.tier == tier
+                and tatari.element == element
+            ),
+            None,
+        )
+        if reference is None:
+            continue
+        distances = [
+            float(np.mean(cv2.absdiff(crop, sample)))
+            for dx in range(-2, 3)
+            for dy in range(-1, 2)
+            for sample in samples
+            if (
+                crop := image[
+                    point.y - 35 + dy : point.y + 30 + dy,
+                    point.x - 35 + dx : point.x + 35 + dx,
+                ]
+            ).shape
+            == sample.shape
+        ]
+        if distances:
+            verified.append((min(distances), reference))
+    verified.sort(key=lambda item: item[0])
+    if verified and verified[0][0] < 20 and (
+        len(verified) == 1 or verified[1][0] - verified[0][0] >= 12
+    ):
+        return verified[0][1]
     partly_visible = point.x - 40 < 10 or point.x + 40 > image.shape[1] - 20
     if card_cache is not None and not partly_visible:
         cached = card_cache.match(image, point, "available", element)

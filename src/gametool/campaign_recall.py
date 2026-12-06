@@ -558,6 +558,17 @@ class CampaignBoardDetector:
             tuple[TatariReference, np.ndarray, np.ndarray]
         ] | None = None
         self.color_ratios: dict[str, float] = {}
+        verified: dict[tuple[str, int], list[np.ndarray]] = {}
+        for path in sorted((asset_root / "campaign/roster_verified").glob("*/*/*.png")):
+            sample = cv2.imread(str(path))
+            if sample is None or sample.shape != (65, 70, 3):
+                raise ValueError(f"Invalid verified roster portrait: {path}")
+            verified.setdefault((path.parent.parent.name, int(path.parent.name)), []).append(
+                sample
+            )
+        self.verified_roster_templates = {
+            key: tuple(samples) for key, samples in verified.items()
+        }
         for tatari in (catalog or TatariCatalog(asset_root)).entries:
             sprite = cv2.imread(str(tatari.image_path), cv2.IMREAD_UNCHANGED)
             if sprite is None or sprite.shape[2] != 4:
