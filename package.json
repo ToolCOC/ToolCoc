@@ -1,6 +1,6 @@
 {
   "name": "gametool-workspace",
-  "version": "2.3.15",
+  "version": "2.3.16",
   "private": true,
   "scripts": {
     "build": "uv build",

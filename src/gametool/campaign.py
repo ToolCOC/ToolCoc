@@ -295,14 +295,15 @@ class CampaignStageReader:
             component_count, _ = cv2.connectedComponents(
                 cv2.copyMakeBorder(cv2.bitwise_not(crop), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255)
             )
-            has_closed_loop = component_count > 2
+            closed_loops = component_count - 2
             scores = sorted(
                 (
                     max(float(np.mean(normalized == template)) for template in templates),
                     digit,
                 )
                 for digit, templates in self.digits.items()
-                if digit != "9" or has_closed_loop
+                if (digit != "9" or closed_loops >= 1)
+                and (digit != "8" or closed_loops >= 2)
             )
             gap = minimum_gap if stage_digits == 2 else min(minimum_gap, 0.015)
             if scores[-1][0] < minimum_score or scores[-1][0] - scores[-2][0] < gap:

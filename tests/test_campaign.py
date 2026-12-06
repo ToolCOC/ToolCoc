@@ -313,6 +313,16 @@ def test_campaign_stage_reader_decodes_38_20_after_boss_entry():
     assert reader.read(image) == (38, 20)
 
 
+def test_campaign_stage_reader_distinguishes_six_from_eight_after_boss_entry():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_38-60_after_boss.png"))
+    assert image is not None
+    reader = CampaignStageReader(root / "assets")
+
+    assert reader._read_digits(image) == (38, 60)
+    assert reader.read(image) == (38, 60)
+
+
 def test_campaign_board_grid_tracks_camera_zoom_from_deployment_badges():
     root = Path(__file__).resolve().parents[1]
     large = cv2.imread(str(root / "tests/fixtures/campaign_fifteen_two_hidden.png"))
