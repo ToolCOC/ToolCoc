@@ -517,6 +517,26 @@ def test_live_formations_retry_first_page_timeout():
     assert calls == [37, 37]
 
 
+def test_live_formations_resolve_glitter_sprite_to_base_tatari():
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    cells = ['<div class="cell"></div>' for _ in range(25)]
+    cells[1] = '<div class="cell"><img src="/sprites/serrabloom-glitter.png"></div>'
+    cells[2] = '<div class="cell"><img src="/sprites/voltmare-glitter.png"></div>'
+    html = (
+        '<article class="stage" id="stage-41-11" data-chapter="41" '
+        'data-stages="11,12,13,14"><span class="level">Lv.845</span>'
+        '<div class="board">' + "".join(cells) + "</div></article>"
+    )
+
+    formation = CritterFormationsProvider(assets, fetch_page=lambda chapter: html).get(41, 14)
+
+    assert formation is not None
+    assert formation.board[0][1] is not None
+    assert formation.board[0][1].name == "Serrabloom"
+    assert formation.board[0][2] is not None
+    assert formation.board[0][2].name == "Voltmare"
+
+
 def test_campaign_positions_api_returns_1_based_row_and_column():
     assets = Path(__file__).resolve().parents[1] / "assets"
     lookup = resolve_campaign_positions(

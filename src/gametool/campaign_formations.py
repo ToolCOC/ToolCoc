@@ -132,6 +132,8 @@ def _resolve_board(board: list[Any], tatari: TatariCatalog) -> CampaignMatrix:
                 cells.append(None)
             elif isinstance(name, str):
                 matches = tatari.find_name(name)
+                if not matches and name.endswith("-glitter"):
+                    matches = tatari.find_name(name.removesuffix("-glitter"))
                 if len(matches) != 1:
                     raise ValueError(f"Unknown or ambiguous Tatari: {name}")
                 cells.append(matches[0])
