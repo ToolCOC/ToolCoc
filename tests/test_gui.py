@@ -254,7 +254,7 @@ def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch)
         ("campaign_unlock.png", "campaign_unlock", 421, 567, True, False),
         ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False, False),
         ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, True, False),
-        ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False, True),
+        ("campaign_unlock_reward_timeline.png", None, None, None, False, True),
     ],
 )
 def test_campaign_worker_advances_reward_popups(
@@ -330,10 +330,14 @@ def test_campaign_worker_advances_reward_popups(
 
     window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
 
-    assert len(taps) == 1
-    assert abs(taps[0].x - expected_x) <= 5
-    assert abs(taps[0].y - expected_y) <= 5
-    assert any(event["event"] == event_name for event in window.messages.queue)
+    if event_name is None:
+        assert taps == []
+        assert not any(event["event"] == "campaign_reward_close" for event in window.messages.queue)
+    else:
+        assert len(taps) == 1
+        assert abs(taps[0].x - expected_x) <= 5
+        assert abs(taps[0].y - expected_y) <= 5
+        assert any(event["event"] == event_name for event in window.messages.queue)
 
 
 def test_campaign_worker_prioritizes_defeat_over_close_button(tmp_path, monkeypatch):

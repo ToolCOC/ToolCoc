@@ -165,13 +165,28 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert detector.close_button(timeline_reward) is not None
     without_banner = timeline_reward.copy()
     without_banner[510:570, 105:300] = 0
-    assert detector.close_button(without_banner) is not None
+    assert detector.close_button(without_banner) is None
     assert detector.close_button(unlock) is None
     assert detector.close_button(chapter) is None
     assert detector.close_button(chapter_with_close) is None
     assert detector.battle_button(chapter) is not None
     assert detector.battle_button(unlock) is None
     assert detector.battle_button(victory) is None
+
+
+def test_campaign_reward_close_ignores_yellow_progress_on_unconfirmed_screens():
+    root = Path(__file__).resolve().parents[1]
+    detector = CampaignUnlockDetector(root / "assets/campaign")
+    reward = cv2.imread(str(root / "tests/fixtures/campaign_unlock_reward_timeline.png"))
+    chapter = cv2.imread(
+        str(root / "tests/campaign_captures/chapter_36_map_with_battle_and_close.png")
+    )
+    unlock = cv2.imread(str(root / "tests/fixtures/campaign_unlock.png"))
+    assert reward is not None and chapter is not None and unlock is not None
+
+    for image in (chapter, unlock):
+        image[570:880, 35:70] = reward[570:880, 35:70]
+        assert detector.close_button(image) is None
 
 
 
@@ -311,6 +326,18 @@ def test_campaign_stage_reader_decodes_38_20_after_boss_entry():
 
     assert reader._read_digits(image) == (38, 20)
     assert reader.read(image) == (38, 20)
+
+
+def test_campaign_stage_reader_decodes_40_75_title_from_ldplayer():
+    root = Path(__file__).resolve().parents[1]
+    title = cv2.imread(str(root / "tests/fixtures/campaign_stage_40-75_title.png"))
+    assert title is not None and title.shape == (40, 105, 3)
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+    image[10:50, 175:280] = title
+
+    reader = CampaignStageReader(root / "assets")
+
+    assert reader.read(image) == (40, 75)
 
 
 def test_campaign_stage_reader_distinguishes_six_from_eight_after_boss_entry():
