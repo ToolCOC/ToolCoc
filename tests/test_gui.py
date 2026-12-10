@@ -796,6 +796,7 @@ def test_campaign_worker_retries_still_visible_boss_button_with_adb(tmp_path, mo
         boss=boss,
         auto_battle=SimpleNamespace(detect=lambda image: False),
         unlock=SimpleNamespace(
+            reward_received=lambda image: False,
             unlock_button=lambda image: None,
             battle_button=lambda image: None,
             close_button=lambda image: None,

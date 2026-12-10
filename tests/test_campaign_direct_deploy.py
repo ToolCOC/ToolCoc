@@ -133,7 +133,7 @@ def test_direct_deploy_rejects_identity_change_during_roster_animation():
     ) is None
 
 
-def _single_pandaroot_game():
+def _single_pandaroot_game(*, landing_point: Point | None = None):
     from gametool.campaign_runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
@@ -173,7 +173,10 @@ def _single_pandaroot_game():
             actions.append(("drag", start, end, duration_ms))
             count[0] += 1
             image_after = current_image[0].copy()
-            image_after[end.y - 40 : end.y + 10, end.x - 25 : end.x + 25] = (255, 0, 0)
+            landed = landing_point or end
+            image_after[landed.y - 40 : landed.y + 10, landed.x - 25 : landed.x + 25] = (
+                255, 0, 0
+            )
             image_after[start.y - 35 : start.y + 35, start.x - 35 : start.x + 35] //= 2
             image_after[start.y - 20 : start.y + 20, start.x - 20 : start.x + 20] = (
                 0,
@@ -317,6 +320,29 @@ def test_stage_36_41_confirms_rockwu_at_nearest_cell_without_visible_badge():
     assert _confirmed_new_slot(before, after, runtime.board, (3, 3), rockwu) is None
 
 
+def test_stage_48_75_accepts_target_visual_change_when_badge_points_next_door():
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_direct_deploy import _target_only_visual_change
+    from gametool.campaign_recall import campaign_board_grid
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    after = cv2.imread(str(root / "tests/fixtures/campaign_48-75_orchitoria_after.jpg"))
+    assert after is not None
+    mask = np.zeros(after.shape[:2], dtype=np.uint8)
+    mask[315:420, 115:190] = 255
+    before = cv2.inpaint(after, mask, 10, cv2.INPAINT_TELEA)
+    neighbor = campaign_board_grid(after).center(3, 2)
+    badge = before[neighbor.y - 26 : neighbor.y - 4, neighbor.x - 27 : neighbor.x - 6]
+    hsv = cv2.cvtColor(badge, cv2.COLOR_BGR2HSV)
+    badge[(hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 100)] = (100, 100, 100)
+    board = CampaignRuntime(root / "assets").board
+
+    assert _new_slot(before, after, board) == (3, 2)
+    assert _target_only_visual_change(before, after, (3, 1), (3, 2))
+    assert not _target_only_visual_change(before, after, (3, 2), (3, 1))
+
+
 def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
     from gametool.campaign_direct_deploy import _confirmed_new_slot
     from gametool.campaign_runtime import CampaignRuntime
@@ -351,7 +377,9 @@ def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch)
     from gametool import campaign_direct_deploy
     from gametool.campaign_direct_deploy import DirectDeploymentError
 
-    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game(
+        landing_point=Point(210, 302)
+    )
     monkeypatch.setattr(campaign_direct_deploy, "_new_slot", lambda _before, _after, _board: (2, 2))
 
     with pytest.raises(DirectDeploymentError, match="wrong slot") as failure:

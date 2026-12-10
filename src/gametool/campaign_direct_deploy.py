@@ -121,6 +121,24 @@ def _cell_changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, objec
     return changed
 
 
+def _target_only_visual_change(
+    before: np.ndarray,
+    after: np.ndarray,
+    target: tuple[int, int],
+    observed: tuple[int, int] | None,
+) -> bool:
+    if observed is None or campaign_board_grid(before) != campaign_board_grid(after):
+        return False
+    changed = _cell_changes(before, after)
+    changed_slots = {(cell["row"], cell["column"]) for cell in changed}
+    return (
+        len(changed) <= 3
+        and target in changed_slots
+        and observed not in changed_slots
+        and all(cell["column"] == target[1] for cell in changed)
+    )
+
+
 def _diagnose_drags(
     drag_attempts: list[tuple[str, int, int, Point, Point, Frame, Frame]],
     count_reader: CampaignDeploymentCountReader | None = None,
@@ -453,32 +471,39 @@ def deploy_formation_direct(
                                     break
                                 observed_slot = confirmed_slot or observed_slot
                             else:
-                                slot_diagnosis: dict[str, object] = {
-                                    "name": card.name,
-                                    "expected_slot": [placement.row, placement.column],
-                                    "observed_slot": list(observed_slot) if observed_slot else None,
-                                    "expected_count": count + 1,
-                                    "observed_count": count_reader.read(current.image),
-                                }
+                                observed_count = count_reader.read(current.image)
+                                card_deployed = _card_is_deployed(current.image, point)
                                 if (
-                                    not verify_board
-                                    or slot_diagnosis["observed_count"] != count + 1
-                                    or not _card_is_deployed(current.image, point)
-                                ):
-                                    raise DirectDeploymentError(
-                                        (
-                                            f"Campaign drag landed in wrong slot: {card.name}"
-                                            if observed_slot is not None
-                                            else f"Campaign drag slot unverified: {card.name}"
-                                        ),
-                                        current,
-                                        {
-                                            **slot_diagnosis,
-                                            "attempts": _diagnose_drags(drag_attempts, count_reader),
-                                        },
+                                    observed_count == count + 1
+                                    and card_deployed
+                                    and _target_only_visual_change(
+                                        before.image, current.image, target_slot, observed_slot
                                     )
-                                deferred_slots.append(slot_diagnosis)
-                                on_progress(f"Đang chờ kiểm tra vị trí {card.name} trên toàn bàn")
+                                ):
+                                    on_progress(f"Đã xác nhận {card.name} qua thay đổi tại ô đích")
+                                else:
+                                    slot_diagnosis: dict[str, object] = {
+                                        "name": card.name,
+                                        "expected_slot": [placement.row, placement.column],
+                                        "observed_slot": list(observed_slot) if observed_slot else None,
+                                        "expected_count": count + 1,
+                                        "observed_count": observed_count,
+                                    }
+                                    if not verify_board or observed_count != count + 1 or not card_deployed:
+                                        raise DirectDeploymentError(
+                                            (
+                                                f"Campaign drag landed in wrong slot: {card.name}"
+                                                if observed_slot is not None
+                                                else f"Campaign drag slot unverified: {card.name}"
+                                            ),
+                                            current,
+                                            {
+                                                **slot_diagnosis,
+                                                "attempts": _diagnose_drags(drag_attempts, count_reader),
+                                            },
+                                        )
+                                    deferred_slots.append(slot_diagnosis)
+                                    on_progress(f"Đang chờ kiểm tra vị trí {card.name} trên toàn bàn")
                         break
                     if _card_is_deployed(current.image, point):
                         break
