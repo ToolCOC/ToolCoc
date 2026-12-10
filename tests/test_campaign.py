@@ -148,6 +148,9 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     detector = CampaignUnlockDetector(root / "assets/campaign")
     unlock = cv2.imread(str(root / "tests/fixtures/campaign_unlock.png"))
     reward = cv2.imread(str(root / "tests/fixtures/campaign_unlock_reward.png"))
+    received = cv2.imread(
+        str(root / "tests/fixtures/campaign_unlock_reward_received_331.png")
+    )
     timeline_reward = cv2.imread(
         str(root / "tests/fixtures/campaign_unlock_reward_timeline.png")
     )
@@ -161,6 +164,11 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert detector.unlock_button(reward) is None
     assert detector.unlock_button(chapter) is None
     assert detector.unlock_button(victory) is None
+    assert detector.reward_received(reward)
+    assert detector.reward_received(received)
+    assert not detector.reward_received(unlock)
+    assert not detector.reward_received(timeline_reward)
+    assert not detector.reward_received(chapter)
     assert detector.close_button(reward) is None
     assert detector.close_button(timeline_reward) is not None
     without_banner = timeline_reward.copy()
@@ -338,6 +346,16 @@ def test_campaign_stage_reader_decodes_40_75_title_from_ldplayer():
     reader = CampaignStageReader(root / "assets")
 
     assert reader.read(image) == (40, 75)
+
+
+def test_campaign_stage_reader_decodes_48_71_after_battle():
+    root = Path(__file__).resolve().parents[1]
+    title = cv2.imread(str(root / "tests/fixtures/campaign_stage_48-71_title.png"))
+    assert title is not None and title.shape == (40, 105, 3)
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+    image[10:50, 175:280] = title
+
+    assert CampaignStageReader(root / "assets").read(image) == (48, 71)
 
 
 def test_campaign_stage_reader_distinguishes_six_from_eight_after_boss_entry():

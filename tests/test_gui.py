@@ -12,10 +12,67 @@ import numpy as np
 import pytest
 
 from gametool.campaign_selection import CampaignFormationSelection
-from gametool.core import Frame
+from gametool.core import Frame, Point
 from gametool.cozy_farm import load_last_utc_slot
 from gametool.desktop import DesktopControl, DesktopSettings, load_settings
 from gametool.gui import GameToolWindow
+
+
+def test_campaign_home_log_identifies_formation_screen():
+    window = object.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.messages.put({"event": "campaign_home", "score": 0.843})
+    status = SimpleNamespace(set=lambda value: setattr(status, "value", value))
+    window.campaign_status_var = status
+    logs = []
+    window.append_log = lambda title, detail, module=None: logs.append((title, detail, module))
+    window._apply_update = lambda: None
+    window._tick_cozy_schedule = lambda: None
+    window.root = SimpleNamespace(after=lambda *args: None)
+
+    window.poll()
+
+    assert status.value == "Đã nhận diện màn xếp đội hình Chiến dịch"
+    assert logs == [("Màn xếp đội hình", "Đã nhận diện · độ tin cậy 0.843", "campaign")]
+
+
+def test_campaign_source_link_opens_formation_url_and_clears_when_missing(monkeypatch):
+    import webbrowser
+
+    window = object.__new__(GameToolWindow)
+    window.messages = Queue()
+    source = SimpleNamespace(set=lambda value: setattr(source, "value", value))
+    window.campaign_source_var = source
+    window.campaign_status_var = SimpleNamespace(set=lambda value: None)
+    window.campaign_stage_var = SimpleNamespace(set=lambda value: None)
+    window._render_campaign_board = lambda: None
+    window.append_log = lambda *args, **kwargs: None
+    window._apply_update = lambda: None
+    window._tick_cozy_schedule = lambda: None
+    window.root = SimpleNamespace(after=lambda *args: None)
+    opened = []
+    monkeypatch.setattr(webbrowser, "open_new_tab", opened.append)
+    url = "https://critterformations.com/chapter/41/#stage-41-11"
+
+    window.messages.put({
+        "event": "campaign_formation", "chapter": 41, "stage": 14,
+        "level": "Lv.845", "source_url": url, "errors": [],
+    })
+    window.poll()
+    window._open_campaign_source()
+
+    assert source.value == f"Nguồn: {url}"
+    assert opened == [url]
+
+    window.messages.put({
+        "event": "campaign_formation_missing", "chapter": 41, "stage": 15,
+        "errors": [], "diagnosis": "diagnosis.json",
+    })
+    window.poll()
+    window._open_campaign_source()
+
+    assert source.value == ""
+    assert opened == [url]
 
 
 def test_fishing_capture_diagnostic_appears_in_module_log():
@@ -250,8 +307,8 @@ def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch)
 @pytest.mark.parametrize(
     "fixture,event_name,expected_x,expected_y,bar_visible,hide_banner",
     [
-        ("campaign_unlock.png", "campaign_unlock", 421, 567, False, False),
-        ("campaign_unlock.png", "campaign_unlock", 421, 567, True, False),
+        ("campaign_unlock.png", "campaign_unlock_tap", 421, 567, False, False),
+        ("campaign_unlock.png", "campaign_unlock_tap", 421, 567, True, False),
         ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False, False),
         ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, True, False),
         ("campaign_unlock_reward_timeline.png", None, None, None, False, True),
@@ -338,6 +395,91 @@ def test_campaign_worker_advances_reward_popups(
         assert abs(taps[0].x - expected_x) <= 5
         assert abs(taps[0].y - expected_y) <= 5
         assert any(event["event"] == event_name for event in window.messages.queue)
+
+
+def test_campaign_worker_confirms_reward_before_dismissing_and_closing(tmp_path, monkeypatch):
+    from gametool.campaign import CampaignUnlockDetector
+
+    root = Path(__file__).resolve().parents[1]
+    fixture_names = (
+        "campaign_unlock.png",
+        "campaign_unlock_reward_timeline.png",
+        "campaign_unlock.png",
+        "campaign_unlock_reward_received_331.png",
+        "campaign_unlock_reward_received_331.png",
+        "campaign_unlock_reward_timeline.png",
+    )
+    images = [cv2.imread(str(root / "tests/fixtures" / name)) for name in fixture_names]
+    assert all(image is not None for image in images)
+    frames = [Frame(image, float(index), index) for index, image in enumerate(images)]
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window.campaign_control = DesktopControl()
+    taps = []
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            self.index = 0
+
+        def start(self):
+            pass
+
+        def latest(self):
+            frame = frames[min(self.index, len(frames) - 1)]
+            self.index += 1
+            if self.index > len(frames) + 1:
+                window.campaign_control.stop_event.set()
+            return frame
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def tap(point):
+        taps.append(point)
+        if len(taps) == 3:
+            window.campaign_control.stop_event.set()
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    monkeypatch.setattr("gametool.gui.sys.platform", "darwin")
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.AdbFrameSource", Source)
+    monkeypatch.setattr("gametool.gui.AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
+    monkeypatch.setattr(
+        "gametool.gui.CampaignRuntimeCache",
+        lambda assets: SimpleNamespace(get=lambda: runtime),
+    )
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    assert len(taps) == 3
+    assert abs(taps[0].x - 421) <= 5 and abs(taps[0].y - 567) <= 5
+    assert taps[1] == Point(450, 690)
+    assert abs(taps[2].x - 270) <= 5 and abs(taps[2].y - 919) <= 5
+    events = [event["event"] for event in window.messages.queue]
+    assert events.index("campaign_unlock_tap") < events.index("campaign_unlock")
+    assert events.index("campaign_unlock") < events.index("campaign_reward_dismiss")
+    assert events.index("campaign_reward_dismiss") < events.index("campaign_reward_close")
 
 
 def test_campaign_worker_prioritizes_defeat_over_close_button(tmp_path, monkeypatch):

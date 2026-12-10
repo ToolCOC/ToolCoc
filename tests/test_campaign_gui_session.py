@@ -82,7 +82,7 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
     def rebuild(frame, lookup, *args, **kwargs):
         rebuilt.append(lookup)
         assert kwargs["card_cache"] is loaded_card_caches[0]
-        assert kwargs["verify_board"] is True
+        assert "verify_board" not in kwargs
         return SimpleNamespace(frame=frame, deployed=tuple(p.tatari.name for p in lookup.positions))
 
     def start_battle(*args):

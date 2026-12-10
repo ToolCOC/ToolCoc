@@ -7,12 +7,14 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 import cv2
 
@@ -32,7 +34,7 @@ from gametool.campaign_runtime import CampaignRuntimeCache
 from gametool.campaign_selection import CampaignFormationSelection
 from gametool.common_vision import make_close_button_detector
 from gametool.config import compile_flow, load_flow
-from gametool.core import InputController, Rect
+from gametool.core import InputController, Point, Rect
 from gametool.cozy_farm import (
     claim_utc_slot,
     load_growth_threshold,
@@ -569,7 +571,16 @@ class GameToolWindow:
         self.campaign_stage_var = tk.StringVar(value="Đội hình đề xuất: chưa đọc mã màn")
         ttk.Label(campaign_tab, textvariable=self.campaign_stage_var).pack(anchor="w")
         self.campaign_source_var = tk.StringVar(value="")
-        ttk.Label(campaign_tab, textvariable=self.campaign_source_var).pack(anchor="w", pady=(4, 0))
+        self._campaign_source_url = ""
+        self.campaign_source_label = ttk.Label(
+            campaign_tab,
+            textvariable=self.campaign_source_var,
+            foreground="#1463c5",
+            cursor="hand2",
+            font=("Segoe UI", 10, "underline"),
+        )
+        self.campaign_source_label.pack(anchor="w", pady=(4, 0))
+        self.campaign_source_label.bind("<Button-1>", lambda _event: self._open_campaign_source())
         campaign_workspace = ttk.Frame(campaign_tab)
         campaign_workspace.pack(fill="both", expand=True, pady=(8, 0))
         board_column = ttk.Frame(campaign_workspace)
@@ -815,6 +826,12 @@ class GameToolWindow:
             log = self.log
         item = log.insert("", "end", values=(now, event, details))
         log.see(item)
+
+    def _open_campaign_source(self) -> None:
+        url = self._campaign_source_url
+        parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.netloc:
+            webbrowser.open_new_tab(url)
 
     def _toggle_run_count(self) -> None:
         self.run_count_entry.configure(state="disabled" if self.forever_var.get() else "normal")
@@ -1706,6 +1723,9 @@ class GameToolWindow:
                 continue_attempts = 0
                 chapter_battle_clicked_at: float | None = None
                 chapter_battle_attempts = 0
+                unlock_clicked_at: float | None = None
+                unlock_attempts = 0
+                reward_dismissed = False
                 battle_stage: str | None = None
                 deployed_signature: tuple[tuple[int, int, str], ...] | None = None
                 after_defeat = False
@@ -1724,14 +1744,49 @@ class GameToolWindow:
                     check_density(density)
                     now = time.monotonic()
                     unlock = getattr(runtime, "unlock", None)
+                    reward_received = (
+                        unlock.reward_received(frame.image) if unlock is not None else False
+                    )
+                    if reward_received:
+                        if not reward_dismissed:
+                            emit({"event": "campaign_unlock"})
+                            controller.tap(Point(450, 690))
+                            emit({"event": "campaign_reward_dismiss"})
+                            reward_dismissed = True
+                        self.campaign_control.stop_event.wait(0.1)
+                        continue
+                    if reward_dismissed:
+                        reward_dismissed = False
+                        unlock_clicked_at = None
+                        unlock_attempts = 0
                     unlock_point = (
                         unlock.unlock_button(frame.image) if unlock is not None else None
                     )
-                    if unlock_point is not None:
+                    if unlock_clicked_at is not None and now - unlock_clicked_at >= 10:
+                        screenshot = output / "unlock_timeout.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(screenshot), frame.image):
+                            raise OSError(f"Could not save screenshot: {screenshot}")
+                        diagnosis = runtime.save_diagnosis(output, frame.image, "unlock_timeout")
+                        emit({
+                            "event": "campaign_unlock_timeout",
+                            "frame": str(screenshot),
+                            "diagnosis": str(diagnosis),
+                        })
+                        return
+                    if unlock_point is not None and (
+                        unlock_clicked_at is None
+                        or (unlock_attempts < 3 and now - unlock_clicked_at >= 2)
+                    ):
                         controller.tap(unlock_point)
-                        emit({"event": "campaign_unlock"})
+                        unlock_attempts += 1
+                        unlock_clicked_at = now
+                        emit({"event": "campaign_unlock_tap", "attempt": unlock_attempts})
                         transition_deadline = now + 60
-                        self.campaign_control.stop_event.wait(0.5)
+                        self.campaign_control.stop_event.wait(0.1)
+                        continue
+                    if unlock_clicked_at is not None:
+                        self.campaign_control.stop_event.wait(0.1)
                         continue
                     chapter_battle_point = (
                         unlock.battle_button(frame.image) if unlock is not None else None
@@ -2102,7 +2157,8 @@ class GameToolWindow:
                                         {"event": "campaign_deploy_progress", "message": message}
                                     ),
                                     card_cache=card_cache,
-                                    verify_board=True,
+                                    # Tạm bỏ bước rà soát toàn bộ đội hình sau khi kéo.
+                                    # verify_board=True,
                                 )
                             except InterruptedError:
                                 emit({"event": "stopped"})
@@ -2281,10 +2337,10 @@ class GameToolWindow:
                         self.campaign_status_var.set("Đang mở Chiến dịch")
                         self.append_log("Trang chính", "Đã bấm hai thanh kiếm", module="campaign")
                     case "campaign_home":
-                        self.campaign_status_var.set("Đã nhận diện trang chủ Chiến dịch")
+                        self.campaign_status_var.set("Đã nhận diện màn xếp đội hình Chiến dịch")
                         self.append_log(
-                            "Trang chủ",
-                            f"Khớp ảnh mẫu · score {event['score']:.3f}",
+                            "Màn xếp đội hình",
+                            f"Đã nhận diện · độ tin cậy {event['score']:.3f}",
                             module="campaign",
                         )
                     case "campaign_stage_unknown":
@@ -2295,6 +2351,10 @@ class GameToolWindow:
                         self.campaign_status_var.set("Hết 1 phút chờ màn xếp đội")
                         self.append_log("Chờ đội hình", event["frame"], module="campaign")
                         self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "campaign_unlock_timeout":
+                        self.campaign_status_var.set("Chưa xác nhận được phần thưởng mở khóa")
+                        self.append_log("Chờ mở khóa", event["frame"], module="campaign")
+                        self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
                     case "campaign_battle_timeout":
                         self.campaign_status_var.set("Trận đấu kéo dài quá 10 phút")
                         self.append_log("Chờ trận đấu", event["frame"], module="campaign")
@@ -2303,6 +2363,7 @@ class GameToolWindow:
                         code = f"{event['chapter']}-{event['stage']}"
                         self.campaign_status_var.set(f"Đã đọc màn {code}; chưa có đội hình đề xuất")
                         self.campaign_stage_var.set(f"Màn {code}: chưa có đội hình lưu sẵn")
+                        self._campaign_source_url = ""
                         self.campaign_source_var.set("")
                         self._render_campaign_board()
                         self.append_log(
@@ -2316,7 +2377,10 @@ class GameToolWindow:
                         code = f"{event['chapter']}-{event['stage']}"
                         self.campaign_status_var.set(f"Đã nạp đội hình đề xuất cho màn {code}")
                         self.campaign_stage_var.set(f"Màn {code} · {event['level']}")
-                        self.campaign_source_var.set(f"Nguồn: {event['source_url']}")
+                        self._campaign_source_url = event["source_url"]
+                        self.campaign_source_var.set(
+                            f"Nguồn: {event['source_url']}" if event["source_url"] else ""
+                        )
                         self._render_campaign_board()
                         self.append_log(
                             "Đội hình", f"Màn {code} · {event['level']}", module="campaign"

@@ -165,6 +165,12 @@ class CampaignUnlockDetector:
             0.8,
             roi=Rect(105, 510, 195, 60),
         )
+        self.received_banner = TemplateMatcher.from_file(
+            campaign_assets / "reward_received_banner.png",
+            (0.97, 1.0, 1.03),
+            0.8,
+            roi=Rect(30, 570, 300, 190),
+        )
         self.battle = TemplateMatcher.from_file(
             campaign_assets / "unlock_battle.png",
             (0.97, 1.0, 1.03),
@@ -175,6 +181,9 @@ class CampaignUnlockDetector:
     def unlock_button(self, image: np.ndarray) -> Point | None:
         match = self.unlock.match(image)
         return match.rect.center if match is not None else None
+
+    def reward_received(self, image: np.ndarray) -> bool:
+        return self.received_banner.match(image) is not None
 
     def close_button(self, image: np.ndarray) -> Point | None:
         if self.reward_banner.match(image) is None:
