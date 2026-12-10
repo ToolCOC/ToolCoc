@@ -309,9 +309,9 @@ def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch)
     [
         ("campaign_unlock.png", "campaign_unlock_tap", 421, 567, False, False),
         ("campaign_unlock.png", "campaign_unlock_tap", 421, 567, True, False),
-        ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False, False),
-        ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, True, False),
-        ("campaign_unlock_reward_timeline.png", None, None, None, False, True),
+        ("campaign_unlock_reward_timeline.png", "campaign_unlock_tap", 202, 538, False, False),
+        ("campaign_unlock_reward_timeline.png", "campaign_unlock_tap", 202, 538, True, False),
+        ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False, True),
     ],
 )
 def test_campaign_worker_advances_reward_popups(
@@ -408,9 +408,12 @@ def test_campaign_worker_confirms_reward_before_dismissing_and_closing(tmp_path,
         "campaign_unlock_reward_received_331.png",
         "campaign_unlock_reward_received_331.png",
         "campaign_unlock_reward_timeline.png",
+        "campaign_unlock_reward_received_331.png",
+        "campaign_unlock_reward_timeline.png",
     )
     images = [cv2.imread(str(root / "tests/fixtures" / name)) for name in fixture_names]
     assert all(image is not None for image in images)
+    images[-1][510:570, 105:300] = 0
     frames = [Frame(image, float(index), index) for index, image in enumerate(images)]
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
@@ -446,7 +449,7 @@ def test_campaign_worker_confirms_reward_before_dismissing_and_closing(tmp_path,
 
     def tap(point):
         taps.append(point)
-        if len(taps) == 3:
+        if len(taps) == 5:
             window.campaign_control.stop_event.set()
 
     runtime = SimpleNamespace(
@@ -472,11 +475,14 @@ def test_campaign_worker_confirms_reward_before_dismissing_and_closing(tmp_path,
 
     window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
 
-    assert len(taps) == 3
+    assert len(taps) == 5
     assert abs(taps[0].x - 421) <= 5 and abs(taps[0].y - 567) <= 5
     assert taps[1] == Point(450, 690)
-    assert abs(taps[2].x - 270) <= 5 and abs(taps[2].y - 919) <= 5
+    assert abs(taps[2].x - 202) <= 5 and abs(taps[2].y - 538) <= 5
+    assert taps[3] == Point(450, 690)
+    assert abs(taps[4].x - 270) <= 5 and abs(taps[4].y - 919) <= 5
     events = [event["event"] for event in window.messages.queue]
+    assert events.count("campaign_unlock") == 2
     assert events.index("campaign_unlock_tap") < events.index("campaign_unlock")
     assert events.index("campaign_unlock") < events.index("campaign_reward_dismiss")
     assert events.index("campaign_reward_dismiss") < events.index("campaign_reward_close")

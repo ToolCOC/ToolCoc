@@ -161,6 +161,7 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     victory = cv2.imread(str(root / "tests/fixtures/campaign_victory.png"))
 
     assert detector.unlock_button(unlock) is not None
+    assert detector.unlock_button(timeline_reward) is not None
     assert detector.unlock_button(reward) is None
     assert detector.unlock_button(chapter) is None
     assert detector.unlock_button(victory) is None
@@ -170,10 +171,11 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert not detector.reward_received(timeline_reward)
     assert not detector.reward_received(chapter)
     assert detector.close_button(reward) is None
-    assert detector.close_button(timeline_reward) is not None
+    assert detector.close_button(timeline_reward) is None
     without_banner = timeline_reward.copy()
     without_banner[510:570, 105:300] = 0
-    assert detector.close_button(without_banner) is None
+    assert detector.unlock_button(without_banner) is None
+    assert detector.close_button(without_banner) is not None
     assert detector.close_button(unlock) is None
     assert detector.close_button(chapter) is None
     assert detector.close_button(chapter_with_close) is None

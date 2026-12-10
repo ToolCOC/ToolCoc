@@ -156,14 +156,14 @@ class CampaignUnlockDetector:
             campaign_assets / "unlock_button.png",
             (0.97, 1.0, 1.03),
             0.8,
-            roi=Rect(300, 500, 220, 130),
+            roi=Rect(80, 300, 440, 350),
         )
         self.close = make_close_button_detector(campaign_assets.parent, Rect(205, 810, 130, 140))
-        self.reward_banner = TemplateMatcher.from_file(
-            campaign_assets / "reward_unlocked_banner.png",
+        self.next_banner = TemplateMatcher.from_file(
+            campaign_assets / "reward_next_banner.png",
             (0.97, 1.0, 1.03),
-            0.8,
-            roi=Rect(105, 510, 195, 60),
+            0.7,
+            roi=Rect(80, 150, 440, 500),
         )
         self.received_banner = TemplateMatcher.from_file(
             campaign_assets / "reward_received_banner.png",
@@ -186,7 +186,7 @@ class CampaignUnlockDetector:
         return self.received_banner.match(image) is not None
 
     def close_button(self, image: np.ndarray) -> Point | None:
-        if self.reward_banner.match(image) is None:
+        if self.unlock_button(image) is not None or self.next_banner.match(image) is None:
             return None
         match = self.close.detect(Frame(image, 0, 0))
         if match is None:
