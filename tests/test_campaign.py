@@ -147,6 +147,7 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     root = Path(__file__).resolve().parents[1]
     detector = CampaignUnlockDetector(root / "assets/campaign")
     unlock = cv2.imread(str(root / "tests/fixtures/campaign_unlock.png"))
+    new_badge = cv2.imread(str(root / "tests/fixtures/campaign_unlock_badge_340.png"))
     reward = cv2.imread(str(root / "tests/fixtures/campaign_unlock_reward.png"))
     received = cv2.imread(
         str(root / "tests/fixtures/campaign_unlock_reward_received_331.png")
@@ -161,6 +162,7 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     victory = cv2.imread(str(root / "tests/fixtures/campaign_victory.png"))
 
     assert detector.unlock_button(unlock) is not None
+    assert detector.unlock_button(new_badge) is not None
     assert detector.unlock_button(timeline_reward) is not None
     assert detector.unlock_button(reward) is None
     assert detector.unlock_button(chapter) is None
@@ -177,6 +179,7 @@ def test_campaign_unlock_detector_finds_only_the_expected_control():
     assert detector.unlock_button(without_banner) is None
     assert detector.close_button(without_banner) is not None
     assert detector.close_button(unlock) is None
+    assert detector.close_button(new_badge) is None
     assert detector.close_button(chapter) is None
     assert detector.close_button(chapter_with_close) is None
     assert detector.battle_button(chapter) is not None

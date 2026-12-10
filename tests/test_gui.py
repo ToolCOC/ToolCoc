@@ -309,6 +309,7 @@ def test_campaign_worker_clicks_chapter_map_battle_button(tmp_path, monkeypatch)
     [
         ("campaign_unlock.png", "campaign_unlock_tap", 421, 567, False, False),
         ("campaign_unlock.png", "campaign_unlock_tap", 421, 567, True, False),
+        ("campaign_unlock_badge_340.png", "campaign_unlock_tap", 415, 568, False, False),
         ("campaign_unlock_reward_timeline.png", "campaign_unlock_tap", 202, 538, False, False),
         ("campaign_unlock_reward_timeline.png", "campaign_unlock_tap", 202, 538, True, False),
         ("campaign_unlock_reward_timeline.png", "campaign_reward_close", 270, 919, False, True),

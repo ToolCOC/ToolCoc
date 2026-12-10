@@ -153,9 +153,9 @@ class CampaignUnlockDetector:
 
     def __init__(self, campaign_assets: Path):
         self.unlock = TemplateMatcher.from_file(
-            campaign_assets / "unlock_button.png",
+            campaign_assets / "reward_unlocked_banner.png",
             (0.97, 1.0, 1.03),
-            0.8,
+            0.85,
             roi=Rect(80, 300, 440, 350),
         )
         self.close = make_close_button_detector(campaign_assets.parent, Rect(205, 810, 130, 140))
