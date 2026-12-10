@@ -489,6 +489,90 @@ def test_campaign_worker_confirms_reward_before_dismissing_and_closing(tmp_path,
     assert events.index("campaign_reward_dismiss") < events.index("campaign_reward_close")
 
 
+def test_campaign_worker_closes_reward_map_after_popup_auto_dismisses(tmp_path, monkeypatch):
+    from gametool import gui
+    from gametool.campaign import CampaignUnlockDetector
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_unlock_badge_340.png"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_unlock_after_340.png"))
+    assert before is not None and after is not None
+    clock = [0.0]
+    stopped = [False]
+    taps = []
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+
+    class StopEvent:
+        def is_set(self):
+            return stopped[0]
+
+        def set(self):
+            stopped[0] = True
+
+        def wait(self, seconds):
+            clock[0] += seconds
+            return stopped[0]
+
+    class Source:
+        raw_width = 1080
+        raw_height = 1920
+
+        def __init__(self, adb):
+            pass
+
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(after if taps else before, clock[0], len(taps))
+
+        def stop(self):
+            pass
+
+    class Adb:
+        def __init__(self, path, serial):
+            pass
+
+        def display_density(self):
+            return 480
+
+    def tap(point):
+        taps.append(point)
+        if len(taps) == 2:
+            stopped[0] = True
+
+    runtime = SimpleNamespace(
+        home=SimpleNamespace(deployment_bar_visible=lambda image: False),
+        game_home_battle=SimpleNamespace(detect=lambda image: None),
+        stage=SimpleNamespace(read=lambda image: None),
+        retry_button=SimpleNamespace(detect=lambda image: None),
+        continue_button=SimpleNamespace(detect=lambda image: None),
+        boss=SimpleNamespace(detect=lambda image: None),
+        auto_battle=SimpleNamespace(detect=lambda image: False),
+        unlock=CampaignUnlockDetector(root / "assets/campaign"),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    window.campaign_control = SimpleNamespace(stop_event=StopEvent())
+    monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(gui.sys, "platform", "darwin")
+    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(gui, "AdbFrameSource", Source)
+    monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
+    monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+
+    window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
+
+    assert len(taps) == 2
+    assert abs(taps[0].x - 415) <= 5 and abs(taps[0].y - 568) <= 5
+    assert abs(taps[1].x - 270) <= 5 and abs(taps[1].y - 919) <= 5
+    events = [event["event"] for event in window.messages.queue]
+    assert events.index("campaign_unlock_tap") < events.index("campaign_unlock")
+    assert events.index("campaign_unlock") < events.index("campaign_reward_close")
+    assert "campaign_reward_dismiss" not in events
+    assert "campaign_unlock_timeout" not in events
+
+
 def test_campaign_worker_prioritizes_defeat_over_close_button(tmp_path, monkeypatch):
     from gametool import gui
     from gametool.campaign import CampaignRetryDetector, CampaignUnlockDetector

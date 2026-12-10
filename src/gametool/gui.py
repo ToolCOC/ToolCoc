@@ -1762,6 +1762,19 @@ class GameToolWindow:
                     unlock_point = (
                         unlock.unlock_button(frame.image) if unlock is not None else None
                     )
+                    if unlock_clicked_at is not None and now - unlock_clicked_at >= 3:
+                        settled_close = (
+                            unlock.close_button(frame.image) if unlock is not None else None
+                        )
+                        if settled_close is not None and runtime.retry_button.detect(frame.image) is None:
+                            emit({"event": "campaign_unlock", "confirmation": "reward_map"})
+                            unlock_clicked_at = None
+                            unlock_attempts = 0
+                            controller.tap(settled_close)
+                            emit({"event": "campaign_reward_close"})
+                            transition_deadline = now + 60
+                            self.campaign_control.stop_event.wait(0.5)
+                            continue
                     if unlock_clicked_at is not None and now - unlock_clicked_at >= 10:
                         screenshot = output / "unlock_timeout.png"
                         output.mkdir(parents=True, exist_ok=True)
