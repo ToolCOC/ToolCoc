@@ -298,8 +298,11 @@ class CampaignStageReader:
         for x, y, width, height in glyphs:
             crop = binary[y : y + height, x : x + width]
             normalized = cv2.resize(crop, (16, 24), interpolation=cv2.INTER_NEAREST)
-            component_count, _ = cv2.connectedComponents(
-                cv2.copyMakeBorder(cv2.bitwise_not(crop), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255)
+            inverted = cv2.copyMakeBorder(
+                cv2.bitwise_not(crop), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255
+            )
+            component_count, _, component_stats, _ = cv2.connectedComponentsWithStats(
+                inverted
             )
             closed_loops = component_count - 2
             scores = sorted(
@@ -312,7 +315,20 @@ class CampaignStageReader:
                 and (digit != "8" or closed_loops >= 2)
             )
             gap = minimum_gap if stage_digits == 2 else min(minimum_gap, 0.015)
-            if scores[-1][0] < minimum_score or scores[-1][0] - scores[-2][0] < gap:
+            if scores[-1][0] < minimum_score:
                 return None
+            if scores[-1][0] - scores[-2][0] < gap:
+                if (scores[-1][1], scores[-2][1]) != ("9", "0") or closed_loops != 1:
+                    return None
+                holes = [
+                    int(hole_height)
+                    for x, y, width, hole_height, _ in component_stats[1:]
+                    if x > 0
+                    and y > 0
+                    and x + width < inverted.shape[1]
+                    and y + hole_height < inverted.shape[0]
+                ]
+                if len(holes) != 1 or holes[0] * 2 >= height:
+                    return None
             values.append(scores[-1][1])
         return int("".join(values[:before_dash])), int("".join(values[before_dash:]))
