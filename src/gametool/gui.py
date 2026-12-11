@@ -1635,16 +1635,16 @@ class GameToolWindow:
 
     def run_fishing_worker(self) -> None:
         output = data_root() / "fishing/output"
-        settings = self.fishing_control.settings()
-        bait_budget = FishingBaitBudget(
-            FishingBaitReader(), settings.bait_stop_at, settings.fishing_multiplier
-        )
 
         def emit(event: dict[str, Any]) -> None:
             self._emit_worker_event(output, event)
 
         try:
             adb_path, serial, title = discover_ldplayer()
+            settings = self.fishing_control.settings()
+            bait_budget = FishingBaitBudget(
+                FishingBaitReader(), settings.bait_stop_at, settings.fishing_multiplier
+            )
             emit({"event": "device", "title": title, "serial": serial})
             adb = AdbClient(str(adb_path), serial)
             density = adb.display_density()

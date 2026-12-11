@@ -405,6 +405,23 @@ def test_stage_32_55_regression_rejects_wrong_family_even_at_target_slot():
     assert _confirmed_new_slot(before, after, runtime.board, (2, 1), maskfry) is None
 
 
+def test_stage_49_47_confirms_phantifox_despite_neighboring_false_badge():
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_49-47_phantifox_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_49-47_phantifox_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    phantifox = runtime.catalog.find_name("Phantifox")[0]
+
+    assert _new_slot(before, after, runtime.board) is None
+    assert _confirmed_new_slot(before, after, runtime.board, (3, 1), phantifox) == (3, 1)
+    assert _confirmed_new_slot(before, after, runtime.board, (3, 2), phantifox) is None
+
+
 def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch):
     from gametool import campaign_direct_deploy
     from gametool.campaign_direct_deploy import DirectDeploymentError

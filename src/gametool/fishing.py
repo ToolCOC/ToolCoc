@@ -442,6 +442,12 @@ class FishingRunner(Runner):
                         {"event": "fishing_multiplier_switch", "from": multiplier, "target": budget.target_multiplier, "at": now}
                     )
                     return
+                if bait_count < multiplier:
+                    self._pause(
+                        f"fishing x{multiplier} requires {multiplier} rods; available {bait_count}",
+                        frame,
+                    )
+                    return
                 budget.per_cast = multiplier
                 budget.switch_at = None
                 budget.switch_attempts = 0

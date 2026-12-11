@@ -117,6 +117,8 @@ def _confirmed_new_slot(
         nearest_target = distances[0][1] == target and distances[0][0] < distances[1][0]
         if nearest_target and best.score >= 0.44 and best.score - other_score >= 0.05:
             return target if best.tatari.family == card.family else None
+    if observed is None and _overlapping_target_badge(before, after, board, target):
+        return target
     return observed
 
 
@@ -134,6 +136,51 @@ def _cell_changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, objec
             if difference >= 20:
                 changed.append({"row": row, "column": column, "difference": round(difference, 1)})
     return changed
+
+
+def _overlapping_target_badge(
+    before: np.ndarray,
+    after: np.ndarray,
+    board: CampaignBoardDetector,
+    target: tuple[int, int],
+) -> bool:
+    """Confirm a new target badge when its sprite also colors a neighboring slot."""
+    grid = campaign_board_grid(after)
+    if campaign_board_grid(before) != grid:
+        return False
+    new_badges: list[tuple[int, int, int]] = []
+    for row in range(1, 6):
+        for column in range(1, 6):
+            center = grid.center(row, column)
+            before_pixels = board._badge_pixels(before, center)
+            after_pixels = board._badge_pixels(after, center)
+            if before_pixels < 50 <= after_pixels:
+                new_badges.append((row, column, after_pixels))
+    target_pixels = next(
+        (pixels for row, column, pixels in new_badges if (row, column) == target), None
+    )
+    if target_pixels is None or len(new_badges) < 2:
+        return False
+    if any(
+        abs(row - target[0]) + abs(column - target[1]) != 1
+        or target_pixels - pixels < 20
+        for row, column, pixels in new_badges
+        if (row, column) != target
+    ):
+        return False
+
+    def visual_change(row: int, column: int) -> float:
+        center = grid.center(row, column)
+        old_crop = before[center.y - 45 : center.y + 15, center.x - 25 : center.x + 25]
+        new_crop = after[center.y - 45 : center.y + 15, center.x - 25 : center.x + 25]
+        return float(np.mean(cv2.absdiff(old_crop, new_crop)))
+
+    target_change = visual_change(*target)
+    return target_change >= 50 and all(
+        target_change >= 2 * visual_change(row, column)
+        for row, column, _ in new_badges
+        if (row, column) != target
+    )
 
 
 def _target_only_visual_change(
