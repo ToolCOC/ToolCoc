@@ -343,6 +343,38 @@ def test_stage_48_75_accepts_target_visual_change_when_badge_points_next_door():
     assert not _target_only_visual_change(before, after, (3, 2), (3, 1))
 
 
+@pytest.mark.parametrize(
+    "fixture",
+    ("campaign_roster_zenscarab_984.jpg", "campaign_roster_zenscarab_966.jpg"),
+)
+def test_stage_43_60_recognizes_zenscarab_in_rock_roster(fixture):
+    from gametool.campaign_deploy import _identify_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures" / fixture))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    card = _identify_roster_card(image, Point(144, 745), board, "rock", None)
+
+    assert card is not None
+    assert (card.name, card.tier) == ("Zenscarab", 3)
+
+
+def test_stage_43_60_finds_sealoon_after_roster_shifts_on_failed_drag():
+    from gametool.campaign_direct_deploy import _available_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_sealoon_after_missed_drag.png"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    sealoon = runtime.catalog.find_name("Sealoon")[0]
+
+    assert _available_roster_card(image, runtime.board, "water", sealoon) == Point(365, 645)
+
+
 def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
     from gametool.campaign_direct_deploy import _confirmed_new_slot
     from gametool.campaign_runtime import CampaignRuntime
@@ -725,6 +757,39 @@ def test_direct_deploy_retries_only_the_missed_drag():
     assert [action[2] for action in actions if action[0] == "drag"] == [
         Point(326, 483),
         Point(326, 467),
+    ]
+
+
+def test_direct_deploy_relocates_roster_card_before_drag_retry(monkeypatch):
+    from gametool import campaign_direct_deploy
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    original_drag = controller.drag
+    attempts = 0
+
+    def shifted_drag(start, end, duration_ms):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            actions.append(("drag", start, end, duration_ms))
+            return
+        original_drag(start, end, duration_ms)
+
+    controller.drag = shifted_drag
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_available_roster_card",
+        lambda image, board, element, card: Point(365, 645),
+    )
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert [action[1] for action in actions if action[0] == "drag"] == [
+        Point(276, 645),
+        Point(365, 645),
     ]
 
 

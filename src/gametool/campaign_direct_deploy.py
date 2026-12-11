@@ -73,6 +73,21 @@ def _confirmed_roster_card(
     return cached
 
 
+def _available_roster_card(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    element: str,
+    card: TatariReference,
+) -> Point | None:
+    for point in _visible_cards(image):
+        if _card_is_deployed(image, point):
+            continue
+        found = _identify_roster_card(image, point, board, element, None)
+        if found is not None and (found.name, found.tier) == (card.name, card.tier):
+            return point
+    return None
+
+
 def _confirmed_new_slot(
     before: np.ndarray,
     after: np.ndarray,
@@ -508,6 +523,12 @@ def deploy_formation_direct(
                     if _card_is_deployed(current.image, point):
                         break
                     if drag_number < 2:
+                        refreshed_point = _available_roster_card(
+                            current.image, board, group.element, card
+                        )
+                        if refreshed_point is not None and refreshed_point != point:
+                            point = refreshed_point
+                            card_frame = current
                         on_progress(f"Đang kéo lại {card.name} vào ô {placement.row}-{placement.column}")
                 if not accepted:
                     raise DirectDeploymentError(

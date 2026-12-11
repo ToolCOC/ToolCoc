@@ -265,7 +265,7 @@ class CampaignStageReader:
             return None
         for crop, dash_area, minimum_score, minimum_gap in (
             (image[60:100, 190:300], 8, 0.77, 0.06),
-            (image[10:50, 175:280], 5, 0.75, 0.05),
+            (image[10:50, 175:280], 5, 0.75, 0.045),
         ):
             stage = self._decode_digits(crop, dash_area, minimum_score, minimum_gap)
             if stage is not None:
