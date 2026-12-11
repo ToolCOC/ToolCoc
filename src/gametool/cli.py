@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
-from gametool.capture_diagnostics import CaptureMonitor, CaptureTrace
+from gametool.capture_diagnostics import CaptureMonitor, CaptureTrace, explain_runner_frame
 from gametool.config import FlowConfig, compile_flow, load_flow
 from gametool.core import Frame, InputController, Point
 from gametool.cozy_farm import load_growth_threshold, load_uids
@@ -157,6 +157,8 @@ def diagnose_frame(image: np.ndarray, flow: FlowConfig, asset_root: Path) -> dic
             "rect": list(vars(result.match.rect).values()) if result.match else None,
             "reason": result.reason,
         }
+    if flow.module == "fishing":
+        report["fishing"] = explain_runner_frame(runner, frame).get("fishing")
     return report
 
 

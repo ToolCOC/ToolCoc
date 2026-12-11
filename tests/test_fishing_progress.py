@@ -7,6 +7,8 @@ from gametool.config import compile_flow, load_flow
 from gametool.core import Frame
 from gametool.engine import ClickGate, GatedInput
 from gametool.fishing import (
+    FishingBaitBudget,
+    FishingBaitReader,
     FishingProgressDetector,
     FishingResultDetector,
     FishingTimingPredictor,
@@ -22,6 +24,130 @@ def progress_with_yellow(left: int, right: int):
     cv2.rectangle(image, (157, 637), (407, 652), (115, 80, 50), -1)
     cv2.rectangle(image, (left, 637), (right, 652), (0, 220, 255), -1)
     return image
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [("fishing_avd_home.png", 2226), ("fishing_home.jpg", 2230)],
+)
+def test_fishing_bait_reader_reads_home_count_and_multiplier(fixture, expected):
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures" / fixture))
+    assert image is not None
+    if fixture.endswith(".jpg"):
+        image = image[180:1204]
+    image = FrameNormalizer().normalize(cv2.resize(image, (1080, 1920)))
+    clock = type("Clock", (), {"now": lambda self: 0.0})()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+
+    class Input:
+        def tap(self, point):
+            pass
+
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    cast = runner.screens["init"]["detectors"][0].detect(Frame(image, 0, 1))
+    assert cast is not None
+    reader = FishingBaitReader()
+    assert reader.read(image, cast.rect) == expected
+    assert reader.multiplier(image, cast.rect) == 1
+
+
+def test_fishing_budget_switches_multiplier_before_cast_and_stops_at_or_below_limit():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    assert home is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    class Reader:
+        values = iter((1, 5, 100))
+
+        def read(self, image, cast_button):
+            return 1000
+
+        def multiplier(self, image, cast_button):
+            return next(self.values)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+
+    def make_runner():
+        return compile_flow(
+            flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+        )
+
+    budget = FishingBaitBudget(Reader(), 900, 100)
+    runner = make_runner()
+    runner.bait_budget = budget
+    for index, timestamp in enumerate((0, 2, 4), start=1):
+        clock.value = timestamp
+        runner.process(Frame(home, timestamp, index))
+
+    assert len(taps) == 3
+    assert budget.remaining == 900
+    assert budget.per_cast == 100
+    assert budget.casts == 1
+    assert [event["event"] for event in runner.events if event["event"] == "fishing_multiplier_switch"] == [
+        "fishing_multiplier_switch",
+        "fishing_multiplier_switch",
+    ]
+
+    following = make_runner()
+    following.bait_budget = budget
+    clock.value = 6
+    following.process(Frame(home, 6, 1))
+    assert following.finished_reason == "bait_limit"
+    assert len(taps) == 3
+
+
+def test_fishing_budget_reports_unavailable_multiplier_without_casting():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    assert home is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    class Reader:
+        values = iter((1, 5, 1))
+
+        def read(self, image, cast_button):
+            return 150
+
+        def multiplier(self, image, cast_button):
+            return next(self.values)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(Reader(), None, 100)
+    for index, timestamp in enumerate((0, 2, 4), start=1):
+        clock.value = timestamp
+        runner.process(Frame(home, timestamp, index))
+
+    assert runner.paused_reason == "fishing x100 unavailable with 150 rods"
+    assert len(taps) == 2
 
 
 @pytest.mark.parametrize(
@@ -250,6 +376,81 @@ def test_fishing_runner_waits_when_narrow_yellow_is_less_certain_than_prediction
     runner.predictor.uncertainty = 2.0
     runner.process(Frame(progress_with_yellow(201, 216), 2.1, 4))
     assert len(taps) == 3
+
+
+def test_fishing_runner_reports_missing_progress_after_bite():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    waiting = cv2.imread(str(root / "tests/fixtures/fishing_waiting_avd.png"))
+    assert home is not None and bite is not None and waiting is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.process(Frame(home, 0, 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), 2, 2))
+    assert len(taps) == 2
+    clock.value = 17.1
+    runner.process(Frame(waiting, 17.1, 3))
+
+    assert runner.paused_reason == "fishing progress not detected after bite"
+    assert runner.fishing_diagnostic["state"] == "progress_not_detected"
+
+
+def test_fishing_runner_reports_stalled_timing_prediction():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))
+    bite = cv2.imread(str(root / "tests/fixtures/fishing_bite.jpg"))
+    assert home is not None and bite is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    class Predictor:
+        uncertainty = float("inf")
+
+        def predict(self, observation, observed_at, now):
+            return None
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.predictor = Predictor()
+    runner.process(Frame(home, 0, 1))
+    clock.value = 2
+    runner.process(Frame(FrameNormalizer().normalize(bite), 2, 2))
+    runner.process(Frame(progress_with_yellow(205, 229), 2, 3))
+    clock.value = 12.1
+    runner.process(Frame(progress_with_yellow(205, 229), 12.1, 4))
+
+    assert len(taps) == 2
+    assert runner.paused_reason == "fishing timing stalled: prediction_unavailable"
+    assert runner.fishing_diagnostic["state"] == "prediction_unavailable"
 
 
 @pytest.mark.parametrize("yellow_right", [262, 334])

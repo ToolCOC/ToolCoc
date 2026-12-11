@@ -275,6 +275,8 @@ class DesktopSettings:
     run_count: int = 1
     run_forever: bool = False
     retreat_at: Literal["yellow", "red", "never"] = "red"
+    bait_stop_at: int | None = None
+    fishing_multiplier: int | None = None
 
 
 class DesktopControl:
@@ -286,12 +288,16 @@ class DesktopControl:
         run_count: int = 1,
         run_forever: bool = False,
         retreat_at: Literal["yellow", "red", "never"] = "red",
+        bait_stop_at: int | None = None,
+        fishing_multiplier: int | None = None,
     ):
         self.timeout_ms = timeout_ms
         self.session_interval_ms = session_interval_ms
         self.run_count = run_count
         self.run_forever = run_forever
         self.retreat_at = retreat_at
+        self.bait_stop_at = bait_stop_at
+        self.fishing_multiplier = fishing_multiplier
         self.stop_event = stop_event or threading.Event()
         self._runner: Runner | None = None
         self._lock = threading.Lock()
@@ -310,7 +316,14 @@ class DesktopControl:
         return parsed
 
     def apply_options(
-        self, timeout: str, interval: str, count: str, forever: bool, retreat_at: str | None = None
+        self,
+        timeout: str,
+        interval: str,
+        count: str,
+        forever: bool,
+        retreat_at: str | None = None,
+        bait_stop_at: str | None = None,
+        fishing_multiplier: str | None = None,
     ) -> DesktopSettings:
         try:
             timeout_ms = int(timeout.strip())
@@ -335,16 +348,36 @@ class DesktopControl:
         retreat = self.retreat_at if retreat_at is None else retreat_at
         if retreat not in ("yellow", "red", "never"):
             raise ValueError("Retreat mode must be yellow, red or never")
+        try:
+            bait_limit = int(bait_stop_at.strip()) if bait_stop_at is not None and bait_stop_at.strip() else None
+        except ValueError as error:
+            raise ValueError("Bait limit must be a nonnegative integer") from error
+        if bait_limit is not None and bait_limit < 0:
+            raise ValueError("Bait limit must be a nonnegative integer")
+        try:
+            multiplier = (
+                int(fishing_multiplier.removeprefix("x"))
+                if fishing_multiplier is not None and fishing_multiplier.strip()
+                else None
+            )
+        except ValueError as error:
+            raise ValueError("Invalid fishing multiplier") from error
+        if multiplier not in (None, 1, 2, 3, 5, 10, 20, 40, 50, 100, 200, 500):
+            raise ValueError("Invalid fishing multiplier")
         with self._lock:
             self.timeout_ms = timeout_ms
             self.session_interval_ms = interval_ms
             self.run_count = run_count
             self.run_forever = forever
             self.retreat_at = cast(Literal["yellow", "red", "never"], retreat)
+            self.bait_stop_at = bait_limit
+            self.fishing_multiplier = multiplier
             if self._runner is not None:
                 self._runner.change_timeout_s = timeout_ms / 1000
                 self._runner.retreat_at = self.retreat_at
-            return DesktopSettings(timeout_ms, interval_ms, run_count, forever, self.retreat_at)
+            return DesktopSettings(
+                timeout_ms, interval_ms, run_count, forever, self.retreat_at, bait_limit, multiplier
+            )
 
     def settings(self) -> DesktopSettings:
         with self._lock:
@@ -354,6 +387,8 @@ class DesktopControl:
                 self.run_count,
                 self.run_forever,
                 self.retreat_at,
+                self.bait_stop_at,
+                self.fishing_multiplier,
             )
 
     def attach(self, runner: Runner) -> None:
@@ -379,6 +414,10 @@ def load_settings(path: Path, default_interval_ms: int = 5000) -> DesktopSetting
             str(values.get("run_count", 1)),
             values.get("run_forever", False),
             values.get("retreat_at", "red"),
+            str(values["bait_stop_at"]) if values.get("bait_stop_at") is not None else None,
+            str(values["fishing_multiplier"])
+            if values.get("fishing_multiplier") is not None
+            else None,
         )
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
         return DesktopSettings(session_interval_ms=default_interval_ms)
@@ -478,8 +517,12 @@ def run_session(
                 }
                 write_log_event(output, event)
                 emit(event)
+                if isinstance(runner, FishingRunner) and runner.paused_reason.startswith("fishing "):
+                    return "fishing_error"
                 return "paused"
             if runner.finished:
+                if isinstance(runner, FishingRunner) and runner.finished_reason == "bait_limit":
+                    return "bait_limit"
                 emit({"event": "session_end", "reason": runner.finished_reason})
                 return "finished"
             frame = next_frame()

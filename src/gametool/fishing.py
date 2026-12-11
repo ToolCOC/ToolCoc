@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +80,136 @@ class FishingProgressDetector:
             cap.rect.x + 41,
             cap.rect.x + 275,
         )
+
+
+class FishingBaitReader:
+    """Read the white bait counter below the cast button on the fishing home screen."""
+
+    def __init__(self) -> None:
+        self.templates: dict[str, list[tuple[np.ndarray, int]]] = {
+            str(digit): [] for digit in range(10)
+        }
+        for digit, samples in self.templates.items():
+            for font in (
+                cv2.FONT_HERSHEY_SIMPLEX,
+                cv2.FONT_HERSHEY_DUPLEX,
+                cv2.FONT_HERSHEY_COMPLEX,
+                cv2.FONT_HERSHEY_TRIPLEX,
+            ):
+                for scale in (0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75):
+                    for thickness in (1, 2, 3):
+                        canvas = np.zeros((30, 25), dtype=np.uint8)
+                        cv2.putText(
+                            canvas, digit, (2, 22), font, scale, 255, thickness, cv2.LINE_AA
+                        )
+                        binary = (canvas > 170).astype(np.uint8)
+                        rows, columns = np.where(binary)
+                        if len(rows):
+                            crop = binary[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1]
+                            contours, hierarchy = cv2.findContours(
+                                crop, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE
+                            )
+                            holes = (
+                                sum(1 for item in hierarchy[0] if item[3] >= 0)
+                                if contours and hierarchy is not None
+                                else 0
+                            )
+                            samples.append(
+                                (cv2.resize(crop, (24, 32), interpolation=cv2.INTER_NEAREST), holes)
+                            )
+
+    def _digit(self, glyph: np.ndarray) -> str | None:
+        contours, hierarchy = cv2.findContours(glyph, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+        holes = (
+            sum(1 for item in hierarchy[0] if item[3] >= 0)
+            if contours and hierarchy is not None
+            else 0
+        )
+        normalized = cv2.resize(glyph, (24, 32), interpolation=cv2.INTER_NEAREST)
+        scores = sorted(
+            (
+                max(
+                    1.0 - float(np.abs(normalized.astype(float) - sample.astype(float)).mean())
+                    for sample, sample_holes in samples
+                    if sample_holes == holes
+                ),
+                digit,
+            )
+            for digit, samples in self.templates.items()
+            if any(sample_holes == holes for _, sample_holes in samples)
+        )
+        scores.reverse()
+        if len(scores) < 2 or scores[0][0] < 0.68 or scores[0][0] - scores[1][0] < 0.01:
+            return None
+        return scores[0][1]
+
+    def read(self, image: np.ndarray, cast_button: Rect) -> int | None:
+        region = Rect(cast_button.x + 57, cast_button.y + 145, 80, 27).crop(image)
+        if region.shape != (27, 80, 3):
+            return None
+        binary = (cv2.cvtColor(region, cv2.COLOR_BGR2GRAY) > 180).astype(np.uint8)
+        count, _, stats, _ = cv2.connectedComponentsWithStats(binary)
+        glyphs = sorted(
+            (
+                (int(x), int(y), int(width), int(height))
+                for x, y, width, height, area in stats[1:count]
+                if area >= 20 and 6 <= width <= 16 and 11 <= height <= 20
+            ),
+            key=lambda item: item[0],
+        )
+        if not 1 <= len(glyphs) <= 6 or not 2 <= glyphs[0][0] <= 12:
+            return None
+        digits = []
+        for x, y, width, height in glyphs:
+            digit = self._digit(binary[y : y + height, x : x + width])
+            if digit is None:
+                return None
+            digits.append(digit)
+        return int("".join(digits))
+
+    def multiplier(self, image: np.ndarray, cast_button: Rect) -> int | None:
+        region = Rect(cast_button.x + 153, cast_button.y + 17, 54, 48).crop(image)
+        if region.shape != (48, 54, 3):
+            return None
+        hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
+        binary = ((hsv[:, :, 2] > 160) & (hsv[:, :, 1] < 110)).astype(np.uint8)
+        count, _, stats, _ = cv2.connectedComponentsWithStats(binary)
+        glyphs = sorted(
+            (
+                (int(x), int(y), int(width), int(height))
+                for x, y, width, height, area in stats[1:count]
+                if x >= 18
+                and 8 <= y <= 25
+                and area >= 20
+                and 4 <= width <= 16
+                and 11 <= height <= 20
+            ),
+            key=lambda item: item[0],
+        )
+        if not 1 <= len(glyphs) <= 2:
+            return None
+        digits = []
+        for x, y, width, height in glyphs:
+            digit = self._digit(binary[y : y + height, x : x + width])
+            if digit is None:
+                return None
+            digits.append(digit)
+        value = int("".join(digits))
+        return value if value in (1, 2, 3, 5, 10, 20, 40, 50, 100, 200, 500) else None
+
+
+@dataclass
+class FishingBaitBudget:
+    reader: FishingBaitReader
+    stop_at: int | None
+    target_multiplier: int | None = None
+    remaining: int | None = None
+    per_cast: int | None = None
+    casts: int = 0
+    seen_multipliers: set[int] = field(default_factory=set)
+    switch_at: float | None = None
+    switch_value: int | None = None
+    switch_attempts: int = 0
 
 
 class FishingTimingPredictor:
@@ -238,11 +369,85 @@ class FishingRunner(Runner):
         self.result_clicks = 0
         self.last_reward_click_at: float | None = None
         self.reward_clicks = 0
+        self.awaiting_progress_since: float | None = None
+        self.progress_wait_since: float | None = None
+        self.fishing_diagnostic: dict[str, Any] = {"state": "waiting_for_bite"}
+        self.bait_budget: FishingBaitBudget | None = None
+        self.bait_checked = False
 
     def process(self, frame: Frame) -> None:
         if self.paused_reason or self.finished or frame.index == self.last_index:
             return
         now = self.clock.now()
+        if self.bait_budget is not None and not self.bait_checked:
+            cast_button = self.screens["init"]["detectors"][0].detect(frame)
+            if cast_button is not None:
+                budget = self.bait_budget
+                if budget.remaining is None:
+                    budget.remaining = budget.reader.read(frame.image, cast_button.rect)
+                bait_count = budget.remaining
+                if bait_count is None:
+                    self._pause("fishing bait count unreadable", frame)
+                    return
+                if budget.switch_at is None and budget.switch_attempts == 0:
+                    self.events.append(
+                        {"event": "bait_count", "count": bait_count, "estimated": budget.casts > 0, "at": now}
+                    )
+                if budget.stop_at is not None and bait_count <= budget.stop_at:
+                    self.last_index = frame.index
+                    self.finished = True
+                    self.finished_reason = "bait_limit"
+                    self.events.append(
+                        {"event": "bait_limit", "count": bait_count, "limit": budget.stop_at, "at": now}
+                    )
+                    return
+                if budget.target_multiplier is not None and bait_count < budget.target_multiplier:
+                    self._pause(
+                        f"fishing x{budget.target_multiplier} requires at least {budget.target_multiplier} rods; available {bait_count}",
+                        frame,
+                    )
+                    return
+                multiplier = budget.reader.multiplier(frame.image, cast_button.rect)
+                if multiplier is None:
+                    self._pause("fishing multiplier unreadable", frame)
+                    return
+                if budget.target_multiplier is not None and multiplier != budget.target_multiplier:
+                    if budget.switch_at is not None:
+                        if frame.timestamp <= budget.switch_at or now - budget.switch_at < 0.3:
+                            return
+                        if multiplier == budget.switch_value:
+                            if now - budget.switch_at < 1:
+                                return
+                            if budget.switch_attempts >= 3:
+                                self._pause("fishing multiplier did not change after click", frame)
+                                return
+                        else:
+                            if multiplier in budget.seen_multipliers:
+                                self._pause(
+                                    f"fishing x{budget.target_multiplier} unavailable with {bait_count} rods",
+                                    frame,
+                                )
+                                return
+                            budget.seen_multipliers.add(multiplier)
+                            budget.switch_attempts = 0
+                    else:
+                        budget.seen_multipliers.add(multiplier)
+                    if not self.input.gate.ready():
+                        return
+                    self.input.tap(Point(cast_button.rect.x + 179, cast_button.rect.y + 39))
+                    budget.switch_at = now
+                    budget.switch_value = multiplier
+                    budget.switch_attempts += 1
+                    self.events.append(
+                        {"event": "fishing_multiplier_switch", "from": multiplier, "target": budget.target_multiplier, "at": now}
+                    )
+                    return
+                budget.per_cast = multiplier
+                budget.switch_at = None
+                budget.switch_attempts = 0
+                budget.seen_multipliers.clear()
+                self.bait_checked = True
+                self.events.append({"event": "fishing_multiplier", "value": multiplier, "at": now})
         claim_point = self.result.claim_point(frame.image)
         if claim_point is not None:
             self.last_index = frame.index
@@ -283,6 +488,7 @@ class FishingRunner(Runner):
             return
         observation = self.progress.observe(frame.image)
         if observation is None:
+            self.fishing_diagnostic = {"state": "progress_not_detected"}
             if self.last_clicked_screen in ("bite", "timing", "result", "reward"):
                 home = self.screens["init"]["detectors"][0].detect(frame)
                 if home is not None:
@@ -290,6 +496,12 @@ class FishingRunner(Runner):
                     self.finished = True
                     self.finished_reason = "returned_to_home"
                     return
+            if self.awaiting_progress_since is not None and now - self.awaiting_progress_since >= 15:
+                self._pause("fishing progress not detected after bite", frame)
+                return
+            if self.progress_wait_since is not None and now - self.progress_wait_since >= 10:
+                self._pause("fishing progress disappeared before timing click", frame)
+                return
             if self.last_progress_at is not None and now - self.last_progress_at >= 1:
                 self.timing_armed = True
                 self.predictor.reset()
@@ -301,9 +513,25 @@ class FishingRunner(Runner):
                 self.finished = True
                 self.finished_reason = "timing_complete"
                 return
+            event_count = len(self.events)
             super().process(frame)
+            if self.bait_budget is not None and any(
+                event.get("screen") == "init" for event in self.events[event_count:]
+            ):
+                budget = self.bait_budget
+                assert budget.remaining is not None and budget.per_cast is not None
+                budget.remaining = max(0, budget.remaining - budget.per_cast)
+                budget.casts += 1
+                self.events.append(
+                    {"event": "bait_count", "count": budget.remaining, "estimated": True, "at": now}
+                )
+            if any(event.get("screen") == "bite" for event in self.events[event_count:]):
+                self.awaiting_progress_since = now
             return
         self.last_index = frame.index
+        self.awaiting_progress_since = None
+        if self.timing_armed and self.progress_wait_since is None:
+            self.progress_wait_since = now
         previous_progress_at = self.last_progress_at
         self.last_progress_at = now
         self.unknown_since = None
@@ -317,6 +545,15 @@ class FishingRunner(Runner):
             and observation.yellow_left + margin <= predicted <= observation.yellow_right - margin
             and not (now - frame.timestamp > 0.25 and uncertainty > margin)
         )
+        self.fishing_diagnostic = {
+            "state": "evaluating_timing",
+            "yellow": [observation.yellow_left, observation.yellow_right],
+            "marker": [observation.marker_left, observation.marker_right],
+            "predicted": round(predicted, 1) if predicted is not None else None,
+            "uncertainty": round(uncertainty, 1) if math.isfinite(uncertainty) else None,
+            "frame_age_ms": round(max(0, now - frame.timestamp) * 1000),
+            "timing_armed": self.timing_armed,
+        }
         delay = None
         if (
             not ready
@@ -329,17 +566,29 @@ class FishingRunner(Runner):
             if delay is None or delay > 0.35:
                 delay = None
         if not ready and delay is None:
+            self.fishing_diagnostic["state"] = (
+                "prediction_unavailable" if predicted is None else "timing_window_not_ready"
+            )
+            if self.progress_wait_since is not None and now - self.progress_wait_since >= 10:
+                self._pause(f"fishing timing stalled: {self.fishing_diagnostic['state']}", frame)
             self.timing_armed = True
             return
         assert predicted is not None
         if not self.timing_armed:
+            self.fishing_diagnostic["state"] = "timing_already_clicked"
             return
         button = self.screens["bite"]["detectors"][0].detect(frame)
         if button is None:
+            self.fishing_diagnostic["state"] = "timing_button_not_detected"
+            if self.progress_wait_since is not None and now - self.progress_wait_since >= 10:
+                self._pause("fishing timing stalled: timing button not detected", frame)
             return
         if delay is not None:
             delay = self.predictor.next_center_delay(observation, self.clock.now())
             if delay is None or delay > 0.35:
+                self.fishing_diagnostic["state"] = "scheduled_window_lost"
+                if self.progress_wait_since is not None and now - self.progress_wait_since >= 10:
+                    self._pause("fishing timing stalled: scheduled window lost", frame)
                 return
             time.sleep(delay)
             now = self.clock.now()
@@ -366,4 +615,6 @@ class FishingRunner(Runner):
         )
         self.last_clicked_screen = "timing"
         self.timing_armed = False
+        self.progress_wait_since = None
+        self.fishing_diagnostic["state"] = "timing_clicked"
         self.timing_clicks += 1

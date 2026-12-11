@@ -70,6 +70,7 @@ from gametool.desktop import (
     write_log_event,
 )
 from gametool.engine import ClickGate, GatedInput, RealClock, Runner
+from gametool.fishing import FishingBaitBudget, FishingBaitReader, FishingRunner
 from gametool.house import make_house_arrival_detector
 from gametool.tatari_assets import TatariCatalog, TatariReference
 from gametool.updater import AssetsInstaller, JsonStateStore
@@ -312,6 +313,8 @@ class GameToolWindow:
             session_interval_ms=fishing_settings.session_interval_ms,
             run_count=fishing_settings.run_count,
             run_forever=fishing_settings.run_forever,
+            bait_stop_at=fishing_settings.bait_stop_at,
+            fishing_multiplier=fishing_settings.fishing_multiplier,
         )
         self.fishing_timing_clicks = 0
         self.fishing_success_count = 0
@@ -319,6 +322,7 @@ class GameToolWindow:
         self.fishing_caught_this_round = False
         self.fishing_round_completed = False
         self.fishing_counts_var = tk.StringVar(value="Thành công: 0 · Thất bại: 0")
+        self.fishing_bait_count_var = tk.StringVar(value="Mồi câu: chưa đọc")
         self.cozy_uids = load_uids(data_root() / "cozy_farm/settings.json")
         self.cozy_min_growth_percent = load_growth_threshold(
             data_root() / "cozy_farm/settings.json"
@@ -534,6 +538,32 @@ class GameToolWindow:
         ttk.Entry(fishing_interval_row, textvariable=self.fishing_interval_var, width=10).pack(
             side="left"
         )
+        fishing_bait_row = ttk.Frame(fishing_tab)
+        fishing_bait_row.pack(fill="x", pady=(8, 0))
+        ttk.Label(fishing_bait_row, text="Dừng khi còn").pack(side="left", padx=(0, 6))
+        self.fishing_bait_limit_var = tk.StringVar(
+            value="" if fishing_settings.bait_stop_at is None else str(fishing_settings.bait_stop_at)
+        )
+        ttk.Entry(fishing_bait_row, textvariable=self.fishing_bait_limit_var, width=10).pack(
+            side="left", padx=(0, 6)
+        )
+        ttk.Label(fishing_bait_row, text="mồi câu (để trống nếu không giới hạn)").pack(side="left")
+        ttk.Label(fishing_bait_row, text="Mức câu:").pack(side="left", padx=(18, 6))
+        self.fishing_multiplier_var = tk.StringVar(
+            value="Theo game"
+            if fishing_settings.fishing_multiplier is None
+            else f"x{fishing_settings.fishing_multiplier}"
+        )
+        ttk.Combobox(
+            fishing_bait_row,
+            textvariable=self.fishing_multiplier_var,
+            values=("Theo game", "x1", "x2", "x3", "x5", "x10", "x20", "x40", "x50", "x100", "x200", "x500"),
+            state="readonly",
+            width=11,
+        ).pack(side="left")
+        ttk.Label(
+            fishing_tab, textvariable=self.fishing_bait_count_var, font=("Segoe UI", 10, "bold")
+        ).pack(anchor="w", pady=(8, 0))
         ttk.Label(
             fishing_tab, textvariable=self.fishing_counts_var, font=("Segoe UI", 10, "bold")
         ).pack(anchor="w", pady=(10, 0))
@@ -1021,6 +1051,10 @@ class GameToolWindow:
                 self.fishing_interval_var.get(),
                 self.fishing_run_count_var.get(),
                 self.fishing_forever_var.get(),
+                bait_stop_at=self.fishing_bait_limit_var.get(),
+                fishing_multiplier=(
+                    "" if self.fishing_multiplier_var.get() == "Theo game" else self.fishing_multiplier_var.get()
+                ),
             )
             save_settings(data_root() / "fishing/settings.json", settings)
         except (ValueError, OSError) as error:
@@ -1030,6 +1064,7 @@ class GameToolWindow:
         self.fishing_timing_clicks = 0
         self.fishing_caught_this_round = False
         self.fishing_round_completed = False
+        self.fishing_bait_count_var.set("Mồi câu: chưa đọc")
         self.fishing_control.stop_event.clear()
         self._set_start_buttons("disabled")
         self.fishing_stop_button.configure(state="normal")
@@ -1600,6 +1635,10 @@ class GameToolWindow:
 
     def run_fishing_worker(self) -> None:
         output = data_root() / "fishing/output"
+        settings = self.fishing_control.settings()
+        bait_budget = FishingBaitBudget(
+            FishingBaitReader(), settings.bait_stop_at, settings.fishing_multiplier
+        )
 
         def emit(event: dict[str, Any]) -> None:
             self._emit_worker_event(output, event)
@@ -1625,7 +1664,7 @@ class GameToolWindow:
             base = resource_root()
 
             def make_runner() -> Runner:
-                return self._compile_runner(
+                runner = self._compile_runner(
                     base / "config/fishing.yaml",
                     base / "assets",
                     adb,
@@ -1633,6 +1672,9 @@ class GameToolWindow:
                     self.fishing_control,
                     controller=controller,
                 )
+                if isinstance(runner, FishingRunner):
+                    runner.bait_budget = bait_budget
+                return runner
 
             run_repeated_sessions(
                 lambda: run_session(
@@ -2507,6 +2549,28 @@ class GameToolWindow:
                         self.campaign_status_var.set("Chưa nhận diện được trang chủ Chiến dịch")
                         self.append_log("Chưa khớp", event["frame"], module="campaign")
                         self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "bait_count":
+                        count_text = f"{event['count']:,}".replace(",", ".")
+                        estimated = " (ước tính)" if event.get("estimated") else ""
+                        self.fishing_bait_count_var.set(f"Mồi câu còn: {count_text}{estimated}")
+                        self.append_log("Mồi câu", f"Còn {count_text}{estimated}", module="fishing")
+                    case "bait_limit":
+                        self.fishing_status_var.set(
+                            f"Đã dừng: còn {event['count']} mồi câu (ngưỡng {event['limit']})"
+                        )
+                        self.append_log(
+                            "Giới hạn mồi câu",
+                            f"Còn {event['count']} ≤ {event['limit']}; không thả câu lượt mới",
+                            module="fishing",
+                        )
+                    case "fishing_multiplier_switch":
+                        self.append_log(
+                            "Mức câu",
+                            f"Đang đổi x{event['from']} → x{event['target']}",
+                            module="fishing",
+                        )
+                    case "fishing_multiplier":
+                        self.append_log("Mức câu", f"Đang dùng x{event['value']}", module="fishing")
                     case "click":
                         self.append_log("Click", f"{event['screen']} · score {event['score']:.3f}")
                         if getattr(self, "active_module", "artifact_adventure") == "fishing":

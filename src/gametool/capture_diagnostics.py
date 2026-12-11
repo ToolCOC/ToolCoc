@@ -99,6 +99,7 @@ def explain_runner_frame(runner: Any, frame: Frame) -> dict[str, Any]:
                 "predictor_uncertainty": str(uncertainty)
                 if uncertainty is not None and not math.isfinite(uncertainty)
                 else uncertainty,
+                "decision": getattr(runner, "fishing_diagnostic", None),
             }
         except Exception as error:  # noqa: BLE001 - keep generic detector results on fishing failure
             report["fishing"] = {"error": f"{type(error).__name__}: {error}"}
@@ -160,7 +161,12 @@ class CaptureTrace:
             image_name = f"frame_{frame.index:05d}.png"
             if not cv2.imwrite(str(directory / image_name), frame.image):
                 raise OSError(f"Could not save capture trace image: {directory / image_name}")
-            frames.append({**metadata, "image": image_name})
+            frame_report = {**metadata, "image": image_name}
+            if runner is not None and getattr(runner, "progress", None) is not None:
+                fishing = explain_runner_frame(runner, frame).get("fishing")
+                if fishing is not None:
+                    frame_report["fishing"] = {key: value for key, value in fishing.items() if key != "decision"}
+            frames.append(frame_report)
         report = {
             "reason": reason,
             "frames": frames,
