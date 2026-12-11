@@ -361,12 +361,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 last_frame = source.latest()
                 if last_frame is None:
                     continue
-                details, diagnostics = capture_monitor.observe(
+                capture_monitor.observe(
                     last_frame, source, (time.monotonic() - capture_started) * 1000
                 )
-                for event in diagnostics:
-                    write_log_event(args.output, event)
-                    print(json.dumps(event, ensure_ascii=False), file=sys.stderr, flush=True)
                 frame_count += 1
                 if runner.finished:
                     if runner.screens["init"]["detectors"][0].detect(last_frame) is None:
@@ -385,10 +382,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     capture_monitor.record_event(event)
                     if event["event"] == "pause":
                         continue
-                    if event["event"] == "click":
-                        event["capture_backend"] = details["backend"]
-                        event["frame_index"] = last_frame.index
-                        event["frame_age_ms"] = details["age_ms"]
                     write_log_event(args.output, event)
                     print(json.dumps(event, ensure_ascii=False))
             if runner.paused_reason and last_frame is not None:

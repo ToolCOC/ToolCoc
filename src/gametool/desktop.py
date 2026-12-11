@@ -459,10 +459,7 @@ def run_session(
         captured = source.latest()
         if captured is None:
             return None
-        _, diagnostics = monitor.observe(captured, source, (time.monotonic() - started) * 1000)
-        for event in diagnostics:
-            write_log_event(output, event)
-            emit(event)
+        monitor.observe(captured, source, (time.monotonic() - started) * 1000)
         return captured
 
     source.start()
@@ -500,9 +497,6 @@ def run_session(
                 monitor.record_event(event)
                 if event["event"] == "pause":
                     continue
-                if event.get("screen") == "timing" and hasattr(source, "last_backend"):
-                    event["capture_backend"] = source.last_backend
-                    event["input_backend"] = getattr(source, "last_input_backend", None)
                 write_log_event(output, event)
                 emit(event)
             if runner.paused_reason:

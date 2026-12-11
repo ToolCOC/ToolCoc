@@ -75,7 +75,7 @@ def test_campaign_source_link_opens_formation_url_and_clears_when_missing(monkey
     assert opened == [url]
 
 
-def test_fishing_capture_diagnostic_appears_in_module_log():
+def test_fishing_capture_diagnostic_stays_out_of_module_log():
     window = object.__new__(GameToolWindow)
     window.messages = Queue()
     window.messages.put(
@@ -89,6 +89,16 @@ def test_fishing_capture_diagnostic_appears_in_module_log():
             "capture_ms": 3400.0,
         }
     )
+    window.messages.put(
+        {
+            "event": "capture_diagnostic",
+            "kind": "post_click_stale",
+            "backend": "adb",
+            "frame_index": 13,
+            "post_click_ms": 0.0,
+            "age_ms": 547.0,
+        }
+    )
     logs = []
     window.append_log = lambda title, detail, module=None: logs.append((title, detail, module))
     window._apply_update = lambda: None
@@ -97,7 +107,7 @@ def test_fishing_capture_diagnostic_appears_in_module_log():
 
     window.poll()
 
-    assert logs == [("Nguồn ảnh", "wgc → adb · wgc_timeout · frame 12 · 3400.0 ms", "fishing")]
+    assert logs == []
 
 
 def test_clear_logs_button_clears_visible_rows_and_saved_capture(tmp_path: Path, monkeypatch):

@@ -549,7 +549,9 @@ def test_cli_window_capture_waits_for_first_frame(tmp_path: Path, monkeypatch):
     assert isinstance(sources[0].fallback, AdbFrameSource)
 
 
-def test_cli_fishing_run_logs_wgc_backend_in_module_output(tmp_path: Path, monkeypatch):
+def test_cli_fishing_run_keeps_capture_diagnostics_out_of_module_output(
+    tmp_path: Path, monkeypatch
+):
     root = Path(__file__).resolve().parents[1]
 
     class Source:
@@ -596,9 +598,7 @@ def test_cli_fishing_run_logs_wgc_backend_in_module_output(tmp_path: Path, monke
     )
 
     assert result == 0
-    events = (output / "events.jsonl").read_text(encoding="utf-8")
-    assert '"kind": "backend_changed"' in events
-    assert '"backend": "wgc"' in events
+    assert not (output / "events.jsonl").exists()
 
 
 def test_postmessage_maps_normalized_tap_to_child_client_coordinates():

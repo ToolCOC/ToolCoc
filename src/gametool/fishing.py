@@ -153,7 +153,7 @@ class FishingBaitReader:
             (
                 (int(x), int(y), int(width), int(height))
                 for x, y, width, height, area in stats[1:count]
-                if area >= 20 and 4 <= width <= 16 and 11 <= height <= 20
+                if x >= 2 and area >= 20 and 4 <= width <= 16 and 11 <= height <= 20
             ),
             key=lambda item: item[0],
         )
@@ -178,7 +178,7 @@ class FishingBaitReader:
             (
                 (int(x), int(y), int(width), int(height))
                 for x, y, width, height, area in stats[1:count]
-                if x >= 18
+                if 18 <= x <= 42
                 and 8 <= y <= 25
                 and area >= 20
                 and 4 <= width <= 16
@@ -565,7 +565,6 @@ class FishingRunner(Runner):
             not ready
             and self.timing_armed
             and predicted is not None
-            and now - frame.timestamp <= 0.15
             and uncertainty <= (observation.yellow_right - observation.yellow_left) / 2
         ):
             delay = self.predictor.next_center_delay(observation, now)

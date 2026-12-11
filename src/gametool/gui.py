@@ -2368,23 +2368,7 @@ class GameToolWindow:
                             f"{resolution} · 480 DPI · timeout {event['timeout_ms']} ms",
                         )
                     case "capture_diagnostic":
-                        detail_kind = event["kind"]
-                        if detail_kind == "backend_changed":
-                            self.append_log(
-                                "Nguồn ảnh",
-                                f"{event['previous'] or 'bắt đầu'} → {event['backend']} · "
-                                f"{event['reason'] or 'đã chọn nguồn'} · frame {event['frame_index']} · "
-                                f"{event['capture_ms']} ms",
-                                module="fishing",
-                            )
-                        elif detail_kind in ("post_click_fresh", "post_click_stale"):
-                            self.append_log(
-                                "Ảnh sau click" if detail_kind == "post_click_fresh" else "Ảnh cũ",
-                                f"{event['backend']} · frame {event['frame_index']} · "
-                                f"sau click {event['post_click_ms']} ms · tuổi ảnh {event['age_ms']} ms",
-                                module="fishing",
-                            )
-                        elif detail_kind == "session_error":
+                        if event["kind"] == "session_error":
                             self.append_log(
                                 "Ảnh lỗi", f"{event['reason']} · {event['trace']}", module="fishing"
                             )

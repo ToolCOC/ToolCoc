@@ -441,7 +441,7 @@ def test_run_session_waits_for_fresh_frame_without_replaying_old_one(tmp_path: P
     assert source.stopped
 
 
-def test_run_session_logs_backend_switch_and_stale_frame_after_click(tmp_path: Path):
+def test_run_session_keeps_capture_diagnostics_out_of_user_log(tmp_path: Path):
     class Source:
         raw_width = 1080
         raw_height = 1920
@@ -482,14 +482,9 @@ def test_run_session_logs_backend_switch_and_stale_frame_after_click(tmp_path: P
         run_session(Source(), Runner, DesktopControl(), emitted.append, tmp_path, 480) == "finished"
     )
 
-    diagnostics = [event for event in emitted if event["event"] == "capture_diagnostic"]
-    assert [(event["kind"], event["backend"]) for event in diagnostics] == [
-        ("backend_changed", "wgc"),
-        ("backend_changed", "adb"),
-        ("post_click_stale", "adb"),
-    ]
-    assert diagnostics[1]["reason"] == "wgc_timeout"
-    assert all(event["frame_index"] in (1, 2) for event in diagnostics)
+    assert not any(event["event"] == "capture_diagnostic" for event in emitted)
+    assert "capture_diagnostic" not in (tmp_path / "events.jsonl").read_text()
+    assert all("capture_backend" not in event and "input_backend" not in event for event in emitted)
 
 
 def test_wrong_resolution_stops_before_runner_is_created(tmp_path: Path):

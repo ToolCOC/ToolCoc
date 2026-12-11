@@ -1,16 +1,18 @@
 from pathlib import Path
 
 import cv2
+import numpy as np
 import pytest
 
 from gametool.config import compile_flow, load_flow
-from gametool.core import Frame, Rect
+from gametool.core import Frame, Match, Rect
 from gametool.engine import ClickGate, GatedInput
 from gametool.fishing import (
     FishingBaitBudget,
     FishingBaitReader,
     FishingProgressDetector,
     FishingResultDetector,
+    FishingRunner,
     FishingTimingPredictor,
     ProgressObservation,
 )
@@ -60,6 +62,15 @@ def test_fishing_bait_reader_accepts_narrow_ones_from_pause_capture():
     image = cv2.copyMakeBorder(counter, 848, 85, 246, 214, cv2.BORDER_CONSTANT)
 
     assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == 211
+
+
+def test_fishing_bait_reader_ignores_cast_decoration_around_210():
+    image = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_cast_210.png"))
+    assert image is not None
+    reader = FishingBaitReader()
+
+    assert reader.read(image, Rect(0, 0, 156, 156)) == 210
+    assert reader.multiplier(image, Rect(0, 0, 156, 156)) == 1
 
 
 def test_fishing_budget_switches_multiplier_before_cast_and_stops_at_or_below_limit():
@@ -504,6 +515,66 @@ def test_fishing_runner_schedules_click_before_arrival(monkeypatch, yellow_right
     assert len(taps) == 3
     assert waits == [0.07]
     assert runner.events[-1]["screen"] == "timing"
+
+
+def test_fishing_runner_schedules_click_from_slow_adb_trace(monkeypatch):
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def __init__(self):
+            self.taps = []
+
+        def tap(self, point):
+            self.taps.append(point)
+
+    class Detector:
+        def detect(self, frame):
+            return Match(1.0, Rect(180, 699, 180, 180))
+
+    class Progress:
+        def __init__(self):
+            self.observations = iter(
+                (
+                    ProgressObservation(229, 316, 173, 199, 168, 402),
+                    ProgressObservation(229, 316, 270, 296, 168, 402),
+                    ProgressObservation(229, 316, 367, 393, 168, 402),
+                )
+            )
+
+        def observe(self, image):
+            return next(self.observations)
+
+    clock = Clock()
+    input_control = Input()
+    monkeypatch.setattr(
+        "gametool.fishing.time.sleep", lambda delay: setattr(clock, "value", clock.value + delay)
+    )
+    runner = FishingRunner(
+        {"bite": {"detectors": [Detector()]}},
+        [],
+        GatedInput(input_control, ClickGate(clock, jitter=(0, 0))),
+        clock,
+        Progress(),
+        3,
+        2,
+        40,
+        10,
+    )
+    runner.progress_wait_since = -8.5
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+
+    for index, timestamp, age in ((2650, 0.0, 0.547), (2651, 0.547, 0.547), (2652, 1.094, 0.547)):
+        clock.value = timestamp + age
+        runner.process(Frame(image, timestamp, index))
+
+    assert len(input_control.taps) == 1
+    assert runner.events[-1]["screen"] == "timing"
+    assert runner.events[-1]["scheduled_ms"] == pytest.approx(294, abs=2)
+    assert runner.paused_reason is None
 
 
 def test_fishing_runner_dismisses_dynamic_result_in_dark_area():

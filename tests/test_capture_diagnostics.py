@@ -65,6 +65,24 @@ def test_capture_trace_saves_recent_frames_and_detector_reasons(tmp_path: Path):
     assert cv2.imread(str(path / report["frames"][-1]["image"])) is not None
 
 
+def test_capture_monitor_keeps_backend_changes_in_failure_trace(tmp_path: Path):
+    trace = capture_diagnostics.CaptureTrace(tmp_path)
+    monitor = capture_diagnostics.CaptureMonitor(trace)
+    source = SimpleNamespace(last_backend="wgc", last_capture_reason="wgc_frame")
+    image = np.zeros((960, 540, 3), np.uint8)
+
+    monitor.observe(Frame(image, 1.0, 1), source, 15.0)
+    source.last_backend = "adb"
+    source.last_capture_reason = "wgc_timeout"
+    monitor.observe(Frame(image, 2.0, 2), source, 547.0)
+    path = trace.save("capture failed")
+    frames = json.loads((path / "trace.json").read_text())["frames"]
+
+    assert [frame["backend"] for frame in frames] == ["wgc", "adb"]
+    assert frames[1]["events"][0]["kind"] == "backend_changed"
+    assert frames[1]["events"][0]["reason"] == "wgc_timeout"
+
+
 def test_capture_trace_marks_frame_arriving_before_click(tmp_path: Path):
     trace = capture_diagnostics.CaptureTrace(tmp_path)
     frame = Frame(np.zeros((960, 540, 3), np.uint8), 10.0, 1)
