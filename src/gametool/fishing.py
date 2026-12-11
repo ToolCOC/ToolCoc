@@ -153,11 +153,11 @@ class FishingBaitReader:
             (
                 (int(x), int(y), int(width), int(height))
                 for x, y, width, height, area in stats[1:count]
-                if area >= 20 and 6 <= width <= 16 and 11 <= height <= 20
+                if area >= 20 and 4 <= width <= 16 and 11 <= height <= 20
             ),
             key=lambda item: item[0],
         )
-        if not 1 <= len(glyphs) <= 6 or not 2 <= glyphs[0][0] <= 12:
+        if not 1 <= len(glyphs) <= 6 or not 2 <= glyphs[0][0] <= 30:
             return None
         digits = []
         for x, y, width, height in glyphs:

@@ -4,7 +4,7 @@ import cv2
 import pytest
 
 from gametool.config import compile_flow, load_flow
-from gametool.core import Frame
+from gametool.core import Frame, Rect
 from gametool.engine import ClickGate, GatedInput
 from gametool.fishing import (
     FishingBaitBudget,
@@ -52,6 +52,14 @@ def test_fishing_bait_reader_reads_home_count_and_multiplier(fixture, expected):
     reader = FishingBaitReader()
     assert reader.read(image, cast.rect) == expected
     assert reader.multiplier(image, cast.rect) == 1
+
+
+def test_fishing_bait_reader_accepts_narrow_ones_from_pause_capture():
+    counter = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_bait_211.png"))
+    assert counter is not None
+    image = cv2.copyMakeBorder(counter, 848, 85, 246, 214, cv2.BORDER_CONSTANT)
+
+    assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == 211
 
 
 def test_fishing_budget_switches_multiplier_before_cast_and_stops_at_or_below_limit():
