@@ -115,8 +115,11 @@ def _confirmed_new_slot(
             for column in range(1, 6)
         )
         nearest_target = distances[0][1] == target and distances[0][0] < distances[1][0]
-        if nearest_target and best.score >= 0.44 and best.score - other_score >= 0.05:
-            return target if best.tatari.family == card.family else None
+        if nearest_target and best.score - other_score >= 0.05:
+            if best.tatari.family == card.family and best.score >= 0.44:
+                return target
+            if best.tatari.family != card.family and best.score >= 0.6:
+                return None
     if observed is None and _overlapping_target_badge(before, after, board, target):
         return target
     return observed

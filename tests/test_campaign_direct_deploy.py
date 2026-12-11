@@ -422,6 +422,25 @@ def test_stage_49_47_confirms_phantifox_despite_neighboring_false_badge():
     assert _confirmed_new_slot(before, after, runtime.board, (3, 2), phantifox) is None
 
 
+def test_stage_49_50_confirms_rockong_despite_weak_wrong_sprite_match():
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_49-50_rockong_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_49-50_rockong_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    rockong = runtime.catalog.find_name("Rockong")[0]
+    candidates = runtime.board.identify_slot(after, 1, 4, rockong.element, require_badge=False)
+
+    assert _new_slot(before, after, runtime.board) == (1, 4)
+    assert candidates.candidates[0].tatari.family != rockong.family
+    assert candidates.candidates[0].score < 0.6
+    assert _confirmed_new_slot(before, after, runtime.board, (1, 4), rockong) == (1, 4)
+
+
 def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch):
     from gametool import campaign_direct_deploy
     from gametool.campaign_direct_deploy import DirectDeploymentError
