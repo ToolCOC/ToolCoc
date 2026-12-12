@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import traceback
 import webbrowser
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -77,7 +78,7 @@ from gametool.updater import AssetsInstaller, JsonStateStore
 from gametool.updater.http import fetch_manifest
 from gametool.updater.service import UpdateService
 from gametool.updater.trusted_keys import PUBLIC_KEYS
-from gametool.updater.windows_exe import WindowsExeInstaller, confirm_update, post_update_guard
+from gametool.updater.windows_installer import WindowsInstaller
 from gametool.windows import (
     LdPlayerZoom,
     PostMessageInput,
@@ -384,7 +385,8 @@ class GameToolWindow:
         fishing_tab = ttk.Frame(self.notebook, padding=8)
         campaign_tab = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(adventure_tab, text="Phiêu Lưu Cổ Vật")
-        self.notebook.add(cozy_tab, text="CozyFarm")
+        # Tạm ẩn CozyFarm khỏi GUI.
+        # self.notebook.add(cozy_tab, text="CozyFarm")
         self.notebook.add(fishing_tab, text="Câu Cá")
         self.notebook.add(campaign_tab, text="Chiến dịch")
         self.notebook.bind("<<NotebookTabChanged>>", lambda _: self._on_campaign_tab())
@@ -899,10 +901,12 @@ class GameToolWindow:
     def open_log_directory(self) -> None:
         try:
             selected = self.notebook.index(self.notebook.select())  # type: ignore[no-untyped-call]
-            output = (
-                data_root()
-                / ("output", "cozy_farm/output", "fishing/output", "campaign/output")[selected]
-            )
+            output = data_root() / (
+                "output",
+                # "cozy_farm/output",  # CozyFarm đang tạm ẩn khỏi GUI.
+                "fishing/output",
+                "campaign/output",
+            )[selected]
             output.mkdir(parents=True, exist_ok=True)
             command = (
                 "explorer"
@@ -915,10 +919,12 @@ class GameToolWindow:
         except (OSError, IndexError, tk.TclError) as error:
             messagebox.showerror("Không mở được thư mục log", str(error), parent=self.root)
 
-    def _emit_worker_event(self, output: Path, event: dict[str, Any]) -> None:
+    def _emit_worker_event(
+        self, output: Path, event: dict[str, Any], exception: Exception | None = None
+    ) -> None:
         if event["event"] in ("error", "retry", "retry_exhausted", "assets_rollback"):
             try:
-                write_log_event(output, event)
+                write_log_event(output, event, exception)
             except OSError as error:
                 self.messages.put({"event": "error", "reason": f"Could not save log: {error}"})
         self.messages.put(event)
@@ -1361,6 +1367,11 @@ class GameToolWindow:
             self.campaign_runtime_cache.get()
             self.messages.put({"event": "campaign_runtime_ready"})
         except Exception as error:  # noqa: BLE001 - report background preload failures
+            write_log_event(
+                data_root() / "campaign/output",
+                {"event": "campaign_runtime_error", "reason": str(error)},
+                error,
+            )
             self.messages.put({"event": "campaign_runtime_error", "reason": str(error)})
 
     def _tick_cozy_schedule(self, now: datetime | None = None) -> None:
@@ -1431,7 +1442,11 @@ class GameToolWindow:
             try:
                 self.updates.download_release(kind, data_root())
             except Exception as error:  # noqa: BLE001 - report background update failures to GUI
-                self.messages.put({"event": "update_error", "message": str(error)})
+                self.messages.put({
+                    "event": "update_error",
+                    "message": str(error),
+                    "traceback": traceback.format_exc(),
+                })
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -1451,13 +1466,14 @@ class GameToolWindow:
                     f"GameTool v{__version__} · Dữ liệu v{self.assets_installer.current_version()}"
                 )
             elif kind == "app":
-                manifest = self.updates.manifest
-                assert manifest is not None
-                WindowsExeInstaller().apply(path, self.update_state, manifest.app.latest_version)
+                WindowsInstaller().apply(path)
                 self._restarting = True
                 self.root.destroy()
                 return
         except Exception as error:  # noqa: BLE001 - keep current installation on update failure
+            write_log_event(
+                data_root() / "output", {"event": "update_error", "reason": str(error)}, error
+            )
             self.append_log("Cập nhật lỗi", str(error))
             messagebox.showerror("Cập nhật lỗi", str(error), parent=self.root)
 
@@ -1589,7 +1605,9 @@ class GameToolWindow:
                 emit,
             )
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
-            emit({"event": "error", "reason": str(error)})
+            self._emit_worker_event(
+                output, {"event": "error", "reason": str(error), "traceback": traceback.format_exc()}, error
+            )
         finally:
             self.messages.put({"event": "worker_done"})
 
@@ -1629,7 +1647,9 @@ class GameToolWindow:
                 density,
             )
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
-            emit({"event": "error", "reason": str(error)})
+            self._emit_worker_event(
+                output, {"event": "error", "reason": str(error), "traceback": traceback.format_exc()}, error
+            )
         finally:
             self.messages.put({"event": "worker_done"})
 
@@ -1653,11 +1673,8 @@ class GameToolWindow:
             controller: InputController
             if fast_capture:
                 viewport = locate_viewport()
-                fallback = AdbFrameSource(adb)
-                source = WgcSource(viewport, locator=locate_viewport, fallback=fallback)
-                controller = WindowOrAdbInput(
-                    source, PostMessageInput(viewport, delay_s=0.01), AdbInput(adb, fallback)
-                )
+                source = WgcSource(viewport, locator=locate_viewport)
+                controller = PostMessageInput(viewport, delay_s=0.01)
             else:
                 source = AdbFrameSource(adb)
                 controller = AdbInput(adb, source)
@@ -1698,7 +1715,9 @@ class GameToolWindow:
                 emit,
             )
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
-            emit({"event": "error", "reason": str(error)})
+            self._emit_worker_event(
+                output, {"event": "error", "reason": str(error), "traceback": traceback.format_exc()}, error
+            )
         finally:
             self.messages.put({"event": "worker_done"})
 
@@ -1715,10 +1734,10 @@ class GameToolWindow:
         retrying = False
         frame_log: CampaignFrameLog | None = None
 
-        def emit(event: dict[str, Any]) -> None:
+        def emit(event: dict[str, Any], exception: Exception | None = None) -> None:
             if event["event"].startswith("campaign_"):
-                write_log_event(output, event)
-            self._emit_worker_event(output, event)
+                write_log_event(output, event, exception)
+            self._emit_worker_event(output, event, exception)
 
         try:
             adb_path, serial, title = device or discover_ldplayer()
@@ -2317,6 +2336,7 @@ class GameToolWindow:
                 emit({
                     "event": "campaign_worker_retry",
                     "reason": str(error),
+                    "traceback": traceback.format_exc(),
                     **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
                     **({"frame_log": str(saved_frame_log)} if saved_frame_log is not None else {}),
                     **(
@@ -2324,7 +2344,7 @@ class GameToolWindow:
                         if isinstance(error, DirectDeploymentError)
                         else {}
                     ),
-                })
+                }, error)
                 retrying = True
                 self.run_campaign_worker(device=device, output=output, retry_after_error=False)
             else:
@@ -2332,6 +2352,7 @@ class GameToolWindow:
                     {
                         "event": "error",
                         "reason": str(error),
+                        "traceback": traceback.format_exc(),
                         **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
                         **({"frame_log": str(saved_frame_log)} if saved_frame_log is not None else {}),
                         **(
@@ -2339,7 +2360,8 @@ class GameToolWindow:
                             if isinstance(error, DirectDeploymentError)
                             else {}
                         ),
-                    }
+                    },
+                    error,
                 )
         finally:
             if not retrying:
@@ -2772,6 +2794,14 @@ class GameToolWindow:
                             "GameTool tạm dừng", event["message"], parent=self.root
                         )
                     case "update_error":
+                        write_log_event(
+                            data_root() / "output",
+                            {
+                                "event": "update_error",
+                                "reason": event["message"],
+                                **({"traceback": event["traceback"]} if "traceback" in event else {}),
+                            },
+                        )
                         self.update_button.configure(state="normal", text="Thử lại")
                         self.cancel_update_button.configure(state="disabled")
                         self.append_log("Cập nhật lỗi", event["message"])
@@ -2789,7 +2819,8 @@ class GameToolWindow:
             pass
         self._apply_update()
         if not getattr(self, "_restarting", False):
-            self._tick_cozy_schedule()
+            # Tạm dừng lịch CozyFarm khi module bị ẩn.
+            # self._tick_cozy_schedule()
             self.root.after(100, self.poll)
 
     def close(self) -> None:
@@ -2803,9 +2834,6 @@ class GameToolWindow:
 def main() -> None:
     (data_root() / "logs").mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=data_root() / "logs" / "update.log", level=logging.INFO)
-    state = JsonStateStore(data_root() / "state.json")
-    if getattr(sys, "frozen", False):
-        post_update_guard(state)
     root = tk.Tk()
     if sys.platform == "win32":
         cast(Any, root).iconbitmap(default=str(resource_root() / "assets" / "logo.ico"))
@@ -2813,7 +2841,6 @@ def main() -> None:
     if root.tk.call("tk", "windowingsystem") == "win32" and "vista" in style.theme_names():
         style.theme_use("vista")
     GameToolWindow(root)
-    root.after(500, lambda: confirm_update(state) if root.winfo_exists() else None)
     root.mainloop()
 
 

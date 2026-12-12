@@ -46,10 +46,10 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release=$expected" >> "$GITHUB_OUTPUT"
 
-      - name: Download built executable from GitHub Release
+      - name: Download built installer from GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download '${{ steps.release.outputs.release }}' --pattern GameTool.exe --dir dist
+        run: gh release download '${{ steps.release.outputs.release }}' --pattern GameToolUpdate.exe --dir dist
 
       - name: Install Firebase CLI
         run: npm install --global firebase-tools
@@ -88,7 +88,7 @@ jobs:
             --version '${{ steps.release.outputs.version }}' \
             --assets-version "$sequence" \
             --sequence "$sequence" \
-            --min-supported "${MIN_SUPPORTED_VERSION:-2.0.0}" \
+            --min-supported "${MIN_SUPPORTED_VERSION:-1.0.0}" \
             --deploy
 
       - name: Verify published manifest

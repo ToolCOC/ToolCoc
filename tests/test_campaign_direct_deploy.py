@@ -343,6 +343,30 @@ def test_stage_48_75_accepts_target_visual_change_when_badge_points_next_door():
     assert not _target_only_visual_change(before, after, (3, 2), (3, 1))
 
 
+def test_stage_50_11_ignores_animation_in_already_deployed_slots(monkeypatch):
+    from gametool import campaign_direct_deploy
+
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+    changed_cells = [
+        {"row": 1, "column": 1, "difference": 52.5},
+        {"row": 2, "column": 1, "difference": 51.7},
+        {"row": 4, "column": 3, "difference": 46.9},
+        {"row": 4, "column": 4, "difference": 26.3},
+    ]
+    monkeypatch.setattr(campaign_direct_deploy, "_cell_changes", lambda *_: changed_cells)
+    occupied = frozenset({(1, 1), (4, 3), (4, 4)})
+
+    assert campaign_direct_deploy._target_only_visual_change(
+        image, image, (2, 1), (4, 3), occupied
+    )
+    assert not campaign_direct_deploy._target_only_visual_change(
+        image, image, (2, 1), (4, 3)
+    )
+    assert not campaign_direct_deploy._target_only_visual_change(
+        image, image, (2, 2), (4, 3), occupied
+    )
+
+
 @pytest.mark.parametrize(
     "fixture",
     ("campaign_roster_zenscarab_984.jpg", "campaign_roster_zenscarab_966.jpg"),
@@ -360,6 +384,21 @@ def test_stage_43_60_recognizes_zenscarab_in_rock_roster(fixture):
 
     assert card is not None
     assert (card.name, card.tier) == ("Zenscarab", 3)
+
+
+def test_stage_48_1_recognizes_pandarrior_in_windows_roster():
+    from gametool.campaign_deploy import _identify_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_48-1_pandarrior_roster.png"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    card = _identify_roster_card(image, Point(60, 60), board, "grass")
+
+    assert card is not None
+    assert (card.name, card.tier) == ("Pandarrior", 3)
 
 
 def test_stage_43_60_finds_sealoon_after_roster_shifts_on_failed_drag():

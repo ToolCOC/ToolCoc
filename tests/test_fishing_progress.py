@@ -73,6 +73,14 @@ def test_fishing_bait_reader_ignores_cast_decoration_around_210():
     assert reader.multiplier(image, Rect(0, 0, 156, 156)) == 1
 
 
+def test_fishing_bait_reader_reads_three_digit_multiplier():
+    badge = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_multiplier_100.png"))
+    assert badge is not None
+    image = cv2.copyMakeBorder(badge, 17, 0, 153, 0, cv2.BORDER_CONSTANT)
+
+    assert FishingBaitReader().multiplier(image, Rect(0, 0, 156, 156)) == 100
+
+
 def test_fishing_budget_switches_multiplier_before_cast_and_stops_at_or_below_limit():
     root = Path(__file__).resolve().parents[1]
     home = cv2.imread(str(root / "tests/fixtures/fishing_avd_home.png"))

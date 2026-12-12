@@ -30,7 +30,7 @@ def signed_manifest(key: Ed25519PrivateKey, **changes: object) -> bytes:
         "app": {
             "latest_version": "2.1.0",
             "min_supported_version": "2.0.0",
-            "url": "https://example.com/GameTool.exe",
+            "url": "https://example.com/GameToolUpdate.exe",
             "sha256": "a" * 64,
             "size": 10,
             "notes": [],
@@ -78,6 +78,25 @@ def test_manifest_signature_sequence_and_version() -> None:
         )
 
 
+def test_manifest_rejects_old_standalone_executable() -> None:
+    key = Ed25519PrivateKey.generate()
+    old_app = {
+        "latest_version": "2.4.11",
+        "min_supported_version": "1.0.0",
+        "url": "https://example.com/GameTool.exe",
+        "sha256": "a" * 64,
+        "size": 10,
+        "notes": [],
+    }
+    with pytest.raises(ManifestError, match="GameToolUpdate.exe"):
+        parse_manifest(
+            signed_manifest(key, app=old_app),
+            [key.public_key().public_bytes_raw()],
+            0,
+            "1.0.0",
+        )
+
+
 def test_state_and_hash(tmp_path: Path) -> None:
     store = JsonStateStore(tmp_path / "state.json")
     store.update(max_sequence=4)
@@ -87,6 +106,38 @@ def test_state_and_hash(tmp_path: Path) -> None:
     verify_file(artifact, hashlib.sha256(b"test").hexdigest(), 4)
     with pytest.raises(ManifestError):
         verify_file(artifact, "0" * 64, 4)
+
+
+def test_app_download_uses_update_installer_and_rejects_bad_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    app = {
+        "latest_version": "2.1.0",
+        "min_supported_version": "2.0.0",
+        "url": "https://example.com/GameToolUpdate.exe",
+        "sha256": hashlib.sha256(b"good").hexdigest(),
+        "size": 4,
+        "notes": [],
+    }
+    service = UpdateService(
+        lambda: signed_manifest(key, app=app),
+        [key.public_key().public_bytes_raw()],
+        JsonStateStore(tmp_path / "state.json"),
+        "2.0.0",
+        lambda _event: None,
+    )
+    service.check()
+
+    def bad_download(_url: str, destination: Path, *_args: object) -> Path:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"evil")
+        return destination
+
+    monkeypatch.setattr("gametool.updater.service.download", bad_download)
+    with pytest.raises(ManifestError, match="SHA256"):
+        service.download_release("app", tmp_path)
+    assert not (tmp_path / "updates" / "GameToolUpdate.exe").exists()
 
 
 def test_assets_reject_zip_slip_and_keep_current(tmp_path: Path) -> None:
@@ -142,24 +193,6 @@ def test_service_reports_available_and_rejects_duplicate_check(tmp_path: Path) -
     service.check(manual=True)
     assert events[-1]["event"] == "update_available"
     assert service.manifest is not None
-
-
-def test_failed_version_is_not_offered_automatically(tmp_path: Path) -> None:
-    key = Ed25519PrivateKey.generate()
-    events: list[dict] = []
-    store = JsonStateStore(tmp_path / "state.json")
-    store.update(failed_versions=["2.1.0"])
-    service = UpdateService(
-        lambda: signed_manifest(key),
-        [key.public_key().public_bytes_raw()],
-        store,
-        "2.0.0",
-        events.append,
-    )
-    service.check()
-    assert not any(event["event"] == "update_available" for event in events)
-    service.check(manual=True)
-    assert events[-1]["event"] == "update_available"
 
 
 def test_service_retries_transient_manifest_failure(

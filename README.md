@@ -105,7 +105,7 @@ Có thể dùng `uv run gametool diagnose --config config/cozy_farm.yaml --image
 Mở màn triển khai đội hình Chiến dịch trên LDPlayer như ảnh mẫu, chọn tab **Chiến dịch**
 và bấm **Start**. Tool kiểm tra độ phân giải 1080×1920, 480 DPI, rồi đối
 chiếu thanh **Đã triển khai** cùng hai nút **Triển Khai Nhanh** và **Tự Động Chiến Đấu**.
-Kết quả hiển thị trong tab và log riêng tại `%LOCALAPPDATA%\GameTool\campaign\output`.
+Kết quả hiển thị trong tab và log riêng tại `%APPDATA%\GameTool\campaign\output`.
 Tool đọc mã màn bằng ảnh mẫu và nhận diện chữ số, rồi lấy đội hình tham khảo 5 × 5 từ
 [Critter Formations](https://critterformations.com/chapter/35/).
 Ảnh Tatari của đội hình đề xuất hiện trên ma trận 5 × 5; đưa chuột lên ô để xem tên đầy đủ.
@@ -216,13 +216,13 @@ Nếu thanh progress biến mất mà chưa về trang chủ, tool chờ thêm 1
 Tab Câu Cá có **Số lượt** (mặc định 1), **Chạy vô hạn** và **Nghỉ giữa lượt (ms)**.
 Khoảng nghỉ mặc định của GUI là 150 ms. Nhập 0 để bỏ bước chờ và bắt đầu lượt tiếp theo
 ngay khi trang chủ sẵn sàng. Start áp dụng và lưu cấu hình riêng tại
-`%LOCALAPPDATA%\GameTool\fishing\settings.json`; giá trị đã lưu trước đó vẫn được giữ.
+`%APPDATA%\GameTool\fishing\settings.json`; giá trị đã lưu trước đó vẫn được giữ.
 Tab luôn hiển thị số lượt câu **Thành công** và **Thất bại** trong phiên mở app.
 Màn kết quả hoặc phần thưởng được tính một lần thành công; lượt kết thúc không có hai
 màn đó được tính thất bại. Lỗi kỹ thuật và tạm dừng không tăng bộ đếm thất bại.
 Vùng biểu tượng cần câu ở giữa nút xanh được bỏ khỏi mẫu nhận diện vì cần câu thay đổi theo bậc.
 **Stop** hủy phiên khi tool còn đang chờ. Sự kiện và ảnh tạm dừng
-được lưu trong `%LOCALAPPDATA%\GameTool\fishing\output`.
+được lưu trong `%APPDATA%\GameTool\fishing\output`.
 
 Flow và mẫu ảnh nằm ở `config/fishing.yaml` và `assets/fishing/`. Mẫu được lấy từ ảnh
 tham chiếu 576×1280; cần kiểm tra thực tế trên LDPlayer 1080×1920 trước khi dùng với
@@ -266,7 +266,7 @@ lý do WGC chuyển sang ADB, thời gian lấy frame và việc frame sau click
 Khi phiên tạm dừng hoặc lỗi, `errors.jsonl` trỏ đến `traces/trace_*/trace.json` và tối đa
 8 ảnh gần nhất. Trace ghi điểm khớp, ngưỡng và lý do từng detector không nhận diện được;
 riêng Câu Cá còn có trạng thái thanh tiến độ, nút kết quả và bộ dự đoán thời điểm click.
-Tab desktop dùng `%LOCALAPPDATA%\GameTool\fishing\output`; lệnh test dùng
+Tab desktop dùng `%APPDATA%\GameTool\fishing\output`; lệnh test dùng
 `output/fishing_e2e/` trên Mac hoặc `output/fishing_ldplayer_e2e/` trên Windows.
 
 Có thể chép nguyên thư mục trace từ Windows sang Mac rồi chạy lại phần nhận diện trên
@@ -299,7 +299,7 @@ Lệnh này phát lại **nhận diện trên từng ảnh** để so điểm v�
   từ crop bằng Otsu. Có thể thêm matcher, policy hoặc action bằng class mới rồi đăng ký trong
   `config.py` / `engine.py`; popup mới chỉ cần thêm `interrupts` trong YAML.
 
-## GameTool.exe cho LDPlayer trên Windows
+## GameTool cho LDPlayer trên Windows
 
 Trên máy build Windows có Bun, uv và Android platform-tools:
 
@@ -311,7 +311,8 @@ bun run typecheck
 bun run package:win
 ```
 
-Lệnh tạo một file `dist/GameTool.exe`. Chép file này cho người dùng; họ chỉ cần mở một
+Lệnh tạo thư mục `dist/GameTool/` bằng PyInstaller `onedir`. Chạy `bun run package:setup`
+để tạo `dist/GameToolSetup.exe`; gửi installer này cho người dùng. Họ chỉ cần mở một
 instance LDPlayer và bấm **Start**. App tự tìm cửa sổ LDPlayer, xác định ADB serial của
 instance đó và kiểm tra framebuffer đúng **1080×1920**, mật độ hiển thị **480 DPI** trước cú click đầu tiên. Nếu không
 tìm được instance, có nhiều instance cùng chạy, ADB chưa bật, hoặc độ phân giải sai, app
@@ -323,14 +324,24 @@ phân giải và DPI của instance rồi khởi động lại giả lập trư�
 **Nghỉ giữa lượt (ms)** mặc định 5000 ms; **Số lượt** mặc định 1. Tick **Chạy vô hạn** để
 lặp cho đến khi bấm Stop. Sau mỗi lượt, app đợi màn hình **Bắt Đầu Phiêu Lưu** xuất hiện
 rồi mới chạy tiếp. **Apply** hoặc **Start** áp dụng và lưu các giá trị tại
-`%LOCALAPPDATA%\GameTool\settings.json`. GameTool giữ khoảng cách click tối thiểu 1 giây
+`%APPDATA%\GameTool\settings.json`. GameTool giữ khoảng cách click tối thiểu 1 giây
 và các giới hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại
-`%LOCALAPPDATA%\GameTool\output`.
+`%APPDATA%\GameTool\output`.
 Mỗi module lưu sự kiện thường trong `events.jsonl`, còn lỗi, tạm dừng và các lần thử lại
-trong `errors.jsonl`. Thư mục GUI của bốn module lần lượt là `output`,
-`cozy_farm/output`, `fishing/output` và `campaign/output` dưới thư mục dữ liệu GameTool. Nút chung
+trong `errors.jsonl`. CozyFarm đang tạm ẩn khỏi GUI và lịch chạy tự động đã tắt. Thư mục GUI
+của các module đang hiển thị lần lượt là `output`, `fishing/output` và `campaign/output`
+dưới thư mục dữ liệu GameTool. Nút chung
 **Mở thư mục log** mở thư mục tương ứng với tab đang chọn. Các script terminal dùng
 thư mục `output/` trong source như chỉ định bởi lệnh chạy.
+
+Để tự gửi lỗi lên PostHog EU Cloud, điền `POSTHOG_PROJECT_TOKEN` vào `.env` ở thư mục
+dự án khi chạy từ source, hoặc `%APPDATA%\GameTool\.env` khi chạy bản Windows.
+`POSTHOG_HOST` mặc định là `https://eu.i.posthog.com`; biến môi trường hệ thống được ưu
+tiên hơn giá trị trong file. Khi token để trống, app chỉ ghi log local. Sự kiện lỗi trên
+PostHog chứa stack trace, phiên bản app, hệ điều hành, dữ liệu sự kiện và nội dung cuối
+của tối đa 8 file log text liên quan (48 KB mỗi file). Tên file, kích thước và trạng thái
+bị cắt bớt đi kèm để biết giới hạn chẩn đoán. PostHog Error Tracking không nhận file
+đính kèm trực tiếp; ảnh chụp và toàn bộ file gốc vẫn nằm ở thư mục log local.
 **Rút lui khi tỷ lệ** mặc định **Đỏ**: xanh/vàng đánh, đỏ rút. Chọn **Vàng** để rút ở
 vàng hoặc đỏ; chọn **Khô máu** để đánh ở cả ba màu. Màu không nhận diện được vẫn tạm dừng.
 Khi một session tạm dừng hoặc phát sinh lỗi trong lúc chạy, app chờ 3 giây rồi thử lại
@@ -338,7 +349,7 @@ từ màn hình hiện tại, tối đa 5 lần. Lỗi lúc chờ màn bắt đ�
 session chạy xong, bộ đếm retry về 0. Hết 5 lần mà vẫn lỗi, app dừng và giữ log cùng
 ảnh chụp để kiểm tra.
 Nút **Xóa log** xóa bảng log, cả hai file log và toàn bộ ảnh capture trong
-`%LOCALAPPDATA%\GameTool\output`. Nếu đang chạy, app dừng session trước rồi xóa;
+`%APPDATA%\GameTool\output`. Nếu đang chạy, app dừng session trước rồi xóa;
 cấu hình vẫn được giữ lại.
 
 PyInstaller phải chạy trên Windows để tạo và thử file `.exe`. `bun run build` trên macOS
@@ -350,17 +361,30 @@ Khi phát hành phiên bản mới, chỉ sửa `version` trong `package.json`. 
 file setup Windows và các script tạo tag/release đều đọc phiên bản từ đó.
 
 Repo có workflow [Build Windows Setup](.github/workflows/build-windows-setup.yml). Mỗi lần push
-lên `main`, GitHub Actions dùng Windows runner để chạy test, build `GameTool.exe`, biên dịch
-installer bằng Inno Setup và tạo Release kèm `GameToolSetup.exe`. Vào mục **Releases** của
+lên `main`, GitHub Actions dùng Windows runner để build `dist/GameTool/`, biên dịch
+hai installer bằng Inno Setup và tải `GameToolSetup.exe` cùng `GameToolUpdate.exe` lên
+workflow artifact. File setup dùng để cài mới; file update-only được phát hành qua R2.
+Pipeline tự tạo Release và triển khai manifest cập nhật khi push lên `main`.
+Vào mục **Releases** của
 GitHub repository, tải trực tiếp file setup và gửi cho người dùng cuối. Mỗi Release có tag
 gồm version và commit rút gọn, nên có thể xác định đúng source của file setup. Có thể chạy
 thủ công từ **Actions → Build Windows Setup → Run workflow** trên `main` khi cần. Người dùng
 cuối chỉ cần chạy file setup; không cần Bun, uv, Python hoặc source. Trong setup có ô
-**Create a desktop shortcut**, mặc định bỏ chọn. Biểu tượng của app, shortcut và setup
+**Create a desktop shortcut**, mặc định chọn. Biểu tượng của app, shortcut và setup
 được tạo từ `assets/logo.jpg`; chạy `bun run icon:build` nếu thay ảnh logo.
 
 Nếu bạn có máy build Windows, chạy `bun run package:setup` tại repo để tạo
-`dist/GameToolSetup.exe`. Script sẽ tự gọi `bun run package:win` trước. Máy build cần Bun,
+`dist/GameToolSetup.exe` và `dist/GameToolUpdate.exe`. Script sẽ tự gọi `bun run package:win` trước. Máy build cần Bun,
 uv, Android platform-tools và Inno Setup 6; đặt `ADB_PATH` và `ISCC_PATH` nếu công cụ ở
 đường dẫn khác mặc định. Máy Mac không chạy được `package:win` hoặc `package:setup` trực
 tiếp vì PyInstaller tạo binary theo hệ điều hành đang chạy.
+
+App kiểm tra `version.json` trong nền khi khởi động. Khi người dùng đồng ý cập nhật,
+app tải `GameToolUpdate.exe` từ R2 vào `%APPDATA%\GameTool\updates`, xác minh kích thước và SHA256
+theo manifest đã ký, chạy setup ở chế độ `/VERYSILENT`, thoát, rồi setup mở lại app sau
+khi cài xong. `GameToolUpdate.exe` từ chối chạy như bản cài mới: nó yêu cầu
+`/VERYSILENT /UPDATE=1` và bản GameTool đã được cài bằng Inno Setup. `GameToolSetup.exe`
+cài vào `%LOCALAPPDATA%\Programs\GameTool` không cần quyền admin,
+tạo shortcut Desktop và Start Menu, và đăng ký mục gỡ cài đặt. Config, log và dữ liệu
+cập nhật nằm trong `%APPDATA%\GameTool`. Bản onedir không hỗ trợ tương thích ngược
+với bản onefile.

@@ -15,6 +15,7 @@ from gametool.desktop import (
     StopRequested,
     check_resolution,
     clear_output,
+    data_root,
     is_ldplayer_process,
     load_settings,
     parse_adb_devices,
@@ -25,6 +26,15 @@ from gametool.desktop import (
     select_ldplayer_serial,
     wait_for_start,
 )
+
+
+def test_windows_data_root_uses_roaming_appdata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gametool.desktop.sys.platform", "win32")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    assert data_root() == tmp_path / "roaming" / "GameTool"
 
 
 def test_ldplayer_serial_uses_matching_instance_when_other_emulator_is_connected():

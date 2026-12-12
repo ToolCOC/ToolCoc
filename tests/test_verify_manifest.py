@@ -24,7 +24,7 @@ def signed_manifest(key: Ed25519PrivateKey, version: str) -> bytes:
         "app": {
             "latest_version": version,
             "min_supported_version": "2.0.0",
-            "url": "https://example.com/GameTool.exe",
+            "url": "https://example.com/GameToolUpdate.exe",
             "sha256": "a" * 64,
             "size": 10,
             "notes": [],

@@ -117,12 +117,15 @@ def parse_manifest(
             raise ManifestError("Invalid release notes")
         if type(switch["disabled"]) is not bool or not isinstance(switch["message"], str):
             raise ManifestError("Invalid kill switch")
+        app_url = _url(app_data["url"])
+        if urlsplit(app_url).path.rsplit("/", 1)[-1] != "GameToolUpdate.exe":
+            raise ManifestError("App update must be GameToolUpdate.exe")
         return Manifest(
             sequence,
             AppRelease(
                 str(latest),
                 str(minimum),
-                _url(app_data["url"]),
+                app_url,
                 _hash(app_data["sha256"]),
                 _integer(app_data["size"], 1),
                 tuple(notes),

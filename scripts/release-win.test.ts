@@ -6,11 +6,11 @@ test("release tag identifies the source version and exact commit", () => {
     .toBe("v2.0.0-01234567");
 });
 
-test("GitHub release contains both installer and updater executable", () => {
+test("GitHub release publishes setup and update-only installers", () => {
   expect(releaseCreateArgs("v2.0.0-01234567", "0123456789abcdef0123456789abcdef01234567"))
     .toEqual([
       "release", "create", "v2.0.0-01234567",
-      "dist/GameToolSetup.exe", "dist/GameTool.exe",
+      "dist/GameToolSetup.exe", "dist/GameToolUpdate.exe",
       "--target", "0123456789abcdef0123456789abcdef01234567",
       "--title", "GameTool v2.0.0 (01234567)",
       "--notes", "Windows installer for commit 0123456789abcdef0123456789abcdef01234567.",

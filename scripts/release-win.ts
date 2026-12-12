@@ -12,7 +12,7 @@ export function releaseTag(version: string, sha: string): string {
 export function releaseCreateArgs(tag: string, sha: string): string[] {
   const version = tag.slice(1, tag.lastIndexOf("-"));
   return [
-    "release", "create", tag, "dist/GameToolSetup.exe", "dist/GameTool.exe",
+    "release", "create", tag, "dist/GameToolSetup.exe", "dist/GameToolUpdate.exe",
     "--target", sha,
     "--title", `GameTool v${version} (${sha.slice(0, 8)})`,
     "--notes", `Windows installer for commit ${sha}.`,
@@ -25,7 +25,7 @@ if (import.meta.main) {
   if (!process.env.GH_TOKEN) throw new Error("GH_TOKEN is required to publish a release");
   const sha = process.env.GITHUB_SHA;
   if (!sha) throw new Error("GITHUB_SHA is required to publish a release");
-  for (const file of ["GameToolSetup.exe", "GameTool.exe"]) {
+  for (const file of ["GameToolSetup.exe", "GameToolUpdate.exe"]) {
     if (!existsSync(join(root, "dist", file))) {
       throw new Error(`${file} is missing; run bun run package:setup first`);
     }

@@ -175,6 +175,8 @@ def resource_root() -> Path:
 
 
 def data_root() -> Path:
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / "GameTool"
     base = os.environ.get("LOCALAPPDATA")
     return (Path(base) if base else Path.home() / ".local" / "share") / "GameTool"
 
@@ -184,7 +186,9 @@ def clear_output(output: Path) -> None:
         shutil.rmtree(output)
 
 
-def write_log_event(output: Path, event: dict[str, Any]) -> None:
+def write_log_event(
+    output: Path, event: dict[str, Any], exception: Exception | None = None
+) -> None:
     output.mkdir(parents=True, exist_ok=True)
     filename = (
         "errors.jsonl"
@@ -193,6 +197,19 @@ def write_log_event(output: Path, event: dict[str, Any]) -> None:
     )
     with (output / filename).open("a", encoding="utf-8") as log:
         log.write(json.dumps(event, ensure_ascii=False) + "\n")
+    kind = event["event"]
+    if kind in (
+        "error",
+        "pause",
+        "retry_exhausted",
+        "assets_rollback",
+        "campaign_worker_retry",
+        "update_error",
+        "campaign_runtime_error",
+    ) or kind.endswith("_timeout"):
+        from gametool.observability import report_failure
+
+        report_failure(output, event, data_root(), exception)
 
 
 def find_adb() -> Path:

@@ -197,7 +197,7 @@ class CampaignCardFeatureMatcher:
             if transform is None or inliers is None:
                 continue
             scale = float(np.hypot(transform[0, 0], transform[0, 1]))
-            if 0.6 <= scale <= 1.8:
+            if 0.6 <= scale <= 2.1:
                 geometric_ranked.append((int(inliers.sum()), tatari))
         geometric_ranked.sort(reverse=True, key=lambda item: item[0])
         if geometric_ranked and geometric_ranked[0][0] >= 7 and (

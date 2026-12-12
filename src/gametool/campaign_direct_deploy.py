@@ -191,10 +191,15 @@ def _target_only_visual_change(
     after: np.ndarray,
     target: tuple[int, int],
     observed: tuple[int, int] | None,
+    occupied_slots: frozenset[tuple[int, int]] = frozenset(),
 ) -> bool:
     if observed is None or campaign_board_grid(before) != campaign_board_grid(after):
         return False
-    changed = _cell_changes(before, after)
+    changed = [
+        cell
+        for cell in _cell_changes(before, after)
+        if (cell["row"], cell["column"]) not in occupied_slots
+    ]
     changed_slots = {(cell["row"], cell["column"]) for cell in changed}
     return (
         len(changed) <= 3
@@ -354,6 +359,7 @@ def deploy_formation_direct(
     current = cleared.frame
     count = 0
     deployed: list[str] = []
+    occupied_slots: set[tuple[int, int]] = set()
     substitutions: list[tuple[str, str]] = []
     drag_attempts: list[tuple[str, int, int, Point, Point, Frame, Frame]] = []
     deferred_slots: list[dict[str, object]] = []
@@ -542,7 +548,11 @@ def deploy_formation_direct(
                                     observed_count == count + 1
                                     and card_deployed
                                     and _target_only_visual_change(
-                                        before.image, current.image, target_slot, observed_slot
+                                        before.image,
+                                        current.image,
+                                        target_slot,
+                                        observed_slot,
+                                        frozenset(occupied_slots),
                                     )
                                 ):
                                     on_progress(f"Đã xác nhận {card.name} qua thay đổi tại ô đích")
@@ -592,6 +602,7 @@ def deploy_formation_direct(
                     )
                 count += 1
                 deployed.append(card.name)
+                occupied_slots.add((placement.row, placement.column))
                 if card_cache is not None and cached is None:
                     card_cache.remember_available(card_frame.image, point, card)
                 if (

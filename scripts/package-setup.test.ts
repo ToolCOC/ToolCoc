@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findIscc, innoArgs } from "./package-setup";
@@ -9,6 +9,12 @@ test("installer compiler uses the repository setup script", () => {
   expect(args[0]).toBe("C:\\Inno Setup 6\\ISCC.exe");
   expect(args[1]).toBe("-dAppVersion=9.8.7");
   expect(args[2]).toContain("game-tool.iss");
+});
+
+test("update compiler enables the update-only installer", () => {
+  expect(innoArgs("C:\\project", "ISCC.exe", "9.8.7", true)).toEqual([
+    "ISCC.exe", "-dAppVersion=9.8.7", "-dUpdateOnly=1", join("C:\\project", "scripts", "game-tool.iss"),
+  ]);
 });
 
 test("installer compiler can be supplied through ISCC_PATH", () => {
@@ -24,4 +30,17 @@ test("installer compiler can be supplied through ISCC_PATH", () => {
     else process.env.ISCC_PATH = previous;
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test("installer copies onedir tree and only auto-launches after updater install", () => {
+  const script = readFileSync(join(import.meta.dir, "game-tool.iss"), "utf8");
+  expect(script).toContain('Source: "..\\dist\\GameTool\\*"');
+  expect(script).toContain("recursesubdirs createallsubdirs");
+  expect(script).toContain("PrivilegesRequired=lowest");
+  expect(script).toContain("{localappdata}\\Programs\\GameTool");
+  expect(script).toContain('Check: IsUpdaterInstall');
+  expect(script).toContain('function InitializeSetup: Boolean;');
+  expect(script).toContain('GameTool.ArtifactAdventure_is1');
+  expect(script).toContain("WizardSilent and (ExpandConstant('{param:UPDATE|}') = '1')");
+  expect(script).toContain("and FileExists(AddBackslash(InstallLocation) + 'GameTool.exe')");
 });

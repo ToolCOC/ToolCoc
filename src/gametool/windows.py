@@ -14,6 +14,8 @@ import numpy as np
 from gametool.core import Frame, FrameSource, InputController, Point
 from gametool.vision import FrameNormalizer
 
+WGC_FRAME_STALL_TIMEOUT_S = 10.0
+
 
 @dataclass(frozen=True)
 class Viewport:
@@ -119,6 +121,10 @@ def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
 
 def _same_viewport(expected: Viewport, current: Viewport) -> bool:
     return current.hwnd == expected.hwnd and current.region == expected.region
+
+
+def _same_window_client(expected: Viewport, current: Viewport) -> bool:
+    return current.hwnd == expected.hwnd and current.w == expected.w and current.h == expected.h
 
 
 def _verify_viewport(expected: Viewport, locator: Callable[[], Viewport]) -> None:
@@ -303,6 +309,7 @@ class WgcSource:
         self.index = 0
         self.running = False
         self.last_viewport_check_at: float | None = None
+        self.last_frame_at = time.monotonic()
         self.condition = threading.Condition()
         self.pending: tuple[np.ndarray, float] | None = None
         self.frame_observer: Callable[[np.ndarray, float], None] | None = None
@@ -316,7 +323,7 @@ class WgcSource:
         self.window_valid = (
             self.locator is None
             or self.fallback is None
-            or _same_viewport(self.viewport, self.locator())
+            or _same_window_client(self.viewport, self.locator())
         )
         capture: Any | None = None
         if self.window_valid:
@@ -335,6 +342,7 @@ class WgcSource:
             self.last_backend = "wgc"
             self.last_capture_reason = None
             self.last_viewport_check_at = None
+            self.last_frame_at = time.monotonic()
         if capture is None:
             return
 
@@ -349,6 +357,7 @@ class WgcSource:
                 return
             with self.condition:
                 self.pending = image, captured_at
+                self.last_frame_at = captured_at
                 self.condition.notify_all()
             observer = self.frame_observer
             if observer is not None:
@@ -382,7 +391,7 @@ class WgcSource:
             self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
         ):
             current = self.locator()
-            if not _same_viewport(self.viewport, current):
+            if not _same_window_client(self.viewport, current):
                 if self.fallback is None:
                     _verify_viewport(self.viewport, lambda: current)
                 self.window_valid = False
@@ -402,6 +411,8 @@ class WgcSource:
             captured = self.pending
             self.pending = None
         if captured is None:
+            if self.fallback is None and time.monotonic() - self.last_frame_at >= WGC_FRAME_STALL_TIMEOUT_S:
+                raise RuntimeError("LDPlayer window capture stopped producing frames")
             return self._fallback_latest("wgc_timeout")
         image, timestamp = captured
         self.index += 1

@@ -9,8 +9,13 @@ AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\GameTool
 DefaultGroupName=GameTool
 PrivilegesRequired=lowest
+RestartApplications=no
 OutputDir=..\dist
+#ifdef UpdateOnly
+OutputBaseFilename=GameToolUpdate
+#else
 OutputBaseFilename=GameToolSetup
+#endif
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -19,10 +24,10 @@ UninstallDisplayIcon={app}\GameTool.exe
 SetupIconFile=..\assets\logo.ico
 
 [Files]
-Source: "..\dist\GameTool.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\GameTool\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Tasks]
-Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
+Name: desktopicon; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
 [Icons]
 Name: "{autoprograms}\GameTool"; Filename: "{app}\GameTool.exe"
@@ -30,3 +35,25 @@ Name: "{autodesktop}\GameTool"; Filename: "{app}\GameTool.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\GameTool.exe"; Description: "Mở GameTool"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\GameTool.exe"; Flags: nowait; Check: IsUpdaterInstall
+
+[Code]
+function InitializeSetup: Boolean;
+var
+  InstallLocation: String;
+begin
+  Result := True;
+#ifdef UpdateOnly
+  Result := WizardSilent and (ExpandConstant('{param:UPDATE|}') = '1')
+    and RegQueryStringValue(
+      HKCU,
+      'Software\Microsoft\Windows\CurrentVersion\Uninstall\GameTool.ArtifactAdventure_is1',
+      'InstallLocation', InstallLocation)
+    and FileExists(AddBackslash(InstallLocation) + 'GameTool.exe');
+#endif
+end;
+
+function IsUpdaterInstall: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:UPDATE|}') = '1');
+end;

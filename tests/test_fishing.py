@@ -6,14 +6,13 @@ from types import SimpleNamespace
 import cv2
 import pytest
 
-from gametool.adapters import AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.core import Frame
 from gametool.desktop import DesktopControl, load_settings, wait_for_start
 from gametool.engine import ClickGate, GatedInput, RealClock
 from gametool.gui import GameToolWindow
 from gametool.vision import FrameNormalizer
-from gametool.windows import Viewport, WindowOrAdbInput
+from gametool.windows import Viewport
 
 
 @pytest.mark.parametrize("changed_rod", [False, True])
@@ -77,7 +76,9 @@ def test_fishing_start_clicks_both_buttons_when_rod_changes(
     assert (tmp_path / "fishing/output/events.jsonl").exists()
 
 
-def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path, monkeypatch):
+def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
+    tmp_path: Path, monkeypatch
+):
     class FakeAdb:
         def __init__(self, path, serial):
             pass
@@ -86,7 +87,7 @@ def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path,
             return 480
 
     class FakeSource:
-        def __init__(self, viewport, locator, fallback):
+        def __init__(self, viewport, locator, fallback=None):
             self.viewport = viewport
             self.locator = locator
             self.fallback = fallback
@@ -126,12 +127,10 @@ def test_fishing_worker_uses_window_capture_and_input_on_windows(tmp_path: Path,
     window.run_fishing_worker()
 
     assert isinstance(observed["source"], FakeSource), list(window.messages.queue)
-    assert isinstance(observed["source"].fallback, AdbFrameSource)
-    assert isinstance(observed["input"], WindowOrAdbInput)
-    assert isinstance(observed["input"].window_input, FakeInput)
-    assert isinstance(observed["input"].adb_input, AdbInput)
+    assert observed["source"].fallback is None
+    assert isinstance(observed["input"], FakeInput)
     assert observed["source"].viewport == viewport
-    assert observed["input"].window_input.delay_s <= 0.02
+    assert observed["input"].delay_s <= 0.02
     assert observed["verify_resolution"] is False
 
 
@@ -281,7 +280,6 @@ def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
         window = GameToolWindow(root)
         assert [window.notebook.tab(tab, "text") for tab in window.notebook.tabs()] == [
             "Phiêu Lưu Cổ Vật",
-            "CozyFarm",
             "Câu Cá",
             "Chiến dịch",
         ]

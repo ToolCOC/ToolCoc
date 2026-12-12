@@ -76,11 +76,7 @@ class UpdateService:
             elif Version(self.version) < Version(manifest.app.min_supported_version):
                 self.emit({"event": "update_mandatory", "manifest": manifest})
             elif Version(self.version) < Version(manifest.app.latest_version):
-                failed = state.get("failed_versions", [])
-                if manual or (
-                    manifest.app.latest_version not in self.dismissed
-                    and manifest.app.latest_version not in failed
-                ):
+                if manual or manifest.app.latest_version not in self.dismissed:
                     self.emit({"event": "update_available", "manifest": manifest})
             elif manifest.assets.version > int(state.get("assets_version", 0)) and Version(
                 self.version
@@ -99,7 +95,7 @@ class UpdateService:
         if self.manifest is None:
             raise ManifestError("No verified manifest")
         release = self.manifest.app if kind == "app" else self.manifest.assets
-        name = "GameTool.exe" if kind == "app" else f"assets-{self.manifest.assets.version}.zip"
+        name = "GameToolUpdate.exe" if kind == "app" else f"assets-{self.manifest.assets.version}.zip"
         self.cancel.clear()
         self.emit({"event": "update_downloading", "kind": kind})
         path = root / "updates" / name

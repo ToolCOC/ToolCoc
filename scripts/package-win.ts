@@ -1,22 +1,12 @@
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 export function pyinstallerArgs(root: string, adb: string): string[] {
-  const binaries = ["adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"]
-    .map((file) => join(dirname(adb), file))
-    .filter((file) => existsSync(file));
+  if (!existsSync(adb)) throw new Error(`adb.exe not found: ${adb}`);
   return [
     "uv", "run", "--extra", "windows", "pyinstaller",
-    "--noconfirm", "--clean", "--onefile", "--windowed",
-    "--name", "GameTool", "--paths", "src", "--collect-all", "cv2",
-    "--collect-all", "windows_capture",
-    "--collect-data", "certifi",
-    "--copy-metadata", "gametool",
-    "--icon", join(root, "assets", "logo.ico"),
-    "--add-data", `${join(root, "assets")};assets`,
-    "--add-data", `${join(root, "config")};config`,
-    ...binaries.flatMap((file) => ["--add-binary", `${file};.`]),
-    "src/gametool/gui.py",
+    "--noconfirm", "--clean", "--distpath", join(root, "dist"),
+    join(root, "scripts", "GameTool.spec"),
   ];
 }
 
@@ -46,11 +36,12 @@ if (import.meta.main) {
   if (preflight.exitCode !== 0) throw new Error("Windows Python must provide tkinter, OpenCV and windows-capture");
   const result = Bun.spawnSync(pyinstallerArgs(root, adb), {
     cwd: root,
+    env: { ...process.env, ADB_PATH: adb },
     stdout: "inherit",
     stderr: "inherit",
   });
   if (result.exitCode !== 0) throw new Error(`PyInstaller exited with ${result.exitCode}`);
-  const output = join(root, "dist", "GameTool.exe");
+  const output = join(root, "dist", "GameTool", "GameTool.exe");
   if (!existsSync(output)) throw new Error(`PyInstaller did not create ${output}`);
   console.log(`Windows GUI ready: ${output}`);
 }

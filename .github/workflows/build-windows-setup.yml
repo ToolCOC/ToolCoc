@@ -38,7 +38,6 @@ jobs:
         run: bun run package:setup
 
       - name: Upload installer
-        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: GameToolSetup-Windows
@@ -46,12 +45,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-      - name: Upload app for R2 release
-        if: github.event_name == 'workflow_dispatch'
+      - name: Upload update package
         uses: actions/upload-artifact@v4
         with:
-          name: GameTool-Windows
-          path: dist/GameTool.exe
+          name: GameToolUpdate-Windows
+          path: dist/GameToolUpdate.exe
           if-no-files-found: error
           retention-days: 1
 

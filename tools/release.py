@@ -85,9 +85,9 @@ def main() -> None:
             raise SystemExit("Cannot publish an older app version")
     if not os.environ.get("R2_ACCESS_KEY_ID") or not os.environ.get("R2_SECRET_ACCESS_KEY"):
         raise SystemExit("Set R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY")
-    app_file = Path("dist/GameTool.exe")
+    app_file = Path("dist/GameToolUpdate.exe")
     if not app_file.is_file():
-        raise SystemExit("Build dist/GameTool.exe first on Windows")
+        raise SystemExit("Build dist/GameToolUpdate.exe first on Windows")
     output = Path("dist") / f"assets-{args.assets_version}.zip"
     package_assets(output)
     key = serialization.load_pem_private_key(
@@ -110,7 +110,7 @@ def main() -> None:
         aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
     )
     objects = {
-        f"releases/v{args.version}/GameTool.exe": app_file,
+        f"releases/v{args.version}/GameToolUpdate.exe": app_file,
         f"releases/v{args.version}/assets-{args.assets_version}.zip": output,
     }
     for name, path in objects.items():
@@ -149,7 +149,7 @@ def main() -> None:
         "app": {
             "latest_version": args.version,
             "min_supported_version": args.min_supported,
-            "url": f"{public}/releases/v{args.version}/GameTool.exe",
+            "url": f"{public}/releases/v{args.version}/GameToolUpdate.exe",
             "sha256": app_hash,
             "size": app_size,
             "notes": args.note,

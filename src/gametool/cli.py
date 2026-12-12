@@ -46,6 +46,7 @@ def _record_failure(
     reason: str,
     frame: Frame | None,
     trace: Path | None = None,
+    exception: Exception | None = None,
 ) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     event: dict[str, Any] = {"event": kind, "reason": reason}
@@ -58,7 +59,7 @@ def _record_failure(
         if not cv2.imwrite(str(image_path), frame.image):
             raise OSError(f"Could not save screenshot: {image_path}")
         event["frame"] = str(image_path)
-    write_log_event(output, event)
+    write_log_event(output, event, exception)
     return event
 
 
@@ -297,14 +298,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else SendInputInput(viewport)
             )
             if args.backend == "wgc":
-                if args.adb is None or args.serial is None:
-                    adb_path, serial, _ = discover_ldplayer()
-                    adb = AdbClient(args.adb or str(adb_path), args.serial or serial)
+                if flow.module == "fishing":
+                    source = WgcSource(viewport, locator=locator)
+                    controller = window_controller
                 else:
-                    adb = AdbClient(args.adb, args.serial)
-                fallback = AdbFrameSource(adb)
-                source = WgcSource(viewport, locator=locator, fallback=fallback)
-                controller = WindowOrAdbInput(source, window_controller, AdbInput(adb, fallback))
+                    if args.adb is None or args.serial is None:
+                        adb_path, serial, _ = discover_ldplayer()
+                        adb = AdbClient(args.adb or str(adb_path), args.serial or serial)
+                    else:
+                        adb = AdbClient(args.adb, args.serial)
+                    fallback = AdbFrameSource(adb)
+                    source = WgcSource(viewport, locator=locator, fallback=fallback)
+                    controller = WindowOrAdbInput(source, window_controller, AdbInput(adb, fallback))
             else:
                 source = DxcamSource(viewport, locator=locator)
                 controller = window_controller
@@ -407,7 +412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     trace_path = capture_monitor.trace.save(str(error), diagnostic_runner)
                 except OSError:
                     pass
-            _record_failure(args.output, "error", str(error), last_frame, trace_path)
+            _record_failure(args.output, "error", str(error), last_frame, trace_path, error)
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

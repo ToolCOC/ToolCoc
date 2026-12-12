@@ -170,7 +170,10 @@ def test_module_worker_error_is_saved_separately(
 
     output = tmp_path / directory
     errors = [json.loads(line) for line in (output / "errors.jsonl").read_text().splitlines()]
-    assert errors == [{"event": "error", "reason": "LDPlayer discovery failed"}]
+    assert len(errors) == 1
+    assert errors[0]["event"] == "error"
+    assert errors[0]["reason"] == "LDPlayer discovery failed"
+    assert "RuntimeError: LDPlayer discovery failed" in errors[0]["traceback"]
     assert not (output / "events.jsonl").exists()
 
 
@@ -1250,7 +1253,7 @@ def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monk
     try:
         window = GameToolWindow(root)
         for index, directory in enumerate(
-            ("output", "cozy_farm/output", "fishing/output", "campaign/output")
+            ("output", "fishing/output", "campaign/output")
         ):
             window.notebook.select(window.notebook.tabs()[index])
             window.open_logs_button.invoke()
@@ -1407,7 +1410,7 @@ def test_campaign_third_loss_shows_dialog(monkeypatch):
     assert dialogs == [("Chiến dịch đã dừng", "Ải 36-5 đã thua 3 lần. Tool đã dừng.")]
 
 
-def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):
+def test_gui_hides_cozy_farm_tab(tmp_path: Path, monkeypatch):
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
     try:
@@ -1425,47 +1428,31 @@ def test_gui_has_one_tab_per_module_and_cozy_log(tmp_path: Path, monkeypatch):
         assert window.update_button.winfo_width() > 1
         assert window.update_progress.winfo_height() > 1
         labels = [window.notebook.tab(tab, "text") for tab in window.notebook.tabs()]
-        assert labels == ["Phiêu Lưu Cổ Vật", "CozyFarm", "Câu Cá", "Chiến dịch"]
+        assert labels == ["Phiêu Lưu Cổ Vật", "Câu Cá", "Chiến dịch"]
         assert window.standard_label.cget("text") == "LDPlayer · 1080 × 1920 · 480 DPI"
-        assert window.cozy_start_button.cget("text") == "Start"
-        assert window.cozy_save_button.cget("text") == "Lưu cấu hình"
-        assert window.cozy_stop_button.instate(["disabled"])
         assert window.campaign_start_button.cget("text") == "Start"
         assert window.campaign_stop_button.instate(["disabled"])
         assert window.campaign_customize_button.cget("text") == "Tùy chỉnh"
         assert window.campaign_stage_var.get() == "Đội hình đề xuất: chưa đọc mã màn"
-        assert window.cozy_uid_text.get("1.0", "end").strip() == "33212285,30623618,12200354"
-        assert window.cozy_growth_var.get() == "220"
-        assert window.cozy_schedule_var.get() is False
-        assert window.cozy_times_var.get() == "00:00, 07:00"
         window.notebook.select(window.notebook.tabs()[1])
         root.update()
-        assert window.cozy_schedule_entry.winfo_ismapped()
-        assert window.cozy_schedule_entry.winfo_width() > 1
         assert window.update_button.winfo_ismapped()
-
-        window.active_module = "cozy_farm"
-        window.messages.put({"event": "session_end", "reason": "all_uids_processed"})
-        window.poll()
-
-        assert "Hoàn tất" in window.cozy_status_var.get()
-        assert len(window.cozy_log.get_children()) == 1
-        assert len(window.log.get_children()) == 0
-
-        window.messages.put({"event": "session_end", "reason": "returned_to_start"})
-        window.poll()
-        assert window.cozy_status_var.get().startswith("Chưa bấm Tìm kiếm")
-        assert (
-            "Đã quay về danh sách Hỗ Trợ"
-            not in window.cozy_log.item(window.cozy_log.get_children()[-1], "values")[-1]
-        )
 
         window.notebook.select(window.notebook.tabs()[0])
         assert window.apply() is True
         assert len(window.log.get_children()) == 1
-        assert len(window.cozy_log.get_children()) == 2
     finally:
         root.destroy()
+
+
+def test_gui_poll_does_not_run_cozy_farm_schedule():
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    window._apply_update = lambda: None
+    window._tick_cozy_schedule = lambda: pytest.fail("CozyFarm schedule ran")
+    window.root = SimpleNamespace(after=lambda *args: None)
+
+    window.poll()
 
 
 def test_campaign_images_and_log_are_visible_together(tmp_path: Path, monkeypatch):
@@ -1481,7 +1468,7 @@ def test_campaign_images_and_log_are_visible_together(tmp_path: Path, monkeypatc
     try:
         window = GameToolWindow(root)
         root.geometry("940x760")
-        window.notebook.select(window.notebook.tabs()[3])
+        window.notebook.select(window.notebook.tabs()[2])
         assets = Path(__file__).resolve().parents[1] / "assets"
         window._campaign_editor.load("35-35", resolve_campaign_positions("35-35", assets))
         window._render_campaign_board()
@@ -1644,10 +1631,9 @@ def test_cozy_worker_rejects_nonstandard_frame_before_creating_runner(tmp_path: 
     window.run_cozy_worker()
 
     events = list(window.messages.queue)
-    assert events[-2] == {
-        "event": "error",
-        "reason": "LDPlayer must be 1080x1920; actual framebuffer is 1080x2400",
-    }
+    assert events[-2]["event"] == "error"
+    assert events[-2]["reason"] == "LDPlayer must be 1080x1920; actual framebuffer is 1080x2400"
+    assert "ValueError" in events[-2]["traceback"]
 
 
 def test_cozy_worker_searches_on_real_standard_avd_frames(tmp_path: Path, monkeypatch):
