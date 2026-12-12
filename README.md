@@ -213,10 +213,11 @@ vùng vàng. Thanh progress có thể không xuất hiện trong một lượt. 
 tool bấm nút xanh **Nhận Ngay** trên màn Phần Thưởng nếu có; với màn kết quả không có
 nút đó, tool bấm vào vùng tối để đóng. Lượt kết thúc khi về trang chủ.
 Nếu thanh progress biến mất mà chưa về trang chủ, tool chờ thêm 10 giây trước khi kết thúc.
-Tab Câu Cá có **Số lượt** (mặc định 1), **Chạy vô hạn** và **Nghỉ giữa lượt (ms)**.
-Khoảng nghỉ mặc định của GUI là 150 ms. Nhập 0 để bỏ bước chờ và bắt đầu lượt tiếp theo
-ngay khi trang chủ sẵn sàng. Start áp dụng và lưu cấu hình riêng tại
-`%APPDATA%\GameTool\fishing\settings.json`; giá trị đã lưu trước đó vẫn được giữ.
+Tab Câu Cá có **Số lượt** (mặc định 1) và **Chạy vô hạn**. Lượt tiếp theo bắt đầu
+ngay khi trang chủ sẵn sàng, không có khoảng nghỉ cố định hay log nghỉ giữa lượt.
+Giới hạn nhịp bấm vẫn áp dụng xuyên suốt các lượt để game kịp nhận thao tác.
+Start áp dụng và lưu cấu hình riêng tại `%APPDATA%\GameTool\fishing\settings.json`;
+giá trị nghỉ giữa lượt đã lưu từ phiên bản cũ được bỏ qua.
 Tab luôn hiển thị số lượt câu **Thành công** và **Thất bại** trong phiên mở app.
 Màn kết quả hoặc phần thưởng được tính một lần thành công; lượt kết thúc không có hai
 màn đó được tính thất bại. Lỗi kỹ thuật và tạm dừng không tăng bộ đếm thất bại.
@@ -342,6 +343,35 @@ PostHog chứa stack trace, phiên bản app, hệ điều hành, dữ liệu s�
 của tối đa 8 file log text liên quan (48 KB mỗi file). Tên file, kích thước và trạng thái
 bị cắt bớt đi kèm để biết giới hạn chẩn đoán. PostHog Error Tracking không nhận file
 đính kèm trực tiếp; ảnh chụp và toàn bộ file gốc vẫn nằm ở thư mục log local.
+
+### Thống kê sử dụng ẩn danh
+
+Đặt `POSTHOG_USAGE_PROJECT_TOKEN` trong `.env` để bật thống kê. Tool gom dữ liệu
+trong bộ nhớ và chỉ xếp hàng gửi nền **một sự kiện `app_session` cho mỗi phiên mở**
+khi GUI đóng hoặc lệnh `gametool run` kết thúc. Không có heartbeat hay gửi liên tục.
+Sự kiện chứa thời điểm bắt đầu/kết thúc, số giây hoạt động, các module đã dùng,
+số lần khởi chạy mỗi module và phiên bản app; không chứa UID game, ảnh hay log.
+Phiên bị tắt cưỡng bức có thể không kịp gửi. Một UUID lưu trong `%APPDATA%\GameTool\install_id`
+giúp đếm số bản cài hoạt động theo ngày/tuần. Đây không phải số người chính xác nếu
+một người dùng nhiều máy hoặc nhiều người dùng chung một máy. Xóa file này sẽ tạo
+mã mới. Đặt `POSTHOG_USAGE_ENABLED=false` trong `.env` của thư mục dữ liệu để tắt
+thống kê sử dụng trên máy đó.
+
+Để bản Windows phát hành tự gửi thống kê, đặt GitHub repository variable
+`POSTHOG_USAGE_PROJECT_TOKEN` trước khi chạy workflow **Build Windows Setup**.
+Có thể đặt thêm `POSTHOG_USAGE_HOST`; mặc định là PostHog EU Cloud. Token thống kê
+được đóng gói trong app, vì vậy chỉ dùng **project token** (không dùng personal API
+key). Cấu hình này không bật gửi log lỗi; `POSTHOG_PROJECT_TOKEN` vẫn dành riêng cho
+phần chẩn đoán lỗi ở trên. PostHog nhận IP của kết nối để suy ra vị trí gần đúng;
+trong Project Settings nên bật **Discard client IP data** nếu chỉ cần thống kê theo
+quốc gia. GeoIP không phải vị trí GPS và có thể sai khi người dùng dùng VPN.
+
+Trong PostHog, dùng Trends với `app_session` và phép đếm **Unique users** để xem số
+bản cài hoạt động; đếm tổng sự kiện để xem tần suất mở tool, breakdown theo `Country`
+để xem phân bố quốc gia. `modules_used` là mảng tên module và `module_start_counts`
+chứa số lần khởi chạy từng module trong phiên; có thể dùng SQL breakdown với
+`arrayJoin` để xem số phiên dùng mỗi module.
+
 **Rút lui khi tỷ lệ** mặc định **Đỏ**: xanh/vàng đánh, đỏ rút. Chọn **Vàng** để rút ở
 vàng hoặc đỏ; chọn **Khô máu** để đánh ở cả ba màu. Màu không nhận diện được vẫn tạm dừng.
 Khi một session tạm dừng hoặc phát sinh lỗi trong lúc chạy, app chờ 3 giây rồi thử lại

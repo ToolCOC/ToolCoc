@@ -26,6 +26,7 @@ from gametool.desktop import (
     write_log_event,
 )
 from gametool.engine import ClickGate, GatedInput, RealClock
+from gametool.observability import start_usage_session, track_module_started
 from gametool.updater.startup import run_startup_gate
 from gametool.vision import FrameNormalizer
 from gametool.window_binding import PinnedViewport
@@ -215,6 +216,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"Không thể xác minh phiên bản hoặc cập nhật GameTool: {error}", file=sys.stderr)
             return 1
     args = _parser().parse_args(argv)
+    if args.command == "run":
+        start_usage_session(data_root(), "cli")
     last_frame: Frame | None = None
     capture_monitor: CaptureMonitor | None = None
     diagnostic_runner: Any | None = None
@@ -309,7 +312,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.backend == "wgc":
                 if args.input == "postmessage":
                     locator = PinnedViewport(viewport)
-                if flow.module == "fishing":
+                if args.command == "capture" and flow.module == "fishing":
                     source = WgcSource(viewport, locator=locator)
                     controller = window_controller
                 else:
@@ -326,6 +329,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 controller = window_controller
         source.start()
         try:
+            if args.command == "run":
+                track_module_started(flow.module)
             if args.command == "capture":
                 captured = source.latest()
                 deadline = time.monotonic() + 5

@@ -338,13 +338,18 @@ class WgcSource:
         )
         capture: Any | None = None
         if self.window_valid:
-            from windows_capture import WindowsCapture  # type: ignore[import-not-found]
+            try:
+                from windows_capture import WindowsCapture  # type: ignore[import-not-found]
 
-            geometry = _window_capture_geometry(self.viewport)
-            capture = WindowsCapture(
-                window_hwnd=geometry.hwnd,
-                cursor_capture=False,
-            )
+                geometry = _window_capture_geometry(self.viewport)
+                capture = WindowsCapture(
+                    window_hwnd=geometry.hwnd,
+                    cursor_capture=False,
+                )
+            except Exception:
+                if self.fallback is None:
+                    raise
+                self.window_valid = False
         with self.condition:
             self.pending = None
             self.error = None
@@ -352,7 +357,7 @@ class WgcSource:
             self.running = True
             self.last_backend = "wgc"
             self.last_capture_reason = None
-            self.last_viewport_check_at = None
+            self.last_viewport_check_at = time.monotonic() if not self.window_valid else None
             self.last_frame_at = time.monotonic()
         if capture is None:
             return
@@ -388,15 +393,28 @@ class WgcSource:
             self.capture = capture
             self.capture_control = capture.start_free_threaded()
         except Exception:
-            self.running = False
             self.capture = None
-            raise
+            if self.fallback is None:
+                self.running = False
+                raise
+            self.window_valid = False
+            self.last_viewport_check_at = time.monotonic()
 
     def latest(self) -> Frame | None:
         if not self.running:
             return None
         if not self.window_valid:
-            return self._fallback_latest("window_mismatch")
+            now = time.monotonic()
+            if self.locator is not None and (
+                self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
+            ):
+                self.last_viewport_check_at = now
+                if _same_window_client(self.viewport, self.locator()):
+                    self.stop()
+                    self.start()
+                    self.last_viewport_check_at = now
+            if not self.window_valid:
+                return self._fallback_latest("window_mismatch")
         now = time.monotonic()
         if self.locator is not None and (
             self.last_viewport_check_at is None or now - self.last_viewport_check_at >= 0.5
@@ -416,7 +434,7 @@ class WgcSource:
                     break
                 self.condition.wait(remaining)
             if self.error is not None:
-                if self.fallback is None or not isinstance(self.error, WindowGeometryError):
+                if self.fallback is None:
                     raise RuntimeError(str(self.error)) from self.error
                 self.window_valid = False
             if self.closed and self.fallback is None:

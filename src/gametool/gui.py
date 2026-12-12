@@ -74,6 +74,7 @@ from gametool.desktop import (
 from gametool.engine import ClickGate, GatedInput, RealClock, Runner
 from gametool.fishing import FishingBaitBudget, FishingBaitReader, FishingRunner
 from gametool.house import make_house_arrival_detector
+from gametool.observability import finish_usage_session, start_usage_session, track_module_started
 from gametool.tatari_assets import TatariCatalog, TatariReference
 from gametool.updater import AssetsInstaller, JsonStateStore
 from gametool.updater.http import fetch_manifest
@@ -310,11 +311,11 @@ class GameToolWindow:
         self._campaign_images: dict[Path, tk.PhotoImage] = {}
         self._campaign_catalog: TatariCatalog | None = None
         fishing_settings = load_settings(
-            data_root() / "fishing/settings.json", default_interval_ms=150
+            data_root() / "fishing/settings.json", default_interval_ms=0
         )
         self.fishing_control = DesktopControl(
             fishing_settings.click_timeout_ms,
-            session_interval_ms=fishing_settings.session_interval_ms,
+            session_interval_ms=0,
             run_count=fishing_settings.run_count,
             run_forever=fishing_settings.run_forever,
             bait_stop_at=fishing_settings.bait_stop_at,
@@ -534,15 +535,6 @@ class GameToolWindow:
             command=self._toggle_fishing_run_count,
         ).pack(side="left")
         self._toggle_fishing_run_count()
-        fishing_interval_row = ttk.Frame(fishing_tab)
-        fishing_interval_row.pack(fill="x", pady=(8, 0))
-        ttk.Label(fishing_interval_row, text="Nghỉ giữa lượt (ms, 0 = không chờ):").pack(
-            side="left", padx=(0, 6)
-        )
-        self.fishing_interval_var = tk.StringVar(value=str(fishing_settings.session_interval_ms))
-        ttk.Entry(fishing_interval_row, textvariable=self.fishing_interval_var, width=10).pack(
-            side="left"
-        )
         fishing_bait_row = ttk.Frame(fishing_tab)
         fishing_bait_row.pack(fill="x", pady=(8, 0))
         ttk.Label(fishing_bait_row, text="Dừng khi còn").pack(side="left", padx=(0, 6))
@@ -946,6 +938,9 @@ class GameToolWindow:
     def _start_checked_worker(
         self, target: Callable[[], None], name: str, stop_event: threading.Event
     ) -> None:
+        module = getattr(self, "active_module", None)
+        scheduled = module == "cozy_farm" and getattr(self, "_cozy_scheduled", False)
+
         def run() -> None:
             try:
                 adb_path, serial, _title = discover_ldplayer()
@@ -960,6 +955,8 @@ class GameToolWindow:
                 self.messages.put({"event": "stopped"})
                 self.messages.put({"event": "worker_done"})
                 return
+            if module is not None:
+                track_module_started(module, scheduled=scheduled)
             target()
 
         self.worker = threading.Thread(target=run, name=name, daemon=True)
@@ -1057,6 +1054,7 @@ class GameToolWindow:
                 )
                 return
         self.active_module = "cozy_farm"
+        self._cozy_scheduled = scheduled
         self.cozy_control.stop_event.clear()
         self._set_start_buttons("disabled")
         self.cozy_stop_button.configure(state="normal")
@@ -1077,7 +1075,7 @@ class GameToolWindow:
         try:
             settings = self.fishing_control.apply_options(
                 str(self.fishing_control.timeout_ms),
-                self.fishing_interval_var.get(),
+                "0",
                 self.fishing_run_count_var.get(),
                 self.fishing_forever_var.get(),
                 bait_stop_at=self.fishing_bait_limit_var.get(),
@@ -1680,8 +1678,12 @@ class GameToolWindow:
 
     def run_fishing_worker(self) -> None:
         output = data_root() / "fishing/output"
+        home_confirmed = False
 
         def emit(event: dict[str, Any]) -> None:
+            nonlocal home_confirmed
+            if event["event"] == "session_end":
+                home_confirmed = event.get("reason") == "returned_to_home"
             self._emit_worker_event(output, event)
 
         try:
@@ -1701,14 +1703,19 @@ class GameToolWindow:
                 if len(windows) != 1:
                     raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
                 viewport = locate_viewport(root_hwnd=windows[0].hwnd)
-                source = WgcSource(viewport, locator=PinnedViewport(viewport))
-                controller = PostMessageInput(viewport, delay_s=0.01)
+                fallback = AdbFrameSource(adb)
+                source = WgcSource(viewport, locator=PinnedViewport(viewport), fallback=fallback)
+                controller = WindowOrAdbInput(
+                    source, PostMessageInput(viewport, delay_s=0.01), AdbInput(adb, fallback)
+                )
             else:
                 source = AdbFrameSource(adb)
                 controller = AdbInput(adb, source)
             base = resource_root()
+            click_gate: ClickGate | None = None
 
             def make_runner() -> Runner:
+                nonlocal click_gate
                 runner = self._compile_runner(
                     base / "config/fishing.yaml",
                     base / "assets",
@@ -1717,31 +1724,58 @@ class GameToolWindow:
                     self.fishing_control,
                     controller=controller,
                 )
+                if click_gate is None:
+                    click_gate = runner.input.gate
+                else:
+                    runner.input.gate = click_gate
                 if isinstance(runner, FishingRunner):
                     runner.bait_budget = bait_budget
                 return runner
 
-            run_repeated_sessions(
-                lambda: run_session(
-                    source,
-                    make_runner,
-                    self.fishing_control,
-                    emit,
-                    output,
-                    density,
-                    verify_resolution=not fast_capture,
-                ),
-                lambda: wait_for_start(
-                    source,
-                    make_runner,
-                    self.fishing_control,
-                    verify_resolution=not fast_capture,
-                    output=output,
-                    emit=emit,
-                ),
-                self.fishing_control,
-                emit,
-            )
+            def run_once() -> str:
+                nonlocal home_confirmed
+                home_confirmed = False
+                try:
+                    return run_session(
+                        source,
+                        make_runner,
+                        self.fishing_control,
+                        emit,
+                        output,
+                        density,
+                        verify_resolution=not fast_capture,
+                        manage_source=False,
+                    )
+                except Exception:
+                    source.stop()
+                    source.start()
+                    raise
+
+            def wait_until_ready() -> bool:
+                nonlocal home_confirmed
+                if home_confirmed:
+                    home_confirmed = False
+                    return True
+                try:
+                    return wait_for_start(
+                        source,
+                        make_runner,
+                        self.fishing_control,
+                        verify_resolution=not fast_capture,
+                        output=output,
+                        emit=emit,
+                        manage_source=False,
+                    )
+                except Exception:
+                    source.stop()
+                    source.start()
+                    raise
+
+            source.start()
+            try:
+                run_repeated_sessions(run_once, wait_until_ready, self.fishing_control, emit)
+            finally:
+                source.stop()
         except DisplayConfigurationError as error:
             self.messages.put({"event": "preflight_error", "reason": str(error)})
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
@@ -2895,7 +2929,11 @@ def main() -> None:
     if root.tk.call("tk", "windowingsystem") == "win32" and "vista" in style.theme_names():
         style.theme_use("vista")
     GameToolWindow(root)
-    root.mainloop()
+    start_usage_session(data_root(), "gui")
+    try:
+        root.mainloop()
+    finally:
+        finish_usage_session()
 
 
 if __name__ == "__main__":

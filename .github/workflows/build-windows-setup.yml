@@ -35,6 +35,9 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "ADB_PATH=$adbPath"
 
       - name: Build installer
+        env:
+          POSTHOG_USAGE_PROJECT_TOKEN: ${{ vars.POSTHOG_USAGE_PROJECT_TOKEN }}
+          POSTHOG_USAGE_HOST: ${{ vars.POSTHOG_USAGE_HOST }}
         run: bun run package:setup
 
       - name: Publish GitHub Release

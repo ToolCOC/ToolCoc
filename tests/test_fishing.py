@@ -6,13 +6,20 @@ from types import SimpleNamespace
 import cv2
 import pytest
 
+from gametool.adapters import AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.core import Frame
-from gametool.desktop import DesktopControl, load_settings, wait_for_start
+from gametool.desktop import (
+    DesktopControl,
+    DesktopSettings,
+    load_settings,
+    save_settings,
+    wait_for_start,
+)
 from gametool.engine import ClickGate, GatedInput, RealClock
 from gametool.gui import GameToolWindow
 from gametool.vision import FrameNormalizer
-from gametool.windows import Viewport
+from gametool.windows import Viewport, WindowOrAdbInput
 
 
 @pytest.mark.parametrize("changed_rod", [False, True])
@@ -76,7 +83,7 @@ def test_fishing_start_clicks_both_buttons_when_rod_changes(
     assert (tmp_path / "fishing/output/events.jsonl").exists()
 
 
-def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
+def test_fishing_worker_uses_adb_when_windows_capture_loses_viewport(
     tmp_path: Path, monkeypatch
 ):
     class FakeAdb:
@@ -91,6 +98,14 @@ def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
             self.viewport = viewport
             self.locator = locator
             self.fallback = fallback
+            self.starts = 0
+            self.stops = 0
+
+        def start(self):
+            self.starts += 1
+
+        def stop(self):
+            self.stops += 1
 
     class FakeInput:
         def __init__(self, viewport, delay_s):
@@ -101,10 +116,32 @@ def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
     observed = {}
 
     def fake_run_session(source, make_runner, control, emit, output, density, **kwargs):
+        runner = make_runner()
         observed["source"] = source
-        observed["input"] = make_runner().input.inner.inner
+        observed["input"] = runner.input.inner.inner
         observed["verify_resolution"] = kwargs.get("verify_resolution")
+        observed["manage_source"] = kwargs.get("manage_source")
+        observed["runs"] = observed.get("runs", 0) + 1
+        observed.setdefault("gates", []).append(runner.input.gate)
+        if observed["runs"] == 1:
+            runner.input.gate.commit()
+            emit({"event": "session_end", "reason": "timing_complete"})
+        else:
+            emit({"event": "session_end", "reason": "returned_to_home"})
         return "finished"
+
+    def fake_wait_for_start(source, make_runner, control, **kwargs):
+        observed["wait_manage_source"] = kwargs.get("manage_source")
+        observed["waits"] = observed.get("waits", 0) + 1
+        observed.setdefault("gates", []).append(make_runner().input.gate)
+        return True
+
+    def fake_repeated(run_once, wait_until_ready, control, emit):
+        assert run_once() == "finished"
+        assert wait_until_ready()
+        assert run_once() == "finished"
+        assert wait_until_ready()
+        assert run_once() == "finished"
 
     monkeypatch.setattr("gametool.gui.sys.platform", "win32")
     monkeypatch.setattr(
@@ -123,10 +160,8 @@ def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
     monkeypatch.setattr("gametool.gui.WgcSource", FakeSource, raising=False)
     monkeypatch.setattr("gametool.gui.PostMessageInput", FakeInput)
     monkeypatch.setattr("gametool.gui.run_session", fake_run_session)
-    monkeypatch.setattr(
-        "gametool.gui.run_repeated_sessions",
-        lambda run_once, wait_until_ready, control, emit: run_once(),
-    )
+    monkeypatch.setattr("gametool.gui.wait_for_start", fake_wait_for_start)
+    monkeypatch.setattr("gametool.gui.run_repeated_sessions", fake_repeated)
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
@@ -135,12 +170,23 @@ def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
     window.run_fishing_worker()
 
     assert isinstance(observed["source"], FakeSource), list(window.messages.queue)
-    assert observed["source"].fallback is None
-    assert isinstance(observed["input"], FakeInput)
+    assert isinstance(observed["source"].fallback, AdbFrameSource)
+    assert isinstance(observed["input"], WindowOrAdbInput)
+    assert isinstance(observed["input"].window_input, FakeInput)
+    assert isinstance(observed["input"].adb_input, AdbInput)
+    assert observed["input"].source is observed["source"]
+    assert observed["input"].adb_input.source is observed["source"].fallback
     assert observed["source"].viewport == viewport
-    assert observed["input"].delay_s <= 0.02
+    assert observed["input"].window_input.delay_s <= 0.02
     assert observed["verify_resolution"] is False
+    assert observed["manage_source"] is False
+    assert observed["wait_manage_source"] is False
+    assert observed["runs"] == 3
+    assert observed["waits"] == 1
+    assert all(gate is observed["gates"][0] for gate in observed["gates"])
+    assert not observed["gates"][0].ready()
     assert observed["root_hwnd"] == 42
+    assert (observed["source"].starts, observed["source"].stops) == (1, 1)
 
 
 @pytest.mark.parametrize("popup", ["reward", "result"])
@@ -280,6 +326,7 @@ def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    save_settings(tmp_path / "fishing/settings.json", DesktopSettings(session_interval_ms=150))
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -297,8 +344,8 @@ def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
         assert window.fishing_counts_var.get() == "Thành công: 0 · Thất bại: 0"
         assert window.fishing_run_count_var.get() == "1"
         assert window.fishing_forever_var.get() is False
-        assert window.fishing_interval_var.get() == "150"
-        window.fishing_interval_var.set("0")
+        assert not hasattr(window, "fishing_interval_var")
+        assert window.fishing_control.settings().session_interval_ms == 0
         window.run_fishing_worker = lambda: None
         window.fishing_start_button.invoke()
         assert window.active_module == "fishing"
@@ -464,6 +511,22 @@ def test_fishing_worker_repeats_without_progress_bar(tmp_path: Path, monkeypatch
     home_screenshot = cv2.imencode(".png", cv2.resize(home, (1080, 1920)))[1].tobytes()
     bite_screenshot = cv2.imencode(".png", cv2.resize(bite[180:1204], (1080, 1920)))[1].tobytes()
     adbs = []
+    capture_lifecycle = {"starts": 0, "stops": 0}
+    from gametool.adapters import AdbFrameSource
+
+    original_start = AdbFrameSource.start
+    original_stop = AdbFrameSource.stop
+
+    def capture_start(source):
+        capture_lifecycle["starts"] += 1
+        original_start(source)
+
+    def capture_stop(source):
+        capture_lifecycle["stops"] += 1
+        original_stop(source)
+
+    monkeypatch.setattr(AdbFrameSource, "start", capture_start)
+    monkeypatch.setattr(AdbFrameSource, "stop", capture_stop)
 
     class FakeAdb:
         def __init__(self, path, serial):
@@ -504,3 +567,5 @@ def test_fishing_worker_repeats_without_progress_bar(tmp_path: Path, monkeypatch
     assert len(adbs[0].taps) == 4, list(window.messages.queue)
     progress = [event for event in window.messages.queue if event["event"] == "run_progress"]
     assert [(event["completed"], event["total"]) for event in progress] == [(1, 2), (2, 2)]
+    assert capture_lifecycle == {"starts": 1, "stops": 1}
+    assert not any(event["event"] == "interval" for event in window.messages.queue)

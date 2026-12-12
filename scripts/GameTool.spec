@@ -1,4 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
+import json
 import os
 from pathlib import Path
 
@@ -16,6 +17,18 @@ adb_binaries = [
     for name in ("adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll")
     if (adb.parent / name).is_file()
 ]
+usage_data = []
+if token := os.environ.get("POSTHOG_USAGE_PROJECT_TOKEN"):
+    config = root / "build" / "posthog_usage.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(
+        json.dumps({
+            "POSTHOG_USAGE_PROJECT_TOKEN": token,
+            "POSTHOG_USAGE_HOST": os.environ.get("POSTHOG_USAGE_HOST", "https://eu.i.posthog.com"),
+        }),
+        encoding="utf-8",
+    )
+    usage_data.append((str(config), "."))
 
 a = Analysis(
     [str(root / "src" / "gametool" / "gui.py")],
@@ -27,6 +40,7 @@ a = Analysis(
         *cv2_data,
         *capture_data,
         *collect_data_files("certifi"),
+        *usage_data,
         *copy_metadata("gametool"),
     ],
     hiddenimports=[*cv2_hidden, *capture_hidden],

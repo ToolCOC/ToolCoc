@@ -474,6 +474,7 @@ def run_session(
     output: Path,
     density: int,
     verify_resolution: bool = True,
+    manage_source: bool = True,
 ) -> str:
     trace = CaptureTrace(output)
     monitor = CaptureMonitor(trace)
@@ -487,7 +488,8 @@ def run_session(
         monitor.observe(captured, source, (time.monotonic() - started) * 1000)
         return captured
 
-    source.start()
+    if manage_source:
+        source.start()
     try:
         frame = next_frame()
         while frame is None and not control.stop_event.is_set():
@@ -572,7 +574,8 @@ def run_session(
         raise
     finally:
         control.detach()
-        source.stop()
+        if manage_source:
+            source.stop()
 
 
 def wait_for_start(
@@ -582,9 +585,11 @@ def wait_for_start(
     verify_resolution: bool = True,
     output: Path | None = None,
     emit: Callable[[dict[str, Any]], None] | None = None,
+    manage_source: bool = True,
 ) -> bool:
     trace = CaptureTrace(output) if output is not None else None
-    source.start()
+    if manage_source:
+        source.start()
     try:
         runner = make_runner()
         detector = runner.screens["init"]["detectors"][0]
@@ -632,7 +637,8 @@ def wait_for_start(
                 raise RuntimeError("LDPlayer did not return to module start")
         return False
     finally:
-        source.stop()
+        if manage_source:
+            source.stop()
 
 
 def run_repeated_sessions(
@@ -687,12 +693,11 @@ def run_repeated_sessions(
         )
         if not settings.run_forever and completed >= settings.run_count:
             return "finished"
-        emit({"event": "interval", "interval_ms": settings.session_interval_ms})
-        if settings.session_interval_ms and control.stop_event.wait(
-            settings.session_interval_ms / 1000
-        ):
-            emit({"event": "stopped"})
-            return "stopped"
+        if settings.session_interval_ms:
+            emit({"event": "interval", "interval_ms": settings.session_interval_ms})
+            if control.stop_event.wait(settings.session_interval_ms / 1000):
+                emit({"event": "stopped"})
+                return "stopped"
         while not control.stop_event.is_set():
             try:
                 ready = wait_until_ready()

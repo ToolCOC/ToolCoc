@@ -3,10 +3,12 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
 from gametool import windows
+from gametool.adapters import AdbFrameSource
 from gametool.cli import main
 from gametool.core import Frame, Point
 from gametool.window_binding import PinnedViewport
@@ -413,6 +415,137 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     assert fallback.stopped
 
 
+def test_wgc_continues_fishing_with_adb_when_client_size_becomes_zero(monkeypatch):
+    fixtures = Path(__file__).parent / "fixtures"
+    before = cv2.imread(str(fixtures / "fishing_capture_before_viewport_error.png"))
+    reward = cv2.imread(str(fixtures / "fishing_reward_before_viewport_error.png"))
+    assert before is not None and reward is not None
+    captures = []
+
+    class Capture:
+        def __init__(self, **kwargs):
+            self.handlers = {}
+            captures.append(self)
+
+        def event(self, handler):
+            self.handlers[handler.__name__] = handler
+
+        def start_free_threaded(self):
+            image = cv2.cvtColor(cv2.resize(before, (556, 988)), cv2.COLOR_BGR2BGRA)
+            self.handlers["on_frame_arrived"](SimpleNamespace(frame_buffer=image), None)
+            return SimpleNamespace(stop=lambda: None, wait=lambda: None)
+
+    class Fallback:
+        def __init__(self):
+            self.starts = 0
+            self.stops = 0
+
+        def start(self):
+            self.starts += 1
+
+        def latest(self):
+            return Frame(reward, 2.0, 1)
+
+        def stop(self):
+            self.stops += 1
+
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: windows.WindowCaptureGeometry(
+            1, (682, 40, 1238, 1028), (682, 40, 1238, 1028)
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=Capture))
+    viewport = Viewport(40306256, "LDPlayer", 682, 40, 556, 988)
+    current = [viewport]
+    fallback = Fallback()
+    source = windows.WgcSource(viewport, locator=lambda: current[0], fallback=fallback)
+    inputs = []
+    controller = windows.WindowOrAdbInput(
+        source,
+        SimpleNamespace(tap=lambda point: inputs.append("window")),
+        SimpleNamespace(tap=lambda point: inputs.append("adb")),
+    )
+    source.start()
+    first = source.latest()
+    assert first is not None and first.index == 1
+    assert source.last_backend == "wgc"
+    controller.tap(Point(270, 800))
+
+    current[0] = Viewport(40306256, "LDPlayer", 682, 40, 0, 0)
+    source.last_viewport_check_at = None
+    second = source.latest()
+    assert second is not None and second.index == 2
+    assert np.array_equal(second.image, reward)
+    assert source.last_capture_reason == "window_changed"
+    controller.tap(Point(270, 800))
+    assert (fallback.starts, fallback.stops) == (1, 0)
+
+    current[0] = viewport
+    source.last_viewport_check_at = None
+    third = source.latest()
+    assert third is not None and third.index == 3
+    assert source.last_backend == "wgc"
+    assert source.last_capture_reason == "wgc_frame"
+    controller.tap(Point(270, 800))
+    assert inputs == ["window", "adb", "window"]
+    assert len(captures) == 2
+    assert (fallback.starts, fallback.stops) == (1, 1)
+    source.stop()
+    assert fallback.stops == 1
+
+
+def test_wgc_uses_adb_after_capture_start_fails_then_recovers(monkeypatch):
+    attempts = []
+
+    class Capture:
+        def __init__(self, **kwargs):
+            self.handlers = {}
+            attempts.append(self)
+
+        def event(self, handler):
+            self.handlers[handler.__name__] = handler
+
+        def start_free_threaded(self):
+            if len(attempts) == 1:
+                raise RuntimeError("capture unavailable while switching tabs")
+            self.handlers["on_frame_arrived"](
+                SimpleNamespace(frame_buffer=np.full((960, 540, 4), 17, np.uint8)), None
+            )
+            return SimpleNamespace(stop=lambda: None, wait=lambda: None)
+
+    class Fallback:
+        def start(self):
+            pass
+
+        def latest(self):
+            return Frame(np.full((960, 540, 3), 42, np.uint8), 1.0, 1)
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(
+        windows,
+        "_window_capture_geometry",
+        lambda selected: windows.WindowCaptureGeometry(1, (0, 0, 540, 960), (0, 0, 540, 960)),
+    )
+    monkeypatch.setitem(sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=Capture))
+    viewport = Viewport(2, "", 0, 0, 540, 960)
+    source = windows.WgcSource(viewport, locator=lambda: viewport, fallback=Fallback())
+    source.start()
+
+    fallback_frame = source.latest()
+    assert fallback_frame is not None and fallback_frame.image[100, 100, 0] == 42
+    assert source.last_backend == "adb"
+    source.last_viewport_check_at = None
+    restored_frame = source.latest()
+    assert restored_frame is not None and restored_frame.image[100, 100, 0] == 17
+    assert source.last_backend == "wgc"
+    assert len(attempts) == 2
+    source.stop()
+
+
 def test_wgc_uses_adb_when_window_viewport_resizes(monkeypatch):
     class Fallback:
         def start(self):
@@ -664,7 +797,7 @@ def test_cli_fishing_run_keeps_capture_diagnostics_out_of_module_output(
     )
 
     assert result == 0
-    assert sources[0].fallback is None
+    assert isinstance(sources[0].fallback, AdbFrameSource)
     assert not (output / "events.jsonl").exists()
 
 

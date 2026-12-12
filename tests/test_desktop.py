@@ -200,19 +200,21 @@ def test_repeated_sessions_start_next_run_without_delay_when_interval_is_zero():
     control = DesktopControl(stop_event=stopped)
     control.apply_options("5000", "0", "2", False)
     runs = []
+    events = []
 
     result = run_repeated_sessions(
-        lambda: runs.append(True) or "finished", lambda: True, control, lambda event: None
+        lambda: runs.append(True) or "finished", lambda: True, control, events.append
     )
 
     assert result == "finished"
     assert len(runs) == 2
     assert stopped.waits == []
+    assert [event["event"] for event in events] == ["run_progress", "run_progress"]
 
 
-def test_fishing_settings_can_default_to_150_ms_without_changing_other_modules(tmp_path):
+def test_fishing_settings_can_default_to_no_interval_without_changing_other_modules(tmp_path):
     assert (
-        load_settings(tmp_path / "fishing.json", default_interval_ms=150).session_interval_ms == 150
+        load_settings(tmp_path / "fishing.json", default_interval_ms=0).session_interval_ms == 0
     )
     assert load_settings(tmp_path / "adventure.json").session_interval_ms == 5000
 
