@@ -37,6 +37,22 @@ def test_adb_source_normalizes_and_input_maps_back_to_device_pixels():
     assert adb.taps == [(500, 800)]
 
 
+def test_adb_client_framebuffer_size_reads_actual_screenshot():
+    client = AdbClient("adb", "serial")
+    image = np.zeros((2400, 1080, 3), np.uint8)
+    client.screencap = lambda: cv2.imencode(".png", image)[1].tobytes()
+
+    assert client.framebuffer_size() == (1080, 2400)
+
+
+def test_adb_client_framebuffer_size_rejects_invalid_screenshot():
+    client = AdbClient("adb", "serial")
+    client.screencap = lambda: b"invalid"
+
+    with pytest.raises(ValueError, match="invalid screenshot"):
+        client.framebuffer_size()
+
+
 def test_adb_input_maps_through_centered_game_viewport():
     image = np.zeros((2400, 1080, 3), np.uint8)
     image[720:1680, 270:810] = (30, 150, 220)

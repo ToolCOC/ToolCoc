@@ -55,6 +55,7 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
     rebuilt = []
     battles = []
     loaded_card_caches = []
+    card_cache_roots = []
 
     class Source:
         raw_width = 1080
@@ -131,11 +132,12 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
         gui, "CampaignRuntimeCache", lambda root: SimpleNamespace(get=lambda: runtime)
     )
     monkeypatch.setattr(gui, "deploy_formation_direct", rebuild, raising=False)
-    monkeypatch.setattr(
-        gui,
-        "CampaignCardCache",
-        lambda root, profile, assets: loaded_card_caches.append(object()) or loaded_card_caches[-1],
-    )
+    def load_card_cache(root, profile, assets):
+        card_cache_roots.append(root)
+        loaded_card_caches.append(object())
+        return loaded_card_caches[-1]
+
+    monkeypatch.setattr(gui, "CampaignCardCache", load_card_cache)
     monkeypatch.setattr(gui, "start_auto_battle", start_battle)
     monkeypatch.setattr(gui, "retry_if_defeated", retry)
 
@@ -145,6 +147,7 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
 
     assert losses == [1], list(window.messages.queue)
     assert len(loaded_card_caches) == 1
+    assert card_cache_roots == [tmp_path / "campaign/card_cache"]
     assert len(rebuilt) == (2 if formation_changes else 1)
     assert len(battles) == 2
     if manual:

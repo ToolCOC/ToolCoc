@@ -22,7 +22,7 @@ import cv2
 from gametool import __version__
 from gametool.adapters import AdbClient, AdbFrameSource, AdbInput
 from gametool.campaign_arrange import start_auto_battle
-from gametool.campaign_card_cache import CampaignCardCache
+from gametool.campaign_card_cache import CampaignCardCache, campaign_card_cache_root
 from gametool.campaign_direct_deploy import (
     DirectDeploymentError,
     deploy_formation_direct,
@@ -55,6 +55,7 @@ from gametool.cozy_farm_vision import (
 )
 from gametool.desktop import (
     DesktopControl,
+    DisplayConfigurationError,
     StopAwareInput,
     check_density,
     check_resolution,
@@ -940,6 +941,28 @@ class GameToolWindow:
         if hasattr(self, "campaign_start_button"):
             self.campaign_start_button.configure(state=state)
 
+    def _start_checked_worker(
+        self, target: Callable[[], None], name: str, stop_event: threading.Event
+    ) -> None:
+        def run() -> None:
+            try:
+                adb_path, serial, _title = discover_ldplayer()
+                adb = AdbClient(str(adb_path), serial)
+                check_resolution(*adb.framebuffer_size())
+                check_density(adb.display_density())
+            except Exception as error:  # noqa: BLE001 - show failed preflight in the GUI
+                self.messages.put({"event": "preflight_error", "reason": str(error)})
+                self.messages.put({"event": "worker_done"})
+                return
+            if stop_event.is_set():
+                self.messages.put({"event": "stopped"})
+                self.messages.put({"event": "worker_done"})
+                return
+            target()
+
+        self.worker = threading.Thread(target=run, name=name, daemon=True)
+        self.worker.start()
+
     def apply(self) -> bool:
         try:
             settings = self.control.apply_options(
@@ -978,8 +1001,7 @@ class GameToolWindow:
         self.stop_button.configure(state="normal")
         self.status_var.set("Đang tìm LDPlayer...")
         self.append_log("Start", "Đang tìm LDPlayer và kiểm tra độ phân giải, DPI")
-        self.worker = threading.Thread(target=self.run_worker, name="GameToolWorker", daemon=True)
-        self.worker.start()
+        self._start_checked_worker(self.run_worker, "GameToolWorker", self.control.stop_event)
 
     def save_cozy_uids(self) -> None:
         try:
@@ -1041,10 +1063,9 @@ class GameToolWindow:
             "Lịch" if scheduled else "Start",
             f"Đang tìm Hỗ Trợ cho UID {self.cozy_uids[0]} (1/{len(self.cozy_uids)})",
         )
-        self.worker = threading.Thread(
-            target=self.run_cozy_worker, name="CozyFarmWorker", daemon=True
+        self._start_checked_worker(
+            self.run_cozy_worker, "CozyFarmWorker", self.cozy_control.stop_event
         )
-        self.worker.start()
 
     def start_fishing(self) -> None:
         if getattr(self, "_update_blocked", False):
@@ -1077,10 +1098,9 @@ class GameToolWindow:
         self.fishing_status_var.set("Đang tìm LDPlayer...")
         mode = "vô hạn" if settings.run_forever else f"{settings.run_count} lượt"
         self.append_log("Start", f"Đang tìm nút câu cá · {mode}", module="fishing")
-        self.worker = threading.Thread(
-            target=self.run_fishing_worker, name="FishingWorker", daemon=True
+        self._start_checked_worker(
+            self.run_fishing_worker, "FishingWorker", self.fishing_control.stop_event
         )
-        self.worker.start()
 
     def _render_campaign_board(self) -> None:
         try:
@@ -1349,10 +1369,9 @@ class GameToolWindow:
         self.campaign_stop_button.configure(state="normal")
         self.campaign_status_var.set("Đang tìm LDPlayer...")
         self.append_log("Kiểm tra", "Đang nhận diện màn xếp đội hình Chiến dịch")
-        self.worker = threading.Thread(
-            target=self.run_campaign_worker, name="CampaignWorker", daemon=True
+        self._start_checked_worker(
+            self.run_campaign_worker, "CampaignWorker", self.campaign_control.stop_event
         )
-        self.worker.start()
 
     def _on_campaign_tab(self) -> None:
         if self.notebook.index(self.notebook.select()) != 3 or self._campaign_warm_started:  # type: ignore[no-untyped-call]
@@ -1604,6 +1623,8 @@ class GameToolWindow:
                 self.control,
                 emit,
             )
+        except DisplayConfigurationError as error:
+            self.messages.put({"event": "preflight_error", "reason": str(error)})
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             self._emit_worker_event(
                 output, {"event": "error", "reason": str(error), "traceback": traceback.format_exc()}, error
@@ -1646,6 +1667,8 @@ class GameToolWindow:
                 output,
                 density,
             )
+        except DisplayConfigurationError as error:
+            self.messages.put({"event": "preflight_error", "reason": str(error)})
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             self._emit_worker_event(
                 output, {"event": "error", "reason": str(error), "traceback": traceback.format_exc()}, error
@@ -1714,6 +1737,8 @@ class GameToolWindow:
                 self.fishing_control,
                 emit,
             )
+        except DisplayConfigurationError as error:
+            self.messages.put({"event": "preflight_error", "reason": str(error)})
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             self._emit_worker_event(
                 output, {"event": "error", "reason": str(error), "traceback": traceback.format_exc()}, error
@@ -1765,7 +1790,9 @@ class GameToolWindow:
                 cache = CampaignRuntimeCache(resource_root() / "assets")
                 self.campaign_runtime_cache = cache
             runtime = cache.get()
-            card_cache = CampaignCardCache(output / "card_cache", serial, resource_root() / "assets")
+            card_cache = CampaignCardCache(
+                campaign_card_cache_root(output), serial, resource_root() / "assets"
+            )
             detector = runtime.home
             stage_reader = runtime.stage
             loss_tracker = CampaignLossTracker(output / "losses.json", serial)
@@ -2314,6 +2341,8 @@ class GameToolWindow:
                     )
             finally:
                 source.stop()
+        except DisplayConfigurationError as error:
+            self.messages.put({"event": "preflight_error", "reason": str(error)})
         except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
             if isinstance(error, DirectDeploymentError):
                 last_frame = error.frame
@@ -2716,6 +2745,9 @@ class GameToolWindow:
                         self.append_log("Lỗi", event["reason"])
                         if event.get("diagnosis"):
                             self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+                    case "preflight_error":
+                        self._active_status().set("Không thể bắt đầu: " + event["reason"])
+                        self.append_log("Kiểm tra LDPlayer", event["reason"])
                     case "worker_done":
                         self._set_start_buttons(
                             "disabled" if getattr(self, "_update_blocked", False) else "normal"

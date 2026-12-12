@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from typing import Literal
 
@@ -12,6 +13,21 @@ import numpy as np
 
 from gametool.core import Point
 from gametool.tatari_assets import TatariReference
+
+
+def campaign_card_cache_root(output: Path) -> Path:
+    root = output.parent / "card_cache"
+    previous = output / "card_cache"
+    if previous.is_dir():
+        for source in previous.rglob("*"):
+            target = root / source.relative_to(previous)
+            if source.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+            elif source.is_file() and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+        shutil.rmtree(previous)
+    return root
 
 
 class CampaignCardCache:

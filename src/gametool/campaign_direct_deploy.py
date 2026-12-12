@@ -499,7 +499,7 @@ def deploy_formation_direct(
                         )
                     )
                     drag(point, attempt_destination, 900)
-                    for _ in range(6):
+                    for _ in range(12):
                         time.sleep(0.15)
                         next_frame = source.latest()
                         if next_frame is None:
@@ -586,11 +586,17 @@ def deploy_formation_direct(
                         refreshed_point = _available_roster_card(
                             current.image, board, group.element, card
                         )
-                        if refreshed_point is not None and refreshed_point != point:
+                        if refreshed_point is None:
+                            seen_cards.clear()
+                            rescan = True
+                            break
+                        if refreshed_point != point:
                             point = refreshed_point
                             card_frame = current
                         on_progress(f"Đang kéo lại {card.name} vào ô {placement.row}-{placement.column}")
                 if not accepted:
+                    if rescan:
+                        break
                     raise DirectDeploymentError(
                         f"Campaign drag was not accepted: {card.name}",
                         current,

@@ -275,14 +275,22 @@ def discover_ldplayer() -> tuple[Path, str, str]:
     return adb, serial, window.title
 
 
+class DisplayConfigurationError(ValueError):
+    pass
+
+
 def check_resolution(width: int, height: int) -> None:
     if (width, height) != (1080, 1920):
-        raise ValueError(f"LDPlayer must be 1080x1920; actual framebuffer is {width}x{height}")
+        raise DisplayConfigurationError(
+            f"LDPlayer must be 1080x1920; actual framebuffer is {width}x{height}"
+        )
 
 
 def check_density(density: int) -> None:
     if density != 480:
-        raise ValueError(f"LDPlayer must be 480 DPI; actual Android density is {density} DPI")
+        raise DisplayConfigurationError(
+            f"LDPlayer must be 480 DPI; actual Android density is {density} DPI"
+        )
 
 
 @dataclass(frozen=True)
@@ -654,6 +662,8 @@ def run_repeated_sessions(
     while not control.stop_event.is_set():
         try:
             result = run_once()
+        except DisplayConfigurationError:
+            raise
         except Exception as error:  # noqa: BLE001 - retry unexpected session failures
             emit({"event": "error", "reason": str(error)})
             if retry_after_failure(str(error)):
@@ -686,6 +696,8 @@ def run_repeated_sessions(
         while not control.stop_event.is_set():
             try:
                 ready = wait_until_ready()
+            except DisplayConfigurationError:
+                raise
             except Exception as error:  # noqa: BLE001 - retry unexpected capture failures
                 emit({"event": "error", "reason": str(error)})
                 if retry_after_failure(str(error)):

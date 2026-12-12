@@ -688,3 +688,84 @@ def test_reward_button_detection_ignores_dynamic_fish_and_normal_home():
     assert point is not None and 230 <= point.x <= 310 and 805 <= point.y <= 875
     assert detector.claim_point(home) is None
     assert detector.claim_point(result) is None
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    ["fishing_competition_result_personal.png", "fishing_competition_result_team.png"],
+)
+def test_fishing_competition_result_closes_at_bottom_x(fixture):
+    root = Path(__file__).resolve().parents[1]
+    result = FrameNormalizer().normalize(cv2.imread(str(root / "tests/fixtures" / fixture)))
+    home = FrameNormalizer().normalize(
+        cv2.imread(str(root / "tests/fixtures/fishing_competition_home.png"))
+    )
+    detector = FishingResultDetector()
+
+    point = detector.dismiss_point(result)
+
+    assert point is not None and 245 <= point.x <= 295 and 890 <= point.y <= 945
+    assert detector.dismiss_point(home) is None
+
+
+def test_fishing_competition_home_reads_bait_and_multiplier():
+    root = Path(__file__).resolve().parents[1]
+    image = FrameNormalizer().normalize(
+        cv2.imread(str(root / "tests/fixtures/fishing_competition_home.png"))
+    )
+    clock = type("Clock", (), {"now": lambda self: 0.0})()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+
+    class Input:
+        def tap(self, point):
+            pass
+
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    cast = runner.screens["init"]["detectors"][0].detect(Frame(image, 0, 1))
+
+    assert cast is not None
+    reader = FishingBaitReader()
+    assert reader.read(image, cast.rect) == 13
+    assert reader.multiplier(image, cast.rect) == 1
+
+
+def test_fishing_runner_finishes_after_competition_result_returns_home():
+    root = Path(__file__).resolve().parents[1]
+    result = FrameNormalizer().normalize(
+        cv2.imread(str(root / "tests/fixtures/fishing_competition_result_team.png"))
+    )
+    home = FrameNormalizer().normalize(
+        cv2.imread(str(root / "tests/fixtures/fishing_competition_home.png"))
+    )
+    taps = []
+
+    class Clock:
+        value = 11.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None)
+    runner.last_clicked_screen = "timing"
+    runner.progress_wait_since = 0
+
+    runner.process(Frame(result, clock.now(), 1))
+    assert runner.paused_reason is None
+    assert len(taps) == 1 and 890 <= taps[0].y <= 945
+
+    clock.value = 12.5
+    runner.process(Frame(home, clock.now(), 2))
+    assert runner.paused_reason is None
+    assert runner.finished_reason == "returned_to_home"
+    assert runner.bait_budget.remaining == 13

@@ -9,6 +9,7 @@ from gametool.core import Frame, Match, Point, Rect
 from gametool.desktop import (
     DesktopControl,
     DesktopSettings,
+    DisplayConfigurationError,
     LdInstance,
     LdWindow,
     StopAwareInput,
@@ -26,6 +27,29 @@ from gametool.desktop import (
     select_ldplayer_serial,
     wait_for_start,
 )
+
+
+@pytest.mark.parametrize("during_wait", [False, True])
+def test_repeated_sessions_never_retries_invalid_display(during_wait):
+    control = DesktopControl(run_count=2)
+    events = []
+    calls = []
+
+    def run_once():
+        calls.append("run")
+        if not during_wait:
+            raise DisplayConfigurationError("wrong framebuffer")
+        return "finished"
+
+    def wait_until_ready():
+        calls.append("wait")
+        raise DisplayConfigurationError("wrong framebuffer")
+
+    with pytest.raises(DisplayConfigurationError, match="wrong framebuffer"):
+        run_repeated_sessions(run_once, wait_until_ready, control, events.append)
+
+    assert calls == (["run", "wait"] if during_wait else ["run"])
+    assert not any(event["event"] in {"error", "retry"} for event in events)
 
 
 def test_windows_data_root_uses_roaming_appdata(

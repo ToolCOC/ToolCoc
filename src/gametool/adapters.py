@@ -55,6 +55,13 @@ class AdbClient:
     def screencap(self) -> bytes:
         return self._run(["exec-out", "screencap", "-p"])
 
+    def framebuffer_size(self) -> tuple[int, int]:
+        image = cv2.imdecode(np.frombuffer(self.screencap(), np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError("ADB returned an invalid screenshot")
+        height, width = image.shape[:2]
+        return width, height
+
     def tap(self, x: int, y: int) -> None:
         self._run(["shell", "input", "tap", str(x), str(y)])
 

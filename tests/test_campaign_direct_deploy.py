@@ -835,6 +835,37 @@ def test_direct_deploy_retries_only_the_missed_drag():
     ]
 
 
+def test_direct_deploy_rescans_when_failed_drag_moves_card_out_of_view(monkeypatch):
+    from gametool import campaign_direct_deploy
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    identify = campaign_direct_deploy._identify_roster_card
+    dragged = False
+
+    def missed_drag(start, end, duration_ms):
+        nonlocal dragged
+        dragged = True
+        actions.append(("drag", start, end, duration_ms))
+
+    def identify_after_scroll(image, point, board, element, cache):
+        return None if dragged else identify(image, point, board, element, cache)
+
+    def stop_after_rescan(*_args):
+        raise RuntimeError("roster rescan reached")
+
+    controller.drag = missed_drag
+    monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", identify_after_scroll)
+    monkeypatch.setattr(campaign_direct_deploy, "_available_roster_card", lambda *_: None)
+    monkeypatch.setattr(campaign_direct_deploy, "_scroll_roster", stop_after_rescan)
+
+    with pytest.raises(RuntimeError, match="roster rescan reached"):
+        campaign_direct_deploy.deploy_formation_direct(
+            frame, lookup, source, controller, board, reader
+        )
+
+    assert len([action for action in actions if action[0] == "drag"]) == 1
+
+
 def test_direct_deploy_relocates_roster_card_before_drag_retry(monkeypatch):
     from gametool import campaign_direct_deploy
 

@@ -36,6 +36,85 @@ def test_campaign_home_log_identifies_formation_screen():
     assert logs == [("Màn xếp đội hình", "Đã nhận diện · độ tin cậy 0.843", "campaign")]
 
 
+@pytest.mark.parametrize(
+    ("size", "density", "expected"),
+    [
+        ((1080, 2400), 480, "actual framebuffer is 1080x2400"),
+        ((1080, 1920), 320, "actual Android density is 320 DPI"),
+    ],
+)
+def test_gui_preflight_blocks_invalid_ldplayer_without_engine_or_tracking(
+    monkeypatch, size, density, expected
+):
+    class Thread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    class Adb:
+        def __init__(self, _path, _serial):
+            pass
+
+        def framebuffer_size(self):
+            return size
+
+        def display_density(self):
+            return density
+
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (Path("adb"), "one", "LDPlayer"))
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.threading.Thread", Thread)
+    monkeypatch.setattr("gametool.gui.write_log_event", lambda *args: pytest.fail("tracked"))
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    ran = []
+
+    window._start_checked_worker(lambda: ran.append(True), "worker", Event())
+
+    assert ran == []
+    events = list(window.messages.queue)
+    assert [event["event"] for event in events] == ["preflight_error", "worker_done"]
+    assert expected in events[0]["reason"]
+
+
+def test_gui_preflight_starts_engine_only_after_valid_display_and_respects_stop(monkeypatch):
+    class Thread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    class Adb:
+        def __init__(self, _path, _serial):
+            pass
+
+        def framebuffer_size(self):
+            return 1080, 1920
+
+        def display_density(self):
+            return 480
+
+    monkeypatch.setattr("gametool.gui.discover_ldplayer", lambda: (Path("adb"), "one", "LDPlayer"))
+    monkeypatch.setattr("gametool.gui.AdbClient", Adb)
+    monkeypatch.setattr("gametool.gui.threading.Thread", Thread)
+    window = GameToolWindow.__new__(GameToolWindow)
+    window.messages = Queue()
+    ran = []
+
+    window._start_checked_worker(lambda: ran.append(True), "worker", Event())
+    assert ran == [True]
+    assert window.messages.empty()
+
+    stopped = Event()
+    stopped.set()
+    window._start_checked_worker(lambda: ran.append(True), "worker", stopped)
+    assert ran == [True]
+    assert [event["event"] for event in window.messages.queue] == ["stopped", "worker_done"]
+
+
 def test_campaign_source_link_opens_formation_url_and_clears_when_missing(monkeypatch):
     import webbrowser
 
@@ -1631,9 +1710,9 @@ def test_cozy_worker_rejects_nonstandard_frame_before_creating_runner(tmp_path: 
     window.run_cozy_worker()
 
     events = list(window.messages.queue)
-    assert events[-2]["event"] == "error"
+    assert events[-2]["event"] == "preflight_error"
     assert events[-2]["reason"] == "LDPlayer must be 1080x1920; actual framebuffer is 1080x2400"
-    assert "ValueError" in events[-2]["traceback"]
+    assert "traceback" not in events[-2]
 
 
 def test_cozy_worker_searches_on_real_standard_avd_frames(tmp_path: Path, monkeypatch):

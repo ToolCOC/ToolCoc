@@ -376,6 +376,23 @@ def test_campaign_stage_reader_distinguishes_nine_from_zero_at_49_50():
     assert reader.read(image) == (49, 50)
 
 
+@pytest.mark.parametrize(
+    "name",
+    (
+        "campaign_32-30_stage_unknown_27.jpg",
+        "campaign_32-30_stage_unknown_36.jpg",
+        "campaign_32-30_stage_unknown_42.jpg",
+    ),
+)
+@pytest.mark.xfail(reason="Stage 32-30 title rejected on another user's machine", strict=True)
+def test_campaign_stage_reader_32_30_from_user_capture(name):
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures" / name))
+    assert image is not None
+
+    assert CampaignStageReader(root / "assets").read(image) == (32, 30)
+
+
 def test_campaign_stage_reader_decodes_48_71_after_battle():
     root = Path(__file__).resolve().parents[1]
     title = cv2.imread(str(root / "tests/fixtures/campaign_stage_48-71_title.png"))

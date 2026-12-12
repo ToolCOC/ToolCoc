@@ -86,7 +86,7 @@ class FishingBaitReader:
     """Read the white bait counter below the cast button on the fishing home screen."""
 
     def __init__(self) -> None:
-        self.templates: dict[str, list[tuple[np.ndarray, int]]] = {
+        self.templates: dict[str, list[tuple[np.ndarray, int, float]]] = {
             str(digit): [] for digit in range(10)
         }
         for digit, samples in self.templates.items():
@@ -115,7 +115,11 @@ class FishingBaitReader:
                                 else 0
                             )
                             samples.append(
-                                (cv2.resize(crop, (24, 32), interpolation=cv2.INTER_NEAREST), holes)
+                                (
+                                    cv2.resize(crop, (24, 32), interpolation=cv2.INTER_NEAREST),
+                                    holes,
+                                    crop.shape[1] / crop.shape[0],
+                                )
                             )
 
     def _digit(self, glyph: np.ndarray) -> str | None:
@@ -129,14 +133,16 @@ class FishingBaitReader:
         scores = sorted(
             (
                 max(
-                    1.0 - float(np.abs(normalized.astype(float) - sample.astype(float)).mean())
-                    for sample, sample_holes in samples
+                    1.0
+                    - float(np.abs(normalized.astype(float) - sample.astype(float)).mean())
+                    - abs(glyph.shape[1] / glyph.shape[0] - sample_ratio) * 0.1
+                    for sample, sample_holes, sample_ratio in samples
                     if sample_holes == holes
                 ),
                 digit,
             )
             for digit, samples in self.templates.items()
-            if any(sample_holes == holes for _, sample_holes in samples)
+            if any(sample_holes == holes for _, sample_holes, _ in samples)
         )
         scores.reverse()
         if len(scores) < 2 or scores[0][0] < 0.68 or scores[0][0] - scores[1][0] < 0.01:
@@ -321,6 +327,19 @@ class FishingResultDetector:
         top_brightness = float(cv2.cvtColor(top, cv2.COLOR_BGR2GRAY).mean())
         if top_brightness >= 100:
             return None
+        center = image[
+            round(height * 0.29) : round(height * 0.68),
+            round(width * 0.28) : round(width * 0.72),
+        ]
+        hsv = cv2.cvtColor(center, cv2.COLOR_BGR2HSV)
+        purple = (
+            (hsv[:, :, 0] >= 125)
+            & (hsv[:, :, 0] <= 165)
+            & (hsv[:, :, 1] >= 100)
+            & (hsv[:, :, 2] >= 80)
+        )
+        if float(purple.mean()) >= 0.35:
+            return Point(round(width * 0.5), round(height * 0.96))
         panel = image[round(height * 0.33) : round(height * 0.7), 100:440]
         dark = image[round(height * 0.8) : round(height * 0.88), 55:110]
         panel_brightness = float(cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY).mean())

@@ -6,9 +6,25 @@ import cv2
 import numpy as np
 import pytest
 
-from gametool.campaign_card_cache import CampaignCardCache
+from gametool.campaign_card_cache import CampaignCardCache, campaign_card_cache_root
 from gametool.core import Point
 from gametool.tatari_assets import TatariCatalog
+
+
+def test_campaign_card_cache_moves_out_of_log_directory(tmp_path: Path):
+    output = tmp_path / "campaign/output"
+    previous = output / "card_cache/profile/catalog"
+    previous.mkdir(parents=True)
+    (previous / "index.json").write_text("old")
+    (previous / "sample.png").write_bytes(b"sample")
+    destination = tmp_path / "campaign/card_cache/profile/catalog"
+    destination.mkdir(parents=True)
+    (destination / "index.json").write_text("new")
+
+    assert campaign_card_cache_root(output) == tmp_path / "campaign/card_cache"
+    assert not (output / "card_cache").exists()
+    assert (destination / "index.json").read_text() == "new"
+    assert (destination / "sample.png").read_bytes() == b"sample"
 
 
 def test_campaign_card_cache_persists_account_checked_and_available_crops(tmp_path: Path):
