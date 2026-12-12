@@ -27,6 +27,7 @@ from gametool.desktop import (
 )
 from gametool.engine import ClickGate, GatedInput, RealClock
 from gametool.vision import FrameNormalizer
+from gametool.window_binding import PinnedViewport
 from gametool.windows import (
     DxcamSource,
     PostMessageInput,
@@ -298,6 +299,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 else SendInputInput(viewport)
             )
             if args.backend == "wgc":
+                if args.input == "postmessage":
+                    locator = PinnedViewport(viewport)
                 if flow.module == "fishing":
                     source = WgcSource(viewport, locator=locator)
                     controller = window_controller

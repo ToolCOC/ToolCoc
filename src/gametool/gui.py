@@ -80,6 +80,7 @@ from gametool.updater.http import fetch_manifest
 from gametool.updater.service import UpdateService
 from gametool.updater.trusted_keys import PUBLIC_KEYS
 from gametool.updater.windows_installer import WindowsInstaller
+from gametool.window_binding import PinnedViewport
 from gametool.windows import (
     LdPlayerZoom,
     PostMessageInput,
@@ -1696,7 +1697,7 @@ class GameToolWindow:
             controller: InputController
             if fast_capture:
                 viewport = locate_viewport()
-                source = WgcSource(viewport, locator=locate_viewport)
+                source = WgcSource(viewport, locator=PinnedViewport(viewport))
                 controller = PostMessageInput(viewport, delay_s=0.01)
             else:
                 source = AdbFrameSource(adb)
@@ -1778,7 +1779,9 @@ class GameToolWindow:
                 viewport = locate_viewport()
                 fallback_source = AdbFrameSource(adb)
                 fallback_input = AdbInput(adb, fallback_source)
-                source = WgcSource(viewport, locator=locate_viewport, fallback=fallback_source)
+                source = WgcSource(
+                    viewport, locator=PinnedViewport(viewport), fallback=fallback_source
+                )
                 controller = WindowOrAdbInput(
                     source, PostMessageInput(viewport, delay_s=0.01), fallback_input
                 )

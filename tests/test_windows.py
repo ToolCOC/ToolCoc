@@ -8,6 +8,7 @@ import pytest
 from gametool import windows
 from gametool.cli import main
 from gametool.core import Frame, Point
+from gametool.window_binding import PinnedViewport
 from gametool.windows import (
     DxcamSource,
     PostMessageInput,
@@ -358,6 +359,14 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     assert second.index == 2
     assert source.last_backend == "wgc"
     assert source.last_capture_reason == "wgc_frame"
+    capture.handlers["on_frame_arrived"](
+        SimpleNamespace(frame_buffer=np.zeros((1029, 598, 4), np.uint8)), None
+    )
+    third = source.latest()
+    assert third is not None and third.image[100, 100, 0] == 42
+    assert not source.window_valid
+    assert source.last_capture_reason == "window_changed"
+    assert source.latest().index == 4
     source.stop()
     assert fallback.stopped
 
@@ -698,3 +707,14 @@ def test_sendinput_fallback_uses_windows_sendinput_api():
     )
     assert user32.moves == [(660, 1090)]
     assert user32.sent == 2
+
+def test_pinned_viewport_keeps_selected_handle_until_client_unavailable():
+    selected = Viewport(42, "LDPlayer", 40, 50, 540, 960)
+    clients = {42: (540, 960), 43: (540, 960)}
+    locator = PinnedViewport(selected, clients.__getitem__)
+    assert locator() == selected
+    clients[42] = (0, 0)
+    assert locator().w == 0
+    assert locator().hwnd == 42
+    clients[42] = (540, 960)
+    assert locator() == selected

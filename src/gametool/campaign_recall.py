@@ -247,6 +247,8 @@ class CampaignDeploymentCountReader:
         else:
             raise ValueError("Campaign count reading requires a frame or a count crop")
         binary = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) > 175
+        # The white roster panel can slide into the bottom of the counter crop.
+        binary[binary.all(axis=1)] = False
         intervals = np.flatnonzero(np.diff(np.r_[False, np.any(binary, axis=0), False])).reshape(
             -1, 2
         )

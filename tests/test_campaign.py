@@ -1339,6 +1339,9 @@ def test_campaign_deployment_count_reader_uses_local_game_glyphs():
     home = cv2.imread(str(assets.parent / "tests/fixtures/campaign_deployed_15.png"))
     assert home is not None
     assert reader.read(home) == 15
+    loading = cv2.imread(str(assets.parent / "tests/fixtures/campaign_loading_15.png"))
+    assert loading is not None
+    assert reader.read(loading) == 15
 
 
 def test_campaign_count_reader_falls_back_to_occupied_slots_for_unknown_digit():

@@ -266,6 +266,10 @@ def _window_capture_geometry(viewport: Viewport) -> WindowCaptureGeometry:
     return WindowCaptureGeometry(int(hwnd), frame_bounds, window_bounds)
 
 
+class WindowGeometryError(RuntimeError):
+    """The captured frame cannot be mapped to the selected client."""
+
+
 def _crop_wgc_game(
     image: np.ndarray, viewport: Viewport, geometry: WindowCaptureGeometry
 ) -> np.ndarray:
@@ -278,9 +282,9 @@ def _crop_wgc_game(
         x0, y0 = viewport.x - left, viewport.y - top
         x1, y1 = x0 + viewport.w, y0 + viewport.h
         if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
-            raise RuntimeError("LDPlayer game viewport moved outside window capture")
+            raise WindowGeometryError("LDPlayer game viewport moved outside window capture")
         return np.ascontiguousarray(image[y0:y1, x0:x1, :3])
-    raise RuntimeError(
+    raise WindowGeometryError(
         f"WGC capture size {width}x{height} does not match LDPlayer window bounds "
         f"{geometry.frame_bounds} or {geometry.window_bounds}"
     )
@@ -405,11 +409,16 @@ class WgcSource:
                     break
                 self.condition.wait(remaining)
             if self.error is not None:
-                raise RuntimeError(str(self.error)) from self.error
-            if self.closed:
+                if self.fallback is None or not isinstance(self.error, WindowGeometryError):
+                    raise RuntimeError(str(self.error)) from self.error
+                self.window_valid = False
+            if self.closed and self.fallback is None:
                 raise RuntimeError("LDPlayer window capture closed")
             captured = self.pending
             self.pending = None
+        if not self.window_valid or self.closed:
+            self.window_valid = False
+            return self._fallback_latest("window_changed")
         if captured is None:
             if self.fallback is None and time.monotonic() - self.last_frame_at >= WGC_FRAME_STALL_TIMEOUT_S:
                 raise RuntimeError("LDPlayer window capture stopped producing frames")
