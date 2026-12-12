@@ -786,6 +786,35 @@ def test_direct_deploy_stops_if_recalled_board_reappears_during_filter(monkeypat
     assert not any(action[0] == "drag" for action in actions)
 
 
+def test_direct_deploy_stops_if_recalled_board_reappears_after_filter(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_direct_deploy import DirectDeploymentError
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    filter_finished = [False]
+    original_latest = source.latest
+
+    def filtered(_source, _controller, current, _x, _should_stop):
+        filter_finished[0] = True
+        return current
+
+    def reverted_latest():
+        if filter_finished[0]:
+            count[0] = 1
+        return original_latest()
+
+    monkeypatch.setattr(campaign_direct_deploy, "_wait_for_element_filter", filtered)
+    source.latest = reverted_latest
+
+    with pytest.raises(DirectDeploymentError, match="count changed") as failure:
+        campaign_direct_deploy.deploy_formation_direct(
+            frame, lookup, source, controller, board, reader
+        )
+
+    assert failure.value.diagnostics["observed_count"] == 1
+    assert not any(action[0] == "drag" for action in actions)
+
+
 def test_direct_deploy_raises_when_drag_does_not_add_unit():
     from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
 

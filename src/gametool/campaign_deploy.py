@@ -70,6 +70,13 @@ def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
         if right - left >= 55 and left >= 10 and right <= 500
     ]
     if len(anchors) < 2:
+        # Checked cards have a narrower dark border than available cards.
+        anchors = [
+            (int(left) + int(right)) // 2 + 16
+            for left, right in runs
+            if 45 <= right - left < 55 and left >= 10 and right <= 500
+        ]
+    if len(anchors) < 2:
         # Level labels can cover the top borders; use the second row instead.
         dark = gray[694, :] < 70
         runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
@@ -78,6 +85,12 @@ def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
             for left, right in runs
             if right - left >= 55 and left >= 10 and right <= 500
         ]
+        if len(anchors) < 2:
+            anchors = [
+                (int(left) + int(right)) // 2 + 16
+                for left, right in runs
+                if 45 <= right - left < 55 and left >= 10 and right <= 500
+            ]
     if len(anchors) < 2:
         return tuple(Point(x, y) for y in (645, 745) for x in anchors)
     first = anchors[0]

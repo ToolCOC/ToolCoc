@@ -1355,6 +1355,32 @@ def test_campaign_count_reader_falls_back_to_occupied_slots_for_unknown_digit():
     assert CampaignBoardDetector._badge_pixels(image, Point(390, 476)) < 50
 
 
+def test_campaign_winter_board_does_not_count_blue_background_as_badges():
+    assets = Path(__file__).resolve().parents[1] / "assets"
+    reader = CampaignDeploymentCountReader(assets)
+    fixtures = assets.parent / "tests/fixtures"
+
+    for filename, expected in (
+        ("campaign_52-1_full_roster.jpg", 15),
+        ("campaign_52-1_first_drag.jpg", 1),
+    ):
+        image = cv2.imread(str(fixtures / filename))
+        assert image is not None
+        assert reader.read(image) == expected
+        assert reader.diagnose(image)["badge_count"] == expected
+
+
+def test_campaign_full_roster_cards_remain_visible_with_narrow_dark_borders():
+    image = cv2.imread(
+        str(Path(__file__).resolve().parent / "fixtures/campaign_52-1_full_roster.jpg")
+    )
+    assert image is not None
+
+    assert _visible_cards(image) == tuple(
+        Point(x, y) for y in (645, 745) for x in (61, 150, 239, 328, 417)
+    )
+
+
 def test_campaign_count_reader_handles_seven_joined_to_slash():
     assets = Path(__file__).resolve().parents[1] / "assets"
     reader = CampaignDeploymentCountReader(assets)

@@ -229,6 +229,8 @@ def report_failure(
     exception: Exception | None = None,
 ) -> None:
     """Queue an exception event; telemetry failures never interrupt the tool."""
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        return
     try:
         client = _client_from_environment(data_dir)
         if client is None:

@@ -859,4 +859,8 @@ class CampaignBoardDetector:
             return 0
         bright = (hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 100)
         yellow_effect = (hsv[:, :, 0] >= 12) & (hsv[:, :, 0] <= 42)
+        blue_background = (hsv[:, :, 0] >= 90) & (hsv[:, :, 0] <= 110) & bright
+        if int(np.count_nonzero(blue_background)) >= bright.size * 2 // 3:
+            # A blue campaign board can otherwise look like a badge in every empty cell.
+            bright &= ~blue_background
         return int(np.count_nonzero(bright & ~yellow_effect))

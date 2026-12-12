@@ -13,6 +13,10 @@ from gametool.core import Clock, Frame, Point, Rect
 from gametool.engine import GatedInput, Runner
 from gametool.vision import TemplateMatcher
 
+FISHING_READ_TIMEOUT_S = 3.0
+FISHING_READ_MAX_GAP_S = 1.5
+RESULT_OVERLAY_TIMEOUT_S = 20.0
+
 
 @dataclass(frozen=True)
 class ProgressObservation:
@@ -92,6 +96,7 @@ class FishingBaitReader:
         for digit, samples in self.templates.items():
             for font in (
                 cv2.FONT_HERSHEY_SIMPLEX,
+                cv2.FONT_HERSHEY_PLAIN,
                 cv2.FONT_HERSHEY_DUPLEX,
                 cv2.FONT_HERSHEY_COMPLEX,
                 cv2.FONT_HERSHEY_TRIPLEX,
@@ -218,6 +223,40 @@ class FishingBaitBudget:
     switch_attempts: int = 0
 
 
+@dataclass
+class StableFishingReading:
+    since: float | None = None
+    last_at: float | None = None
+    candidate: int | None = None
+    matches: int = 0
+
+    def observe(self, value: int | None, at: float) -> int | None:
+        if self.since is None:
+            self.since = at
+        if value is None or (
+            self.last_at is not None and at - self.last_at > FISHING_READ_MAX_GAP_S
+        ):
+            self.candidate = None
+            self.matches = 0
+        if value is not None:
+            if value == self.candidate:
+                self.matches += 1
+            else:
+                self.candidate = value
+                self.matches = 1
+        self.last_at = at
+        return value if self.matches >= 2 else None
+
+    def expired(self, at: float) -> bool:
+        return self.since is not None and at - self.since >= FISHING_READ_TIMEOUT_S
+
+    def reset(self) -> None:
+        self.since = None
+        self.last_at = None
+        self.candidate = None
+        self.matches = 0
+
+
 class FishingTimingPredictor:
     def __init__(self) -> None:
         self.previous: tuple[float, float] | None = None
@@ -300,6 +339,12 @@ class FishingTimingPredictor:
 
 
 class FishingResultDetector:
+    def __init__(self, asset_root: Path | None = None) -> None:
+        root = asset_root or Path(__file__).resolve().parents[2] / "assets"
+        self.close = TemplateMatcher.from_file(
+            root / "common/btn_close.png", [0.9, 1.0, 1.1], 0.82, roi=Rect(205, 870, 130, 90)
+        )
+
     def claim_point(self, image: np.ndarray) -> Point | None:
         height, width = image.shape[:2]
         top = image[
@@ -321,36 +366,20 @@ class FishingResultDetector:
                 return Point(x0 + int(x + w / 2), y0 + int(y + h / 2))
         return None
 
-    def dismiss_point(self, image: np.ndarray) -> Point | None:
-        height, width = image.shape[:2]
+    def result_overlay_visible(self, image: np.ndarray) -> bool:
+        height = image.shape[0]
         top = image[round(height * 0.07) : round(height * 0.18), 40:180]
         top_brightness = float(cv2.cvtColor(top, cv2.COLOR_BGR2GRAY).mean())
         if top_brightness >= 100:
-            return None
-        center = image[
-            round(height * 0.29) : round(height * 0.68),
-            round(width * 0.28) : round(width * 0.72),
-        ]
-        hsv = cv2.cvtColor(center, cv2.COLOR_BGR2HSV)
-        purple = (
-            (hsv[:, :, 0] >= 125)
-            & (hsv[:, :, 0] <= 165)
-            & (hsv[:, :, 1] >= 100)
-            & (hsv[:, :, 2] >= 80)
-        )
-        if float(purple.mean()) >= 0.35:
-            return Point(round(width * 0.5), round(height * 0.96))
+            return False
         panel = image[round(height * 0.33) : round(height * 0.7), 100:440]
-        dark = image[round(height * 0.8) : round(height * 0.88), 55:110]
-        panel_brightness = float(cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY).mean())
-        dark_brightness = float(cv2.cvtColor(dark, cv2.COLOR_BGR2GRAY).mean())
-        if (
-            panel_brightness >= 80
-            and top_brightness < panel_brightness * 0.65
-            and dark_brightness < panel_brightness * 0.6
-        ):
-            return Point(round(width * 0.15), round(height * 0.84))
-        return None
+        return float(cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY).mean()) >= 80
+
+    def dismiss_point(self, image: np.ndarray) -> Point | None:
+        if not self.result_overlay_visible(image):
+            return None
+        close = self.close.match(image)
+        return close.rect.center if close is not None else None
 
 
 class FishingRunner(Runner):
@@ -366,6 +395,7 @@ class FishingRunner(Runner):
         max_clicks_per_minute: int,
         unknown_screen_timeout_s: float,
         text_value: str | None = None,
+        asset_root: Path | None = None,
     ):
         super().__init__(
             screens,
@@ -380,7 +410,7 @@ class FishingRunner(Runner):
         )
         self.progress = progress
         self.predictor = FishingTimingPredictor()
-        self.result = FishingResultDetector()
+        self.result = FishingResultDetector(asset_root)
         self.timing_armed = True
         self.timing_clicks = 0
         self.last_progress_at: float | None = None
@@ -388,30 +418,39 @@ class FishingRunner(Runner):
         self.result_clicks = 0
         self.last_reward_click_at: float | None = None
         self.reward_clicks = 0
+        self.result_overlay_since: float | None = None
         self.awaiting_progress_since: float | None = None
         self.progress_wait_since: float | None = None
         self.fishing_diagnostic: dict[str, Any] = {"state": "waiting_for_bite"}
         self.bait_budget: FishingBaitBudget | None = None
         self.bait_checked = False
+        self.bait_reported = False
+        self.bait_reading = StableFishingReading()
+        self.multiplier_reading = StableFishingReading()
 
     def process(self, frame: Frame) -> None:
         if self.paused_reason or self.finished or frame.index == self.last_index:
             return
         now = self.clock.now()
-        if self.bait_budget is not None and not self.bait_checked:
+        if self.result_overlay_since is None and self.bait_budget is not None and not self.bait_checked:
             cast_button = self.screens["init"]["detectors"][0].detect(frame)
             if cast_button is not None:
                 budget = self.bait_budget
                 if budget.remaining is None:
-                    budget.remaining = budget.reader.read(frame.image, cast_button.rect)
+                    budget.remaining = self.bait_reading.observe(
+                        budget.reader.read(frame.image, cast_button.rect), now
+                    )
                 bait_count = budget.remaining
                 if bait_count is None:
-                    self._pause("fishing bait count unreadable", frame)
+                    self.last_index = frame.index
+                    if self.bait_reading.expired(now):
+                        self._pause("fishing bait count unreadable", frame)
                     return
-                if budget.switch_at is None and budget.switch_attempts == 0:
+                if not self.bait_reported:
                     self.events.append(
                         {"event": "bait_count", "count": bait_count, "estimated": budget.casts > 0, "at": now}
                     )
+                    self.bait_reported = True
                 if budget.stop_at is not None and bait_count <= budget.stop_at:
                     self.last_index = frame.index
                     self.finished = True
@@ -426,9 +465,13 @@ class FishingRunner(Runner):
                         frame,
                     )
                     return
-                multiplier = budget.reader.multiplier(frame.image, cast_button.rect)
+                multiplier = self.multiplier_reading.observe(
+                    budget.reader.multiplier(frame.image, cast_button.rect), now
+                )
                 if multiplier is None:
-                    self._pause("fishing multiplier unreadable", frame)
+                    self.last_index = frame.index
+                    if self.multiplier_reading.expired(now):
+                        self._pause("fishing multiplier unreadable", frame)
                     return
                 if budget.target_multiplier is not None and multiplier != budget.target_multiplier:
                     if budget.switch_at is not None:
@@ -457,6 +500,7 @@ class FishingRunner(Runner):
                     budget.switch_at = now
                     budget.switch_value = multiplier
                     budget.switch_attempts += 1
+                    self.multiplier_reading.reset()
                     self.events.append(
                         {"event": "fishing_multiplier_switch", "from": multiplier, "target": budget.target_multiplier, "at": now}
                     )
@@ -478,6 +522,10 @@ class FishingRunner(Runner):
             self.last_index = frame.index
             self.unknown_since = None
             self.waiting_screen = None
+            if self.result_overlay_since is None:
+                self.result_overlay_since = now
+            self.progress_wait_since = None
+            self.awaiting_progress_since = None
             if self.last_reward_click_at is None or now - self.last_reward_click_at >= 5:
                 if self.reward_clicks >= 3:
                     self._pause("fishing reward did not close", frame)
@@ -493,11 +541,20 @@ class FishingRunner(Runner):
                     self.reward_clicks += 1
             return
         dismiss_point = self.result.dismiss_point(frame.image)
-        if dismiss_point is not None:
+        if dismiss_point is not None or self.result.result_overlay_visible(frame.image):
             self.last_index = frame.index
             self.unknown_since = None
             self.waiting_screen = None
-            if self.last_result_click_at is None or now - self.last_result_click_at >= 5:
+            if self.result_overlay_since is None:
+                self.result_overlay_since = now
+            self.progress_wait_since = None
+            self.awaiting_progress_since = None
+            if now - self.result_overlay_since >= RESULT_OVERLAY_TIMEOUT_S:
+                self._pause("fishing result did not close", frame)
+                return
+            if dismiss_point is not None and (
+                self.last_result_click_at is None or now - self.last_result_click_at >= 5
+            ):
                 if self.result_clicks >= 3:
                     self._pause("fishing result did not close", frame)
                     return
@@ -510,6 +567,15 @@ class FishingRunner(Runner):
                     self.last_clicked_screen = "result"
                     self.last_result_click_at = now
                     self.result_clicks += 1
+            return
+        if self.result_overlay_since is not None:
+            self.last_index = frame.index
+            home = self.screens["init"]["detectors"][0].detect(frame)
+            if home is not None:
+                self.finished = True
+                self.finished_reason = "returned_to_home"
+            elif now - self.result_overlay_since >= RESULT_OVERLAY_TIMEOUT_S:
+                self._pause("fishing result did not close", frame)
             return
         observation = self.progress.observe(frame.image)
         if observation is None:

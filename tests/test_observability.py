@@ -23,6 +23,7 @@ class FakePosthog:
 
 
 def test_error_report_contains_local_logs_and_trace(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     client = FakePosthog()
     monkeypatch.setattr(observability, "_client_from_environment", lambda _: client)
     monkeypatch.setattr("gametool.desktop.data_root", lambda: tmp_path)
@@ -52,6 +53,21 @@ def test_error_report_contains_local_logs_and_trace(tmp_path: Path, monkeypatch:
     assert "password=[REDACTED]" in logs["events.jsonl"]["content"]
     assert "private" not in logs["events.jsonl"]["content"]
     assert '"token":"[REDACTED]"' in logs["events.jsonl"]["content"]
+
+
+def test_pytest_error_is_logged_locally_without_posthog(tmp_path: Path, monkeypatch: Any) -> None:
+    client = FakePosthog()
+    monkeypatch.setenv("PYTEST_CURRENT_TEST", "test_campaign_timeout")
+    monkeypatch.setattr(observability, "_client_from_environment", lambda _: client)
+    monkeypatch.setattr("gametool.desktop.data_root", lambda: tmp_path)
+    output = tmp_path / "campaign" / "output"
+
+    write_log_event(output, {"event": "campaign_battle_timeout"})
+
+    assert (output / "events.jsonl").read_text(encoding="utf-8") == (
+        '{"event": "campaign_battle_timeout"}\n'
+    )
+    assert client.captured == []
 
 
 def test_blank_project_token_disables_posthog(tmp_path: Path, monkeypatch: Any) -> None:

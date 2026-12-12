@@ -396,6 +396,16 @@ def deploy_formation_direct(
                 raise InterruptedError("Campaign deployment stopped")
             if time.monotonic() >= deadline:
                 raise RuntimeError("Direct deployment timed out")
+            fresh = source.latest()
+            if fresh is not None:
+                current = fresh
+            observed_count = count_reader.read(current.image)
+            if observed_count != count:
+                raise DirectDeploymentError(
+                    "Campaign deployment count changed while scanning roster",
+                    current,
+                    {"expected_count": count, "observed_count": observed_count},
+                )
             cards = _visible_cards(current.image)
             if not cards:
                 raise RuntimeError("Campaign roster is unrecognized")

@@ -64,6 +64,216 @@ def test_fishing_bait_reader_accepts_narrow_ones_from_pause_capture():
     assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == 211
 
 
+def test_fishing_bait_reader_reads_532_from_small_window_capture():
+    image = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_pause_bait_532.png"))
+    assert image is not None
+
+    assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == 532
+
+
+def test_fishing_init_confirms_bait_before_casting():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_pause_bait_532.png"))
+    assert home is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 1)
+
+    runner.process(Frame(home, 0, 1))
+    assert runner.paused_reason is None
+    assert taps == []
+    clock.value = 0.1
+    runner.process(Frame(home, 0.1, 2))
+
+    assert runner.paused_reason is None
+    assert runner.bait_budget.remaining == 532
+    assert taps == []
+    clock.value = 0.2
+    runner.process(Frame(home, 0.2, 3))
+
+    assert runner.bait_budget.remaining == 531
+    assert len(taps) == 1
+    assert len([event for event in runner.events if event["event"] == "bait_count" and not event["estimated"]]) == 1
+
+
+def test_fishing_init_pauses_only_after_bait_stays_unreadable():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_pause_bait_532.png"))
+    assert home is not None
+    home[848:875, 246:326] = 0
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            raise AssertionError("cast while bait is unknown")
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 1)
+
+    runner.process(Frame(home, 0, 1))
+    assert runner.paused_reason is None
+    clock.value = 3.1
+    runner.process(Frame(home, 3.1, 2))
+    assert runner.paused_reason == "fishing bait count unreadable"
+
+
+def test_fishing_init_confirms_bait_on_slow_adb_frames():
+    root = Path(__file__).resolve().parents[1]
+    home = cv2.imread(str(root / "tests/fixtures/fishing_pause_bait_532.png"))
+    assert home is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 1)
+
+    for index, timestamp in enumerate((0.0, 0.547, 1.094, 1.641), start=1):
+        clock.value = timestamp
+        runner.process(Frame(home, timestamp, index))
+
+    assert runner.paused_reason is None
+    assert len(taps) == 1
+    assert runner.bait_budget.remaining == 531
+
+
+def test_fishing_init_waits_for_unreadable_multiplier_then_uses_clear_frames():
+    root = Path(__file__).resolve().parents[1]
+    unclear = cv2.imread(str(root / "tests/fixtures/fishing_pause_multiplier_x3.png"))
+    clear = cv2.imread(str(root / "tests/fixtures/fishing_multiplier_x3_clear.png"))
+    assert unclear is not None and clear is not None
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def __init__(self):
+            self.taps = []
+
+        def tap(self, point):
+            self.taps.append(point)
+
+    clock = Clock()
+    control = Input()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(control, ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 3, remaining=509)
+
+    for index, (time, image) in enumerate(((0.0, unclear), (0.1, clear), (0.2, clear)), 1):
+        clock.value = time
+        runner.process(Frame(image, time, index))
+
+    assert runner.paused_reason is None
+    assert runner.bait_budget.per_cast == 3
+    assert len(control.taps) == 1
+
+
+def test_fishing_init_pauses_when_multiplier_never_becomes_readable():
+    root = Path(__file__).resolve().parents[1]
+    unclear = cv2.imread(str(root / "tests/fixtures/fishing_pause_multiplier_x3.png"))
+    assert unclear is not None
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            raise AssertionError("cast while multiplier is unknown")
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 3, remaining=509)
+
+    runner.process(Frame(unclear, 0, 1))
+    assert runner.paused_reason is None
+    clock.value = 3.1
+    runner.process(Frame(unclear, 3.1, 2))
+    assert runner.paused_reason == "fishing multiplier unreadable"
+
+
+def test_fishing_multiplier_switch_ignores_badge_transition_frame():
+    root = Path(__file__).resolve().parents[1]
+    clear = cv2.imread(str(root / "tests/fixtures/fishing_multiplier_x3_clear.png"))
+    transition = cv2.imread(str(root / "tests/fixtures/fishing_multiplier_x3_transition.png"))
+    assert clear is not None and transition is not None
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def __init__(self):
+            self.taps = []
+
+        def tap(self, point):
+            self.taps.append(point)
+
+    clock = Clock()
+    control = Input()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(control, ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 1, remaining=512)
+
+    for index, (time, image) in enumerate(((0.0, clear), (0.1, clear), (0.2, transition)), 1):
+        clock.value = time
+        runner.process(Frame(image, time, index))
+
+    assert runner.paused_reason is None
+    assert len(control.taps) == 1
+    assert runner.bait_budget.switch_at == 0.1
+
+
 def test_fishing_bait_reader_ignores_cast_decoration_around_210():
     image = cv2.imread(str(Path(__file__).parent / "fixtures/fishing_cast_210.png"))
     assert image is not None
@@ -98,7 +308,7 @@ def test_fishing_budget_switches_multiplier_before_cast_and_stops_at_or_below_li
             taps.append(point)
 
     class Reader:
-        values = iter((1, 5, 100))
+        values = iter((1, 1, 5, 5, 100, 100))
 
         def read(self, image, cast_button):
             return 1000
@@ -117,7 +327,7 @@ def test_fishing_budget_switches_multiplier_before_cast_and_stops_at_or_below_li
     budget = FishingBaitBudget(Reader(), 900, 100)
     runner = make_runner()
     runner.bait_budget = budget
-    for index, timestamp in enumerate((0, 2, 4), start=1):
+    for index, timestamp in enumerate((0, 0.1, 0.2, 2, 2.1, 4, 4.1), start=1):
         clock.value = timestamp
         runner.process(Frame(home, timestamp, index))
 
@@ -155,7 +365,7 @@ def test_fishing_budget_reports_unavailable_multiplier_without_casting():
             taps.append(point)
 
     class Reader:
-        values = iter((1, 5, 1))
+        values = iter((1, 1, 5, 5, 1, 1))
 
         def read(self, image, cast_button):
             return 150
@@ -169,7 +379,7 @@ def test_fishing_budget_reports_unavailable_multiplier_without_casting():
         flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
     )
     runner.bait_budget = FishingBaitBudget(Reader(), None, 100)
-    for index, timestamp in enumerate((0, 2, 4), start=1):
+    for index, timestamp in enumerate((0, 0.1, 0.2, 2, 2.1, 4, 4.1), start=1):
         clock.value = timestamp
         runner.process(Frame(home, timestamp, index))
 
@@ -619,8 +829,8 @@ def test_fishing_runner_dismisses_dynamic_result_in_dark_area():
     runner.process(Frame(result, clock.now(), 3))
 
     assert len(taps) == 3
-    assert 50 <= taps[2].x <= 110
-    assert 750 <= taps[2].y <= 860
+    assert 245 <= taps[2].x <= 295
+    assert 890 <= taps[2].y <= 945
     assert not runner.finished
 
     clock.value = 3.2
@@ -708,6 +918,127 @@ def test_fishing_competition_result_closes_at_bottom_x(fixture):
     assert detector.dismiss_point(home) is None
 
 
+@pytest.mark.parametrize(
+    "fixture",
+    ["fishing_result_orange_before.png", "fishing_result_orange_after.png"],
+)
+def test_fishing_result_with_bright_confetti_closes_at_bottom_x(fixture):
+    image = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))
+    assert image is not None
+
+    point = FishingResultDetector().dismiss_point(image)
+
+    assert point is not None and 245 <= point.x <= 295 and 890 <= point.y <= 945
+
+
+def test_fishing_result_waits_through_obscured_close_button_without_progress_pause():
+    root = Path(__file__).resolve().parents[1]
+    result = cv2.imread(str(root / "tests/fixtures/fishing_result_orange_before.png"))
+    home = cv2.imread(str(root / "tests/fixtures/fishing_pause_bait_532.png"))
+    assert result is not None and home is not None
+    obscured = cv2.imread(str(root / "tests/fixtures/fishing_result_orange_after.png"))
+    assert obscured is not None
+    obscured[890:950, 235:305] = 0
+    taps = []
+
+    class Clock:
+        value = 11.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.last_clicked_screen = "timing"
+    runner.progress_wait_since = 0
+
+    runner.process(Frame(result, 11, 1))
+    clock.value = 12
+    runner.process(Frame(obscured, 12, 2))
+    assert runner.paused_reason is None
+    assert len(taps) == 1
+
+    clock.value = 13
+    runner.process(Frame(home, 13, 3))
+    assert runner.finished_reason == "returned_to_home"
+
+
+def test_fishing_result_can_appear_with_close_button_temporarily_hidden():
+    root = Path(__file__).resolve().parents[1]
+    result = cv2.imread(str(root / "tests/fixtures/fishing_result_orange_after.png"))
+    home = cv2.imread(str(root / "tests/fixtures/fishing_pause_bait_532.png"))
+    assert result is not None and home is not None
+    obscured = result.copy()
+    obscured[890:950, 235:305] = 0
+    taps = []
+
+    class Clock:
+        value = 11.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.last_clicked_screen = "timing"
+    runner.progress_wait_since = 0
+
+    runner.process(Frame(obscured, 11, 1))
+    assert runner.paused_reason is None
+    assert taps == []
+    clock.value = 12
+    runner.process(Frame(result, 12, 2))
+    assert len(taps) == 1 and 245 <= taps[0].x <= 295
+    clock.value = 13
+    runner.process(Frame(home, 13, 3))
+    assert runner.finished_reason == "returned_to_home"
+
+
+def test_fishing_result_with_hidden_close_button_has_a_bounded_wait():
+    root = Path(__file__).resolve().parents[1]
+    result = cv2.imread(str(root / "tests/fixtures/fishing_result_orange_after.png"))
+    assert result is not None
+    result[890:950, 235:305] = 0
+
+    class Clock:
+        value = 11.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            raise AssertionError("clicked without a visible close button")
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.last_clicked_screen = "timing"
+    runner.progress_wait_since = 0
+
+    runner.process(Frame(result, 11, 1))
+    assert runner.paused_reason is None
+    clock.value = 32
+    runner.process(Frame(result, 32, 2))
+    assert runner.paused_reason == "fishing result did not close"
+
+
 def test_fishing_competition_home_reads_bait_and_multiplier():
     root = Path(__file__).resolve().parents[1]
     image = FrameNormalizer().normalize(
@@ -768,4 +1099,4 @@ def test_fishing_runner_finishes_after_competition_result_returns_home():
     runner.process(Frame(home, clock.now(), 2))
     assert runner.paused_reason is None
     assert runner.finished_reason == "returned_to_home"
-    assert runner.bait_budget.remaining == 13
+    assert runner.bait_budget.remaining is None

@@ -320,6 +320,7 @@ def compile_flow(
             safety.max_clicks_per_minute,
             safety.unknown_screen_timeout_s,
             text_value=text_value,
+            asset_root=asset_root,
         )
     return Runner(
         screens,
