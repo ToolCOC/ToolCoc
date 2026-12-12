@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -14,6 +15,7 @@ from tkinter import messagebox
 
 from gametool.desktop import DesktopControl, find_adb
 from gametool.gui import GameToolWindow
+from gametool.updater.startup import run_startup_gate
 
 
 def _show_loss_limit_dialog(stage: str | None) -> None:
@@ -33,6 +35,13 @@ def _show_loss_limit_dialog(stage: str | None) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if sys.platform == "win32":
+        try:
+            if not run_startup_gate():
+                return 0
+        except Exception as error:  # noqa: BLE001 - block campaign before any worker starts
+            print(f"Không thể xác minh phiên bản hoặc cập nhật GameTool: {error}", file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description="Run the campaign worker on an AVD")
     parser.add_argument("serial", nargs="?", default="emulator-5554")
     parser.add_argument("--adb", type=Path)

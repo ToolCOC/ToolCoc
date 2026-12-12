@@ -1,3 +1,4 @@
+import ctypes
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +50,47 @@ def test_window_locator_requires_game_child_when_root_looks_portrait():
 
     with pytest.raises(ValueError, match="game viewport"):
         select_viewport(windows)
+
+
+def test_window_locator_uses_selected_handle_when_ldplayer_title_is_custom(monkeypatch):
+    class Function:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def __call__(self, *args):
+            return self.callback(*args)
+
+    titles = {42: "clone 22kg team", 43: "", 99: "LDPlayer guide", 100: ""}
+    sizes = {42: (700, 1000), 43: (540, 960), 99: (700, 1000), 100: (540, 960)}
+
+    class User32:
+        SetProcessDPIAware = Function(lambda: True)
+        EnumWindows = Function(lambda callback, _: [callback(hwnd, 0) for hwnd in (42, 99)])
+        EnumChildWindows = Function(
+            lambda root, callback, _: [callback(hwnd, 0) for hwnd in ({42: [43], 99: [100]}[root])]
+        )
+        GetWindowTextLengthW = Function(lambda hwnd: len(titles[hwnd]))
+        GetWindowTextW = Function(
+            lambda hwnd, buffer, _: setattr(buffer, "value", titles[hwnd]) or len(titles[hwnd])
+        )
+        IsWindowVisible = Function(lambda hwnd: True)
+        GetClientRect = Function(
+            lambda hwnd, rect: (
+                setattr(rect._obj, "right", sizes[hwnd][0]),
+                setattr(rect._obj, "bottom", sizes[hwnd][1]),
+                True,
+            )[-1]
+        )
+        ClientToScreen = Function(lambda hwnd, point: True)
+
+    monkeypatch.setattr(windows.sys, "platform", "win32")
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: User32(), raising=False)
+    monkeypatch.setattr(ctypes, "WINFUNCTYPE", lambda *_args: lambda callback: callback, raising=False)
+
+    assert windows.locate_viewport(root_hwnd=42).hwnd == 43
+    assert windows.locate_viewport().hwnd == 100
+    with pytest.raises(ValueError, match="window handle 777"):
+        windows.locate_viewport(root_hwnd=777)
 
 
 def test_dxcam_selects_monitor_containing_ldplayer_and_uses_local_coordinates(monkeypatch):

@@ -108,10 +108,18 @@ def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
 
     monkeypatch.setattr("gametool.gui.sys.platform", "win32")
     monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "clone 22kg team")
     )
     monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
-    monkeypatch.setattr("gametool.gui.locate_viewport", lambda: viewport)
+    monkeypatch.setattr(
+        "gametool.gui.find_ldplayer_windows",
+        lambda: [SimpleNamespace(hwnd=42, title="clone 22kg team")],
+    )
+    def locate_viewport(*, root_hwnd):
+        observed["root_hwnd"] = root_hwnd
+        return viewport
+
+    monkeypatch.setattr("gametool.gui.locate_viewport", locate_viewport)
     monkeypatch.setattr("gametool.gui.WgcSource", FakeSource, raising=False)
     monkeypatch.setattr("gametool.gui.PostMessageInput", FakeInput)
     monkeypatch.setattr("gametool.gui.run_session", fake_run_session)
@@ -132,6 +140,7 @@ def test_fishing_worker_uses_only_wgc_capture_and_window_input_on_windows(
     assert observed["source"].viewport == viewport
     assert observed["input"].delay_s <= 0.02
     assert observed["verify_resolution"] is False
+    assert observed["root_hwnd"] == 42
 
 
 @pytest.mark.parametrize("popup", ["reward", "result"])

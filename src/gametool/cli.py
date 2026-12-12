@@ -26,6 +26,7 @@ from gametool.desktop import (
     write_log_event,
 )
 from gametool.engine import ClickGate, GatedInput, RealClock
+from gametool.updater.startup import run_startup_gate
 from gametool.vision import FrameNormalizer
 from gametool.window_binding import PinnedViewport
 from gametool.windows import (
@@ -206,6 +207,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if sys.platform == "win32":
+        try:
+            if not run_startup_gate():
+                return 0
+        except Exception as error:  # noqa: BLE001 - block every terminal command until verified
+            print(f"Không thể xác minh phiên bản hoặc cập nhật GameTool: {error}", file=sys.stderr)
+            return 1
     args = _parser().parse_args(argv)
     last_frame: Frame | None = None
     capture_monitor: CaptureMonitor | None = None

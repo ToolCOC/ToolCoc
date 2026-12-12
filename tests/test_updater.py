@@ -20,6 +20,7 @@ from gametool.updater import (
 )
 from gametool.updater.http import _open_https, download
 from gametool.updater.service import UpdateService
+from gametool.updater.startup import UpdateGateError, check_startup
 
 
 def signed_manifest(key: Ed25519PrivateKey, **changes: object) -> bytes:
@@ -192,7 +193,140 @@ def test_service_reports_available_and_rejects_duplicate_check(tmp_path: Path) -
     )
     service.check(manual=True)
     assert events[-1]["event"] == "update_available"
+    assert {"event": "update_allowed"} in events
     assert service.manifest is not None
+
+
+def test_service_requires_native_update_below_minimum(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    app = {
+        "latest_version": "2.1.0",
+        "min_supported_version": "2.1.0",
+        "url": "https://example.com/GameToolUpdate.exe",
+        "sha256": "a" * 64,
+        "size": 10,
+        "notes": [],
+    }
+    events: list[dict] = []
+    service = UpdateService(
+        lambda: signed_manifest(key, app=app),
+        [key.public_key().public_bytes_raw()],
+        JsonStateStore(tmp_path / "state.json"),
+        "2.0.0",
+        events.append,
+    )
+
+    service.check()
+
+    assert events[-1]["event"] == "update_mandatory"
+    assert not any(event["event"] == "update_allowed" for event in events)
+
+
+def test_service_keeps_usage_blocked_when_offline_with_only_old_cached_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    raw = signed_manifest(key)
+    store = JsonStateStore(tmp_path / "state.json")
+    store.update(cached_manifest=base64.b64encode(raw).decode(), max_sequence=2)
+    events: list[dict] = []
+    monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
+
+    def offline() -> bytes:
+        raise OSError("offline")
+
+    service = UpdateService(
+        offline, [key.public_key().public_bytes_raw()], store, "2.0.0", events.append
+    )
+    service.check()
+
+    assert events[-1]["event"] == "update_error"
+    assert not any(event["event"] == "update_allowed" for event in events)
+
+
+def test_startup_gate_runs_native_installer_before_allowing_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    app = {
+        "latest_version": "2.1.0",
+        "min_supported_version": "2.1.0",
+        "url": "https://example.com/GameToolUpdate.exe",
+        "sha256": "a" * 64,
+        "size": 10,
+        "notes": [],
+    }
+    setup = tmp_path / "GameToolUpdate.exe"
+    setup.write_bytes(b"installer")
+    downloads: list[tuple[str, Path]] = []
+    monkeypatch.setattr(
+        UpdateService,
+        "download_release",
+        lambda self, kind, root: downloads.append((kind, root)) or setup,
+    )
+    launched: list[Path] = []
+
+    allowed = check_startup(
+        lambda: signed_manifest(key, app=app),
+        [key.public_key().public_bytes_raw()],
+        JsonStateStore(tmp_path / "state.json"),
+        "2.0.0",
+        tmp_path,
+        launched.append,
+    )
+
+    assert allowed is False
+    assert downloads == [("app", tmp_path)]
+    assert launched == [setup]
+
+
+def test_startup_gate_rejects_unverified_version_without_launching_main_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
+
+    def offline() -> bytes:
+        raise OSError("offline")
+
+    with pytest.raises(UpdateGateError, match="xác minh"):
+        check_startup(
+            offline,
+            [key.public_key().public_bytes_raw()],
+            JsonStateStore(tmp_path / "state.json"),
+            "2.0.0",
+            tmp_path,
+            lambda _path: pytest.fail("Installer must not launch"),
+        )
+
+
+def test_startup_gate_allows_supported_version(tmp_path: Path) -> None:
+    key = Ed25519PrivateKey.generate()
+    allowed = check_startup(
+        lambda: signed_manifest(key),
+        [key.public_key().public_bytes_raw()],
+        JsonStateStore(tmp_path / "state.json"),
+        "2.0.0",
+        tmp_path,
+        lambda _path: pytest.fail("Supported version must not install"),
+    )
+    assert allowed is True
+
+
+@pytest.mark.parametrize("module_name", ["gametool.cli", "gametool.campaign_cli"])
+def test_windows_module_entrypoints_stop_before_running_when_update_is_required(
+    module_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+    import io
+    from types import SimpleNamespace
+
+    module = importlib.import_module(module_name)
+    monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32", stderr=io.StringIO()), raising=False)
+    monkeypatch.setattr(module, "run_startup_gate", lambda: False, raising=False)
+    monkeypatch.setattr(module, "_parser", lambda: pytest.fail("Module started"), raising=False)
+
+    assert module.main() == 0
 
 
 def test_service_retries_transient_manifest_failure(

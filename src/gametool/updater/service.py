@@ -43,6 +43,7 @@ class UpdateService:
         if not self._lock.acquire(blocking=False):
             return
         try:
+            self.manifest = None
             self.emit({"event": "update_checking", "manual": manual})
             state = self.state.read()
             try:
@@ -61,33 +62,36 @@ class UpdateService:
                 logger.exception("Update check unavailable")
                 cached = state.get("cached_manifest")
                 if not isinstance(cached, str):
-                    if manual:
-                        self.emit({"event": "update_error", "message": str(error)})
-                    return
+                    raise ManifestError("Không thể xác minh phiên bản. Hãy kiểm tra kết nối và thử lại.") from error
                 manifest = parse_manifest(
                     base64.b64decode(cached),
                     self.keys,
                     int(state.get("max_sequence", 0)),
                     self.version,
                 )
+                if not manifest.disabled and Version(self.version) >= Version(
+                    manifest.app.min_supported_version
+                ):
+                    raise ManifestError("Cần kết nối để xác minh phiên bản còn được hỗ trợ.") from error
             self.manifest = manifest
             if manifest.disabled:
                 self.emit({"event": "update_blocked", "message": manifest.message})
             elif Version(self.version) < Version(manifest.app.min_supported_version):
                 self.emit({"event": "update_mandatory", "manifest": manifest})
-            elif Version(self.version) < Version(manifest.app.latest_version):
-                if manual or manifest.app.latest_version not in self.dismissed:
-                    self.emit({"event": "update_available", "manifest": manifest})
-            elif manifest.assets.version > int(state.get("assets_version", 0)) and Version(
-                self.version
-            ) >= Version(manifest.assets.requires_app):
-                self.emit({"event": "assets_available", "manifest": manifest})
-            elif manual:
-                self.emit({"event": "update_current", "version": self.version})
+            else:
+                self.emit({"event": "update_allowed"})
+                if Version(self.version) < Version(manifest.app.latest_version):
+                    if manual or manifest.app.latest_version not in self.dismissed:
+                        self.emit({"event": "update_available", "manifest": manifest})
+                elif manifest.assets.version > int(state.get("assets_version", 0)) and Version(
+                    self.version
+                ) >= Version(manifest.assets.requires_app):
+                    self.emit({"event": "assets_available", "manifest": manifest})
+                elif manual:
+                    self.emit({"event": "update_current", "version": self.version})
         except Exception as error:
             logger.exception("Update check failed")
-            if manual:
-                self.emit({"event": "update_error", "message": str(error)})
+            self.emit({"event": "update_error", "message": str(error)})
         finally:
             self._lock.release()
 

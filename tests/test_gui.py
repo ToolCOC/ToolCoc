@@ -18,6 +18,40 @@ from gametool.desktop import DesktopControl, DesktopSettings, load_settings
 from gametool.gui import GameToolWindow
 
 
+def test_main_does_not_create_game_window_before_forced_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gametool.gui import main
+
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.run_startup_gate", lambda: False, raising=False)
+    monkeypatch.setattr("gametool.gui.tk.Tk", lambda: pytest.fail("Main GUI must stay closed"))
+
+    main()
+
+
+def test_main_stays_closed_when_startup_check_fails_and_user_cancels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from gametool.gui import main
+
+    def fail_check() -> bool:
+        raise OSError("offline")
+
+    prompts: list[str] = []
+    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.gui.run_startup_gate", fail_check)
+    monkeypatch.setattr("gametool.gui.tk.Tk", lambda: pytest.fail("Main GUI must stay closed"))
+    monkeypatch.setattr(
+        "gametool.gui.messagebox.askretrycancel",
+        lambda _title, message: prompts.append(message) or False,
+    )
+
+    main()
+
+    assert prompts and "offline" in prompts[0]
+
+
 def test_campaign_home_log_identifies_formation_screen():
     window = object.__new__(GameToolWindow)
     window.messages = Queue()
@@ -889,8 +923,15 @@ def test_campaign_worker_retries_still_visible_chapter_battle_button_with_adb(tm
     window.campaign_control = SimpleNamespace(stop_event=StopEvent())
     monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(gui.sys, "platform", "win32")
-    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
-    monkeypatch.setattr(gui, "locate_viewport", lambda: object())
+    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "clone 22kg team"))
+    monkeypatch.setattr(gui, "find_ldplayer_windows", lambda: [SimpleNamespace(hwnd=42)])
+    selected_windows = []
+
+    def locate_viewport(*, root_hwnd):
+        selected_windows.append(root_hwnd)
+        return object()
+
+    monkeypatch.setattr(gui, "locate_viewport", locate_viewport)
     monkeypatch.setattr(gui, "AdbClient", Adb)
     monkeypatch.setattr(gui, "AdbFrameSource", Source)
     monkeypatch.setattr(gui, "WgcSource", Source)
@@ -903,6 +944,7 @@ def test_campaign_worker_retries_still_visible_chapter_battle_button_with_adb(tm
     assert [backend for backend, _ in taps] == ["window", "adb"]
     assert all(200 < point.x < 340 and 810 < point.y < 880 for _, point in taps)
     assert clock[0] >= 2
+    assert selected_windows == [42]
 
 
 def test_campaign_worker_retries_still_visible_boss_button_with_adb(tmp_path, monkeypatch):
@@ -984,7 +1026,8 @@ def test_campaign_worker_retries_still_visible_boss_button_with_adb(tmp_path, mo
     monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(gui.sys, "platform", "win32")
     monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
-    monkeypatch.setattr(gui, "locate_viewport", lambda: object())
+    monkeypatch.setattr(gui, "find_ldplayer_windows", lambda: [SimpleNamespace(hwnd=42)])
+    monkeypatch.setattr(gui, "locate_viewport", lambda *, root_hwnd: object())
     monkeypatch.setattr(gui, "AdbClient", Adb)
     monkeypatch.setattr(gui, "AdbFrameSource", Source)
     monkeypatch.setattr(gui, "WgcSource", Source)
@@ -1075,7 +1118,8 @@ def test_campaign_worker_retries_continue_until_victory_screen_disappears(
     monkeypatch.setattr(gui.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(gui.sys, "platform", platform)
     monkeypatch.setattr(gui, "discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer"))
-    monkeypatch.setattr(gui, "locate_viewport", lambda: object())
+    monkeypatch.setattr(gui, "find_ldplayer_windows", lambda: [SimpleNamespace(hwnd=42)])
+    monkeypatch.setattr(gui, "locate_viewport", lambda *, root_hwnd: object())
     monkeypatch.setattr(gui, "AdbClient", Adb)
     monkeypatch.setattr(gui, "AdbFrameSource", Source)
     monkeypatch.setattr(gui, "WgcSource", Source)

@@ -23,6 +23,9 @@ DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\GameTool.exe
 SetupIconFile=..\assets\logo.ico
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal\gametool-*.dist-info"
+
 [Files]
 Source: "..\dist\GameTool\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

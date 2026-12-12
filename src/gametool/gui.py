@@ -78,6 +78,7 @@ from gametool.tatari_assets import TatariCatalog, TatariReference
 from gametool.updater import AssetsInstaller, JsonStateStore
 from gametool.updater.http import fetch_manifest
 from gametool.updater.service import UpdateService
+from gametool.updater.startup import run_startup_gate
 from gametool.updater.trusted_keys import PUBLIC_KEYS
 from gametool.updater.windows_installer import WindowsInstaller
 from gametool.window_binding import PinnedViewport
@@ -1696,7 +1697,10 @@ class GameToolWindow:
             source: AdbFrameSource | WgcSource
             controller: InputController
             if fast_capture:
-                viewport = locate_viewport()
+                windows = find_ldplayer_windows()
+                if len(windows) != 1:
+                    raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
+                viewport = locate_viewport(root_hwnd=windows[0].hwnd)
                 source = WgcSource(viewport, locator=PinnedViewport(viewport))
                 controller = PostMessageInput(viewport, delay_s=0.01)
             else:
@@ -1776,7 +1780,10 @@ class GameToolWindow:
             fallback_source: AdbFrameSource | None = None
             fallback_input: AdbInput | None = None
             if fast_capture:
-                viewport = locate_viewport()
+                windows = find_ldplayer_windows()
+                if len(windows) != 1:
+                    raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
+                viewport = locate_viewport(root_hwnd=windows[0].hwnd)
                 fallback_source = AdbFrameSource(adb)
                 fallback_input = AdbInput(adb, fallback_source)
                 source = WgcSource(
@@ -2869,6 +2876,18 @@ class GameToolWindow:
 def main() -> None:
     (data_root() / "logs").mkdir(parents=True, exist_ok=True)
     logging.basicConfig(filename=data_root() / "logs" / "update.log", level=logging.INFO)
+    while True:
+        try:
+            if not run_startup_gate():
+                return
+            break
+        except Exception as error:
+            logging.getLogger(__name__).exception("Startup update gate failed")
+            if not messagebox.askretrycancel(
+                "Không thể mở GameTool",
+                f"Chưa xác minh được phiên bản hoặc cập nhật thất bại: {error}\n\nBấm Thử lại khi đã có kết nối.",
+            ):
+                return
     root = tk.Tk()
     if sys.platform == "win32":
         cast(Any, root).iconbitmap(default=str(resource_root() / "assets" / "logo.ico"))

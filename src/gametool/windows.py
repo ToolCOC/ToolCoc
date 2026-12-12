@@ -50,7 +50,7 @@ def select_viewport(candidates: list[Viewport]) -> Viewport:
     return max(portrait, key=lambda item: item.w * item.h)
 
 
-def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
+def locate_viewport(title_regex: str = "LDPlayer", *, root_hwnd: int | None = None) -> Viewport:
     if sys.platform != "win32":
         raise RuntimeError("Window capture is available only on Windows")
     from ctypes import wintypes
@@ -86,12 +86,19 @@ def locate_viewport(title_regex: str = "LDPlayer") -> Viewport:
         return buffer.value
 
     def _root(hwnd: int, _parameter: int) -> bool:
-        if user32.IsWindowVisible(hwnd) and re.search(title_regex, _title(hwnd), re.IGNORECASE):
+        matches = (
+            hwnd == root_hwnd
+            if root_hwnd is not None
+            else re.search(title_regex, _title(hwnd), re.IGNORECASE)
+        )
+        if user32.IsWindowVisible(hwnd) and matches:
             roots.append(hwnd)
         return True
 
     user32.EnumWindows(callback_type(_root), 0)
     if len(roots) != 1:
+        if root_hwnd is not None:
+            raise ValueError(f"Expected emulator window handle {root_hwnd}, found {len(roots)}")
         raise ValueError(
             f"Expected one emulator window matching {title_regex!r}, found {len(roots)}"
         )

@@ -44,3 +44,9 @@ test("installer copies onedir tree and only auto-launches after updater install"
   expect(script).toContain("WizardSilent and (ExpandConstant('{param:UPDATE|}') = '1')");
   expect(script).toContain("and FileExists(AddBackslash(InstallLocation) + 'GameTool.exe')");
 });
+
+test("installer removes stale GameTool version metadata before copying the new build", () => {
+  const script = readFileSync(join(import.meta.dir, "game-tool.iss"), "utf8");
+  expect(script).toContain('[InstallDelete]\nType: filesandordirs; Name: "{app}\\_internal\\gametool-*.dist-info"');
+  expect(script.indexOf("[InstallDelete]")).toBeLessThan(script.indexOf("[Files]"));
+});
