@@ -59,7 +59,7 @@ class UpdateService:
                     max_sequence=manifest.sequence, cached_manifest=base64.b64encode(raw).decode()
                 )
             except (OSError, TimeoutError) as error:
-                logger.exception("Update check unavailable")
+                logger.warning("Update check unavailable: %s", error)
                 cached = state.get("cached_manifest")
                 if not isinstance(cached, str):
                     raise ManifestError("Không thể xác minh phiên bản. Hãy kiểm tra kết nối và thử lại.") from error
@@ -69,10 +69,6 @@ class UpdateService:
                     int(state.get("max_sequence", 0)),
                     self.version,
                 )
-                if not manifest.disabled and Version(self.version) >= Version(
-                    manifest.app.min_supported_version
-                ):
-                    raise ManifestError("Cần kết nối để xác minh phiên bản còn được hỗ trợ.") from error
             self.manifest = manifest
             if manifest.disabled:
                 self.emit({"event": "update_blocked", "message": manifest.message})

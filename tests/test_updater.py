@@ -222,26 +222,131 @@ def test_service_requires_native_update_below_minimum(tmp_path: Path) -> None:
     assert not any(event["event"] == "update_allowed" for event in events)
 
 
-def test_service_keeps_usage_blocked_when_offline_with_only_old_cached_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("version", ["2.0.0", "2.1.0"])
+def test_startup_gate_allows_supported_version_from_signed_cache_when_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
     key = Ed25519PrivateKey.generate()
     raw = signed_manifest(key)
     store = JsonStateStore(tmp_path / "state.json")
     store.update(cached_manifest=base64.b64encode(raw).decode(), max_sequence=2)
-    events: list[dict] = []
+    monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
+
+    def offline() -> bytes:
+        raise TimeoutError("TLS handshake timed out")
+
+    assert check_startup(
+        offline,
+        [key.public_key().public_bytes_raw()],
+        store,
+        version,
+        tmp_path,
+        lambda _path: pytest.fail("Supported version must not install"),
+    ) is True
+
+
+def test_startup_gate_still_requires_update_from_signed_cache_when_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    app = {
+        "latest_version": "2.1.0",
+        "min_supported_version": "2.1.0",
+        "url": "https://example.com/GameToolUpdate.exe",
+        "sha256": "a" * 64,
+        "size": 10,
+        "notes": [],
+    }
+    raw = signed_manifest(key, app=app)
+    store = JsonStateStore(tmp_path / "state.json")
+    store.update(cached_manifest=base64.b64encode(raw).decode(), max_sequence=2)
+    monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
+
+    def offline() -> bytes:
+        raise TimeoutError("TLS handshake timed out")
+
+    def download_unavailable(_self: UpdateService, _kind: str, _root: Path) -> Path:
+        raise OSError("offline")
+
+    monkeypatch.setattr(UpdateService, "download_release", download_unavailable)
+
+    with pytest.raises(OSError, match="offline"):
+        check_startup(
+            offline,
+            [key.public_key().public_bytes_raw()],
+            store,
+            "2.0.0",
+            tmp_path,
+            lambda _path: pytest.fail("Installer must not launch without download"),
+        )
+
+
+def test_startup_gate_rejects_invalid_signed_cache_when_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    other_key = Ed25519PrivateKey.generate()
+    raw = signed_manifest(other_key)
+    store = JsonStateStore(tmp_path / "state.json")
+    store.update(cached_manifest=base64.b64encode(raw).decode(), max_sequence=2)
     monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
 
     def offline() -> bytes:
         raise OSError("offline")
 
-    service = UpdateService(
-        offline, [key.public_key().public_bytes_raw()], store, "2.0.0", events.append
-    )
-    service.check()
+    with pytest.raises(UpdateGateError, match="signature invalid"):
+        check_startup(
+            offline,
+            [key.public_key().public_bytes_raw()],
+            store,
+            "2.1.0",
+            tmp_path,
+            lambda _path: pytest.fail("Installer must not launch"),
+        )
 
-    assert events[-1]["event"] == "update_error"
-    assert not any(event["event"] == "update_allowed" for event in events)
+
+def test_startup_gate_enforces_new_minimum_after_connection_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = Ed25519PrivateKey.generate()
+    public_key = key.public_key().public_bytes_raw()
+    store = JsonStateStore(tmp_path / "state.json")
+    cached = signed_manifest(key)
+    store.update(cached_manifest=base64.b64encode(cached).decode(), max_sequence=2)
+    monkeypatch.setattr("gametool.updater.service.time.sleep", lambda _seconds: None)
+
+    def offline() -> bytes:
+        raise OSError("offline")
+
+    assert check_startup(
+        offline, [public_key], store, "2.0.0", tmp_path,
+        lambda _path: pytest.fail("Supported version must not install"),
+    ) is True
+
+    app = {
+        "latest_version": "2.1.0",
+        "min_supported_version": "2.1.0",
+        "url": "https://example.com/GameToolUpdate.exe",
+        "sha256": "a" * 64,
+        "size": 10,
+        "notes": [],
+    }
+    setup = tmp_path / "GameToolUpdate.exe"
+    downloads: list[tuple[str, Path]] = []
+    monkeypatch.setattr(
+        UpdateService,
+        "download_release",
+        lambda _self, kind, root: downloads.append((kind, root)) or setup,
+    )
+    launched: list[Path] = []
+
+    assert check_startup(
+        lambda: signed_manifest(key, sequence=3, app=app),
+        [public_key], store, "2.0.0", tmp_path, launched.append,
+    ) is False
+    assert downloads == [("app", tmp_path)]
+    assert launched == [setup]
+    assert store.read()["max_sequence"] == 3
 
 
 def test_startup_gate_runs_native_installer_before_allowing_modules(
