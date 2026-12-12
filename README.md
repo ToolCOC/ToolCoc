@@ -363,12 +363,13 @@ file setup Windows và các script tạo tag/release đều đọc phiên bản 
 Repo có workflow [Build Windows Setup](.github/workflows/build-windows-setup.yml). Mỗi lần push
 lên `main`, GitHub Actions dùng Windows runner để build `dist/GameTool/`, biên dịch
 hai installer bằng Inno Setup và tải `GameToolSetup.exe` cùng `GameToolUpdate.exe` lên
-workflow artifact. File setup dùng để cài mới; file update-only được phát hành qua R2.
+GitHub Release. File setup dùng để cài mới; file update-only được phát hành qua R2.
 Pipeline tự tạo Release và triển khai manifest cập nhật khi push lên `main`.
 Vào mục **Releases** của
 GitHub repository, tải trực tiếp file setup và gửi cho người dùng cuối. Mỗi Release có tag
 gồm version và commit rút gọn, nên có thể xác định đúng source của file setup. Có thể chạy
-thủ công từ **Actions → Build Windows Setup → Run workflow** trên `main` khi cần. Người dùng
+thủ công từ **Actions → Build Windows Setup → Run workflow** trên `main` để kiểm tra build;
+chạy thủ công không phát hành installer. Người dùng
 cuối chỉ cần chạy file setup; không cần Bun, uv, Python hoặc source. Trong setup có ô
 **Create a desktop shortcut**, mặc định chọn. Biểu tượng của app, shortcut và setup
 được tạo từ `assets/logo.jpg`; chạy `bun run icon:build` nếu thay ảnh logo.
