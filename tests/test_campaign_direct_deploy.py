@@ -64,8 +64,7 @@ def test_stage_32_30_droppit_changes_only_remaining_open_slot(attempt):
     assert not _target_is_only_changed_open_slot(before, before, (5, 4), occupied)
 
 
-@pytest.mark.parametrize("observed", ((3, 4), None, (4, 4)))
-def test_stage_32_30_zappur_confirms_position_when_board_identity_is_ambiguous(observed):
+def test_stage_32_30_zappur_confirms_position_when_board_identity_is_ambiguous():
     from gametool.campaign_direct_deploy import (
         _confirmed_drag_position,
         _confirmed_new_slot_evidence,
@@ -85,13 +84,117 @@ def test_stage_32_30_zappur_confirms_position_when_board_identity_is_ambiguous(o
         (3, 4), None
     )
     assert _confirmed_drag_position(
-        before, after, (3, 4), observed, {(4, 4)}, Point(143, 645), 2, runtime.count
+        before, after, (3, 4), {(4, 4)}, Point(143, 645), 2, runtime.count
     )
     assert not _confirmed_drag_position(
-        before, after, (3, 4), (3, 5), {(4, 4)}, Point(143, 645), 2, runtime.count
+        before, after, (3, 5), {(4, 4)}, Point(143, 645), 2, runtime.count
     )
     assert not _confirmed_drag_position(
-        before, before, (3, 4), observed, {(4, 4)}, Point(143, 645), 2, runtime.count
+        before, before, (3, 4), {(4, 4)}, Point(143, 645), 2, runtime.count
+    )
+
+
+def test_stage_32_31_droppit_ignores_low_score_wrong_identity_and_false_badge():
+    from gametool.campaign_direct_deploy import (
+        _confirmed_drag_position,
+        _confirmed_new_slot_evidence,
+        _target_is_only_changed_open_slot,
+    )
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-31_droppit_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-31_droppit_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    droppit = runtime.catalog.find_name("Droppit")[0]
+    occupied = {(row, column) for row in (1, 2) for column in range(1, 6)} | {
+        (3, 2), (3, 3), (3, 5)
+    }
+
+    assert runtime.count.read(before) == 13
+    assert runtime.count.read(after) == 14
+    assert _confirmed_new_slot_evidence(before, after, runtime.board, (3, 4), droppit) == (
+        (4, 1), None
+    )
+    assert _confirmed_drag_position(
+        before, after, (3, 4), occupied, Point(54, 745), 14, runtime.count
+    )
+    assert not _target_is_only_changed_open_slot(before, after, (4, 1), occupied)
+    assert not _confirmed_drag_position(
+        before, before, (3, 4), occupied, Point(54, 745), 14, runtime.count
+    )
+
+
+def test_stage_32_31_manteeny_confirms_target_without_neighbor_animation():
+    from gametool.campaign_direct_deploy import (
+        _confirmed_drag_position,
+        _confirmed_new_slot_evidence,
+    )
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-31_manteeny_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-31_manteeny_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    manteeny = runtime.catalog.find_name("Manteeny")[0]
+    occupied = {(1, 1), (1, 2), (1, 3), (1, 4), (2, 2), (2, 4), (2, 5), (3, 2)}
+
+    assert runtime.count.read(before) == 8
+    assert runtime.count.read(after) == 9
+    assert _confirmed_new_slot_evidence(before, after, runtime.board, (1, 5), manteeny) == (
+        (1, 5), None
+    )
+    assert _confirmed_drag_position(
+        before, after, (1, 5), occupied, Point(54, 645), 9, runtime.count
+    )
+
+
+def test_stage_32_31_pyropup_needs_settled_frame_to_confirm_position():
+    from gametool.campaign_direct_deploy import (
+        _confirmed_drag_position,
+        _confirmed_new_slot_evidence,
+    )
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    frames = [
+        cv2.imread(str(root / f"tests/fixtures/campaign_32-31_pyropup_{phase}.jpg"))
+        for phase in ("before", "initial", "settled")
+    ]
+    assert all(frame is not None for frame in frames)
+    before, initial, settled = frames
+    runtime = CampaignRuntime(root / "assets")
+    pyropup = runtime.catalog.find_name("Pyropup")[0]
+    occupied = {(1, 1), (1, 3), (1, 4), (2, 4)}
+
+    assert _confirmed_new_slot_evidence(before, initial, runtime.board, (1, 2), pyropup) == (
+        (1, 2), None
+    )
+    assert runtime.count.read(initial) == runtime.count.read(settled) == 5
+    assert not _confirmed_drag_position(
+        before, initial, (1, 2), occupied, Point(143, 645), 5, runtime.count
+    )
+    assert _confirmed_drag_position(
+        before, settled, (1, 2), occupied, Point(143, 645), 5, runtime.count
+    )
+
+
+def test_stage_28_74_accepts_complete_board_positions_with_substituted_cards():
+    from gametool.campaign_direct_deploy import _complete_direct_board_positions
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_28-74_full_substituted_board.png"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    targets = {(row, column) for row in range(2, 5) for column in range(1, 6)}
+
+    assert runtime.count.read(image) == 15
+    assert _complete_direct_board_positions(image, runtime.board, targets)
+    assert not _complete_direct_board_positions(
+        image, runtime.board, targets - {(2, 1)} | {(1, 1)}
     )
 
 
@@ -669,6 +772,69 @@ def test_direct_deploy_waits_for_slot_confirmation_after_animated_badge(monkeypa
 
     assert outcome.deployed == ("Pandaroot",)
     assert len([action for action in actions if action[0] == "drag"]) == 1
+
+
+def test_direct_deploy_rechecks_uncertain_target_after_animation(monkeypatch):
+    from gametool import campaign_direct_deploy
+
+    frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+    checked = []
+    progress = []
+    proofs = iter((False, True))
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, None),
+    )
+    monkeypatch.setattr(
+        campaign_direct_deploy, "_confirmed_drag_position", lambda *_args: next(proofs)
+    )
+    monkeypatch.setattr(
+        campaign_direct_deploy, "arrange_formation", lambda *_args, **_kwargs: checked.append(True)
+    )
+    monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader, on_progress=progress.append
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert checked == []
+    assert not any("toàn bàn" in message for message in progress)
+
+
+@pytest.mark.parametrize("positions_verified", (True, False))
+def test_direct_deploy_uses_board_positions_before_full_arrangement(
+    monkeypatch, positions_verified
+):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_arrange import ArrangementOutcome
+
+    frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+    checked = []
+    monkeypatch.setattr(
+        campaign_direct_deploy, "_confirmed_new_slot_evidence", lambda *_args: (None, None)
+    )
+    monkeypatch.setattr(campaign_direct_deploy, "_confirmed_drag_position", lambda *_args: False)
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_complete_direct_board_positions",
+        lambda *_args: positions_verified,
+    )
+
+    def arrange(current, *_args, **_kwargs):
+        checked.append(True)
+        return ArrangementOutcome(current, (), (), True, "complete")
+
+    monkeypatch.setattr(campaign_direct_deploy, "arrange_formation", arrange)
+    monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert len(checked) == (0 if positions_verified else 1)
 
 
 @pytest.mark.parametrize("verified", (True, False))

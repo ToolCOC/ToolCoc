@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from gametool.campaign_arrange import arrange_formation
+from gametool.campaign_board_assignment import campaign_board_candidate_positions
 from gametool.campaign_card_cache import CampaignCardCache
 from gametool.campaign_deploy import (
     _card_is_deployed,
@@ -225,7 +226,7 @@ def _confirmed_new_slot_evidence(
         if nearest_target and best.score - other_score >= 0.05 and best.score >= 0.44:
             if best.tatari.family == card.family:
                 return target, True
-            if centered_match:
+            if centered_match and best.score >= 0.6:
                 return None, False
         if (
             nearest_target
@@ -279,8 +280,8 @@ def _target_is_only_changed_open_slot(
                 continue
             previous = before_grid.center(row, column)
             current = after_grid.center(row, column)
-            old_crop = before[previous.y - 45 : previous.y + 15, previous.x - 25 : previous.x + 25]
-            new_crop = after[current.y - 45 : current.y + 15, current.x - 25 : current.x + 25]
+            old_crop = before[previous.y - 30 : previous.y + 10, previous.x - 20 : previous.x + 20]
+            new_crop = after[current.y - 30 : current.y + 10, current.x - 20 : current.x + 20]
             changes[row, column] = float(np.mean(cv2.absdiff(old_crop, new_crop)))
     target_change = changes[target]
     return target_change >= 8 and all(
@@ -294,18 +295,28 @@ def _confirmed_drag_position(
     before: np.ndarray,
     after: np.ndarray,
     target: tuple[int, int],
-    observed: tuple[int, int] | None,
     occupied: set[tuple[int, int]],
     card_point: Point,
     expected_count: int,
     count_reader: CampaignDeploymentCountReader,
 ) -> bool:
     return (
-        (observed is None or observed == target or observed in occupied)
-        and count_reader.read(after) == expected_count
+        count_reader.read(after) == expected_count
         and _card_is_deployed(after, card_point)
         and _target_is_only_changed_open_slot(before, after, target, occupied)
     )
+
+
+def _complete_direct_board_positions(
+    image: np.ndarray,
+    board: CampaignBoardDetector,
+    targets: set[tuple[int, int]],
+) -> bool:
+    """Check final positions after roster identity and deployment count were confirmed."""
+    if image.shape[:2] != (960, 540):
+        return False
+    visible, hidden = campaign_board_candidate_positions(image, board)
+    return (visible | hidden) == targets
 
 
 def _overlapping_target_badge(
@@ -680,9 +691,20 @@ def deploy_formation_direct(
                             before.image, current.image, board, target_slot, card
                         )
                         identity_verified = slot_identity is True
-                        position_verified = False
                         wrong_identity = slot_identity is False
-                        if observed_slot != target_slot:
+                        position_verified = (
+                            not wrong_identity
+                            and _confirmed_drag_position(
+                                before.image,
+                                current.image,
+                                target_slot,
+                                occupied_slots,
+                                point,
+                                count + 1,
+                                count_reader,
+                            )
+                        )
+                        if not identity_verified and not position_verified:
                             for _ in range(6):
                                 if should_stop():
                                     raise InterruptedError("Campaign deployment stopped")
@@ -702,27 +724,26 @@ def deploy_formation_direct(
                                     if confirmed_identity is True
                                     else wrong_identity or confirmed_identity is False
                                 )
-                                if confirmed_slot == target_slot and not wrong_identity:
-                                    observed_slot = confirmed_slot
-                                    break
                                 observed_slot = confirmed_slot or observed_slot
-                            else:
-                                if wrong_identity:
-                                    raise DirectDeploymentError(
-                                        f"Campaign drag placed wrong Tatari: {card.name}",
-                                        current,
-                                        {"expected_slot": list(target_slot), "expected_family": card.family},
+                                position_verified = (
+                                    not wrong_identity
+                                    and _confirmed_drag_position(
+                                        before.image,
+                                        current.image,
+                                        target_slot,
+                                        occupied_slots,
+                                        point,
+                                        count + 1,
+                                        count_reader,
                                     )
-                        if not identity_verified and not wrong_identity:
-                            position_verified = _confirmed_drag_position(
-                                before.image,
-                                current.image,
-                                target_slot,
-                                observed_slot,
-                                occupied_slots,
-                                point,
-                                count + 1,
-                                count_reader,
+                                )
+                                if identity_verified or position_verified:
+                                    break
+                        if wrong_identity:
+                            raise DirectDeploymentError(
+                                f"Campaign drag placed wrong Tatari: {card.name}",
+                                current,
+                                {"expected_slot": list(target_slot), "expected_family": card.family},
                             )
                         if observed_slot != target_slot and not position_verified:
                             observed_count = count_reader.read(current.image)
@@ -866,7 +887,22 @@ def deploy_formation_direct(
             },
         )
     result_frame = confirmed.frame
-    if verify_board or deferred_slots:
+    positions_verified = not deferred_slots
+    if deferred_slots and not verify_board:
+        on_progress("Đang xác nhận các ô đã đặt")
+        expected_positions = {(placement.row, placement.column) for placement in lookup.positions}
+        for attempt in range(3):
+            if should_stop():
+                raise InterruptedError("Campaign deployment stopped")
+            if _complete_direct_board_positions(result_frame.image, board, expected_positions):
+                positions_verified = True
+                break
+            if attempt < 2:
+                time.sleep(0.4)
+                refreshed = source.latest()
+                if refreshed is not None and count_reader.read(refreshed.image) == count:
+                    result_frame = refreshed
+    if verify_board or not positions_verified:
         on_progress("Đang kiểm tra và chỉnh lại toàn bộ đội hình")
         arrangement = arrange_formation(
             result_frame,
