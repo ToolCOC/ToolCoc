@@ -290,6 +290,24 @@ def _target_is_only_changed_open_slot(
     )
 
 
+def _confirmed_drag_position(
+    before: np.ndarray,
+    after: np.ndarray,
+    target: tuple[int, int],
+    observed: tuple[int, int] | None,
+    occupied: set[tuple[int, int]],
+    card_point: Point,
+    expected_count: int,
+    count_reader: CampaignDeploymentCountReader,
+) -> bool:
+    return (
+        (observed is None or observed == target or observed in occupied)
+        and count_reader.read(after) == expected_count
+        and _card_is_deployed(after, card_point)
+        and _target_is_only_changed_open_slot(before, after, target, occupied)
+    )
+
+
 def _overlapping_target_badge(
     before: np.ndarray,
     after: np.ndarray,
@@ -685,6 +703,7 @@ def deploy_formation_direct(
                                     else wrong_identity or confirmed_identity is False
                                 )
                                 if confirmed_slot == target_slot and not wrong_identity:
+                                    observed_slot = confirmed_slot
                                     break
                                 observed_slot = confirmed_slot or observed_slot
                             else:
@@ -694,39 +713,40 @@ def deploy_formation_direct(
                                         current,
                                         {"expected_slot": list(target_slot), "expected_family": card.family},
                                     )
-                                observed_count = count_reader.read(current.image)
-                                card_deployed = _card_is_deployed(current.image, point)
-                                position_verified = (
-                                    observed_slot in occupied_slots
-                                    and observed_count == count + 1
-                                    and card_deployed
-                                    and _target_is_only_changed_open_slot(
-                                        before.image,
-                                        current.image,
-                                        target_slot,
-                                        occupied_slots,
-                                    )
+                        if not identity_verified and not wrong_identity:
+                            position_verified = _confirmed_drag_position(
+                                before.image,
+                                current.image,
+                                target_slot,
+                                observed_slot,
+                                occupied_slots,
+                                point,
+                                count + 1,
+                                count_reader,
+                            )
+                        if observed_slot != target_slot and not position_verified:
+                            observed_count = count_reader.read(current.image)
+                            card_deployed = _card_is_deployed(current.image, point)
+                            if (
+                                observed_slot is not None
+                                or observed_count != count + 1
+                                or not card_deployed
+                            ):
+                                raise DirectDeploymentError(
+                                    (
+                                        f"Campaign drag landed in wrong slot: {card.name}"
+                                        if observed_slot is not None
+                                        else f"Campaign drag slot unverified: {card.name}"
+                                    ),
+                                    current,
+                                    {
+                                        "expected_slot": list(target_slot),
+                                        "observed_slot": list(observed_slot) if observed_slot else None,
+                                        "expected_count": count + 1,
+                                        "observed_count": observed_count,
+                                        "attempts": _diagnose_drags(drag_attempts, count_reader),
+                                    },
                                 )
-                                if not position_verified and (
-                                    observed_slot is not None
-                                    or observed_count != count + 1
-                                    or not card_deployed
-                                ):
-                                    raise DirectDeploymentError(
-                                        (
-                                            f"Campaign drag landed in wrong slot: {card.name}"
-                                            if observed_slot is not None
-                                            else f"Campaign drag slot unverified: {card.name}"
-                                        ),
-                                        current,
-                                        {
-                                            "expected_slot": list(target_slot),
-                                            "observed_slot": list(observed_slot) if observed_slot else None,
-                                            "expected_count": count + 1,
-                                            "observed_count": observed_count,
-                                            "attempts": _diagnose_drags(drag_attempts, count_reader),
-                                        },
-                                    )
                         if not identity_verified and not position_verified:
                             deferred_slots.append(
                                 {

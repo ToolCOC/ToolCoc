@@ -136,7 +136,8 @@ def test_fishing_worker_uses_adb_when_windows_capture_loses_viewport(
         observed.setdefault("gates", []).append(make_runner().input.gate)
         return True
 
-    def fake_repeated(run_once, wait_until_ready, control, emit):
+    def fake_repeated(run_once, wait_until_ready, control, emit, *, max_consecutive_failures):
+        assert max_consecutive_failures == 2
         assert run_once() == "finished"
         assert wait_until_ready()
         assert run_once() == "finished"
@@ -412,6 +413,11 @@ def test_fishing_gui_counts_catches_and_completed_failures_once(
         window.messages.put({"event": "pause", "reason": "capture failed", "frame": "frame.png"})
         window.poll()
         assert window.fishing_counts_var.get() == "Thành công: 1 · Thất bại: 1"
+        window.messages.put(
+            {"event": "session_failed", "reason": "capture failed", "consecutive_failures": 1}
+        )
+        window.poll()
+        assert window.fishing_counts_var.get() == "Thành công: 1 · Thất bại: 2"
     finally:
         root.destroy()
 

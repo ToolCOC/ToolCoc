@@ -627,26 +627,78 @@ def run_repeated_sessions(
     wait_until_ready: Callable[[], bool],
     control: DesktopControl,
     emit: Callable[[dict[str, Any]], None],
+    max_consecutive_failures: int | None = None,
 ) -> str:
+    if max_consecutive_failures is not None and max_consecutive_failures < 1:
+        raise ValueError("Consecutive failure limit must be positive")
     completed = 0
     retries = 0
+    needs_ready = False
 
     def retry_after_failure(reason: str) -> bool:
         nonlocal retries
         if control.stop_event.is_set():
             emit({"event": "stopped"})
             return False
-        if retries >= 5:
-            emit({"event": "retry_exhausted", "reason": reason, "attempts": retries})
-            return False
-        retries += 1
-        emit({"event": "retry", "reason": reason, "attempt": retries, "max": 5, "delay_ms": 3000})
+        if max_consecutive_failures is None:
+            if retries >= 5:
+                emit({"event": "retry_exhausted", "reason": reason, "attempts": retries})
+                return False
+            retries += 1
+            limit = 5
+        else:
+            retries += 1
+            emit(
+                {
+                    "event": "session_failed",
+                    "reason": reason,
+                    "consecutive_failures": retries,
+                }
+            )
+            if retries >= max_consecutive_failures:
+                emit(
+                    {
+                        "event": "retry_exhausted",
+                        "reason": reason,
+                        "attempts": retries,
+                        "consecutive_failures": retries,
+                    }
+                )
+                return False
+            limit = max_consecutive_failures
+        emit({"event": "retry", "reason": reason, "attempt": retries, "max": limit, "delay_ms": 3000})
         if control.stop_event.wait(3):
             emit({"event": "stopped"})
             return False
         return True
 
+    def await_ready() -> str:
+        nonlocal retries
+        while not control.stop_event.is_set():
+            try:
+                ready = wait_until_ready()
+            except DisplayConfigurationError:
+                raise
+            except Exception as error:  # noqa: BLE001 - retry unexpected capture failures
+                emit({"event": "error", "reason": str(error)})
+                if retry_after_failure(str(error)):
+                    continue
+                return "stopped" if control.stop_event.is_set() else "error"
+            if not ready:
+                emit({"event": "stopped"})
+                return "stopped"
+            if max_consecutive_failures is None:
+                retries = 0
+            return "ready"
+        emit({"event": "stopped"})
+        return "stopped"
+
     while not control.stop_event.is_set():
+        if needs_ready:
+            ready_result = await_ready()
+            if ready_result != "ready":
+                return ready_result
+            needs_ready = False
         try:
             result = run_once()
         except DisplayConfigurationError:
@@ -654,12 +706,15 @@ def run_repeated_sessions(
         except Exception as error:  # noqa: BLE001 - retry unexpected session failures
             emit({"event": "error", "reason": str(error)})
             if retry_after_failure(str(error)):
+                needs_ready = max_consecutive_failures is not None
                 continue
             return "stopped" if control.stop_event.is_set() else "error"
-        if result == "paused":
-            if retry_after_failure("session paused"):
+        if result == "paused" or (max_consecutive_failures is not None and result == "fishing_error"):
+            reason = "session paused" if result == "paused" else "fishing session error"
+            if retry_after_failure(reason):
+                needs_ready = max_consecutive_failures is not None
                 continue
-            return "stopped" if control.stop_event.is_set() else "paused"
+            return "stopped" if control.stop_event.is_set() else result
         if result != "finished":
             return result
         retries = 0
@@ -679,20 +734,6 @@ def run_repeated_sessions(
             if control.stop_event.wait(settings.session_interval_ms / 1000):
                 emit({"event": "stopped"})
                 return "stopped"
-        while not control.stop_event.is_set():
-            try:
-                ready = wait_until_ready()
-            except DisplayConfigurationError:
-                raise
-            except Exception as error:  # noqa: BLE001 - retry unexpected capture failures
-                emit({"event": "error", "reason": str(error)})
-                if retry_after_failure(str(error)):
-                    continue
-                return "stopped" if control.stop_event.is_set() else "error"
-            if not ready:
-                emit({"event": "stopped"})
-                return "stopped"
-            retries = 0
-            break
+        needs_ready = True
     emit({"event": "stopped"})
     return "stopped"

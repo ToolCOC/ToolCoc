@@ -320,6 +320,119 @@ def test_paused_session_stops_after_five_retries():
     assert events[-1]["event"] == "retry_exhausted"
 
 
+def test_fishing_stops_after_two_consecutive_failed_sessions():
+    class InstantEvent(Event):
+        def __init__(self):
+            super().__init__()
+            self.waits = []
+
+        def wait(self, timeout=None):
+            self.waits.append(timeout)
+            return False
+
+    stopped = InstantEvent()
+    control = DesktopControl(stop_event=stopped, session_interval_ms=0)
+    runs = []
+    ready = []
+    events = []
+
+    def run_once():
+        runs.append(True)
+        return "fishing_error"
+
+    result = run_repeated_sessions(
+        run_once,
+        lambda: ready.append(True) or True,
+        control,
+        events.append,
+        max_consecutive_failures=2,
+    )
+
+    assert result == "fishing_error"
+    assert len(runs) == 2
+    assert len(ready) == 1
+    assert stopped.waits == [3.0]
+    assert [event["consecutive_failures"] for event in events if event["event"] == "session_failed"] == [1, 2]
+    assert [event["attempt"] for event in events if event["event"] == "retry"] == [1]
+    assert events[-1]["event"] == "retry_exhausted"
+
+
+def test_fishing_success_resets_consecutive_failure_count():
+    class InstantEvent(Event):
+        def wait(self, timeout=None):
+            return False
+
+    control = DesktopControl(stop_event=InstantEvent(), session_interval_ms=0, run_count=2)
+    outcomes = iter(["fishing_error", "finished", "fishing_error", "finished"])
+    ready = []
+    events = []
+
+    result = run_repeated_sessions(
+        lambda: next(outcomes),
+        lambda: ready.append(True) or True,
+        control,
+        events.append,
+        max_consecutive_failures=2,
+    )
+
+    assert result == "finished"
+    assert len(ready) == 3
+    assert [event["consecutive_failures"] for event in events if event["event"] == "session_failed"] == [1, 1]
+    assert [event["completed"] for event in events if event["event"] == "run_progress"] == [1, 2]
+
+
+def test_fishing_capture_exception_counts_toward_consecutive_failures():
+    class InstantEvent(Event):
+        def wait(self, timeout=None):
+            return False
+
+    control = DesktopControl(stop_event=InstantEvent(), session_interval_ms=0)
+    outcomes = iter([RuntimeError("capture lost"), "fishing_error"])
+    events = []
+
+    def run_once():
+        result = next(outcomes)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    result = run_repeated_sessions(
+        run_once,
+        lambda: True,
+        control,
+        events.append,
+        max_consecutive_failures=2,
+    )
+
+    assert result == "fishing_error"
+    assert [event["consecutive_failures"] for event in events if event["event"] == "session_failed"] == [1, 2]
+
+
+def test_fishing_recovery_capture_failure_is_second_consecutive_failure():
+    class InstantEvent(Event):
+        def wait(self, timeout=None):
+            return False
+
+    control = DesktopControl(stop_event=InstantEvent(), session_interval_ms=0)
+    runs = []
+    events = []
+
+    def wait_until_ready():
+        raise RuntimeError("home capture lost")
+
+    result = run_repeated_sessions(
+        lambda: runs.append(True) or "fishing_error",
+        wait_until_ready,
+        control,
+        events.append,
+        max_consecutive_failures=2,
+    )
+
+    assert result == "error"
+    assert len(runs) == 1
+    assert [event["consecutive_failures"] for event in events if event["event"] == "session_failed"] == [1, 2]
+
+
 def test_retry_handles_run_and_ready_exceptions():
     class InstantEvent(Event):
         def __init__(self):

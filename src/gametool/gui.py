@@ -1754,7 +1754,13 @@ class GameToolWindow:
 
             source.start()
             try:
-                run_repeated_sessions(run_once, wait_until_ready, self.fishing_control, emit)
+                run_repeated_sessions(
+                    run_once,
+                    wait_until_ready,
+                    self.fishing_control,
+                    emit,
+                    max_consecutive_failures=2,
+                )
             finally:
                 source.stop()
         except DisplayConfigurationError as error:
@@ -2611,9 +2617,8 @@ class GameToolWindow:
                         self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
                     case "bait_count":
                         count_text = f"{event['count']:,}".replace(",", ".")
-                        estimated = " (ước tính)" if event.get("estimated") else ""
-                        self.fishing_bait_count_var.set(f"Mồi câu còn: {count_text}{estimated}")
-                        self.append_log("Mồi câu", f"Còn {count_text}{estimated}", module="fishing")
+                        self.fishing_bait_count_var.set(f"Mồi câu đã đọc: {count_text}")
+                        self.append_log("Mồi câu", f"Đã đọc {count_text}", module="fishing")
                     case "bait_limit":
                         self.fishing_status_var.set(
                             f"Đã dừng: còn {event['count']} mồi câu (ngưỡng {event['limit']})"
@@ -2631,6 +2636,7 @@ class GameToolWindow:
                             if event["screen"] == "init":
                                 self.fishing_caught_this_round = False
                                 self.fishing_round_completed = False
+                                self.fishing_bait_count_var.set("Mồi câu: chờ đọc lại sau lượt câu")
                                 self.fishing_status_var.set("Đã thả câu · đang chờ kéo cần")
                             elif event["screen"] == "bite":
                                 self.fishing_status_var.set("Đã kéo cần · đang căn mốc vàng")
@@ -2703,6 +2709,17 @@ class GameToolWindow:
                             f"{event['reason']} · {event['frame']}"
                             + (f" · trace {event['trace']}" if event.get("trace") else ""),
                         )
+                    case "session_failed":
+                        if getattr(self, "active_module", "artifact_adventure") == "fishing":
+                            self.fishing_failed_count += 1
+                            self.fishing_caught_this_round = False
+                            self.fishing_round_completed = False
+                            self._update_fishing_counts()
+                            self.append_log(
+                                "Lượt lỗi",
+                                f"Liên tiếp {event['consecutive_failures']} · {event['reason']}",
+                                module="fishing",
+                            )
                     case "session_end":
                         if getattr(self, "active_module", "artifact_adventure") == "fishing":
                             if not self.fishing_round_completed:
@@ -2753,7 +2770,11 @@ class GameToolWindow:
                         self._active_status().set(detail)
                         self.append_log("Thử lại", f"{detail} · {event['reason']}")
                     case "retry_exhausted":
-                        detail = f"Đã thử lại {event['attempts']} lần; dừng"
+                        detail = (
+                            f"Câu Cá lỗi {event['consecutive_failures']} lượt liên tiếp; dừng"
+                            if event.get("consecutive_failures")
+                            else f"Đã thử lại {event['attempts']} lần; dừng"
+                        )
                         self._active_status().set(detail)
                         self.append_log("Hết lượt thử", f"{detail} · {event['reason']}")
                     case "stopped":

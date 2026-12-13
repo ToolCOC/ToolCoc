@@ -64,6 +64,37 @@ def test_stage_32_30_droppit_changes_only_remaining_open_slot(attempt):
     assert not _target_is_only_changed_open_slot(before, before, (5, 4), occupied)
 
 
+@pytest.mark.parametrize("observed", ((3, 4), None, (4, 4)))
+def test_stage_32_30_zappur_confirms_position_when_board_identity_is_ambiguous(observed):
+    from gametool.campaign_direct_deploy import (
+        _confirmed_drag_position,
+        _confirmed_new_slot_evidence,
+    )
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-30_zappur_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-30_zappur_after.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    zappur = runtime.catalog.find_name("Zappur")[0]
+
+    assert runtime.count.read(before) == 1
+    assert runtime.count.read(after) == 2
+    assert _confirmed_new_slot_evidence(before, after, runtime.board, (3, 4), zappur) == (
+        (3, 4), None
+    )
+    assert _confirmed_drag_position(
+        before, after, (3, 4), observed, {(4, 4)}, Point(143, 645), 2, runtime.count
+    )
+    assert not _confirmed_drag_position(
+        before, after, (3, 4), (3, 5), {(4, 4)}, Point(143, 645), 2, runtime.count
+    )
+    assert not _confirmed_drag_position(
+        before, before, (3, 4), observed, {(4, 4)}, Point(143, 645), 2, runtime.count
+    )
+
+
 def test_direct_deploy_ignores_animated_badge_in_already_occupied_slot(monkeypatch):
     from gametool import campaign_direct_deploy
     from gametool.campaign_runtime import CampaignRuntime
@@ -670,7 +701,10 @@ def test_direct_deploy_requires_full_board_verification_before_completion(monkey
 
 
 @pytest.mark.parametrize("verified", (True, False))
-def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(monkeypatch, verified):
+@pytest.mark.parametrize("observed", (None, (3, 2)))
+def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(
+    monkeypatch, verified, observed
+):
     from gametool import campaign_direct_deploy
     from gametool.campaign_arrange import ArrangementOutcome
     from gametool.campaign_direct_deploy import DirectDeploymentError
@@ -679,8 +713,9 @@ def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(monke
     checked = []
 
     monkeypatch.setattr(
-        campaign_direct_deploy, "_confirmed_new_slot_evidence", lambda *_args: (None, None)
+        campaign_direct_deploy, "_confirmed_new_slot_evidence", lambda *_args: (observed, None)
     )
+    monkeypatch.setattr(campaign_direct_deploy, "_confirmed_drag_position", lambda *_args: False)
     monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
 
     def arrange(current, *args, **kwargs):
@@ -704,13 +739,30 @@ def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(monke
             {
                 "name": "Pandaroot",
                 "expected_slot": [3, 2],
-                "observed_slot": None,
+                "observed_slot": list(observed) if observed else None,
                 "expected_count": 1,
                 "observed_count": 1,
             }
         ]
     assert len(checked) == 1
     assert len([action for action in actions if action[0] == "drag"]) == 1
+
+
+def test_direct_deploy_rejects_wrong_identity_despite_target_position_proof(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_direct_deploy import DirectDeploymentError
+
+    frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy, "_confirmed_new_slot_evidence", lambda *_args: (None, False)
+    )
+    monkeypatch.setattr(campaign_direct_deploy, "_confirmed_drag_position", lambda *_args: True)
+    monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
+
+    with pytest.raises(DirectDeploymentError, match="wrong Tatari"):
+        campaign_direct_deploy.deploy_formation_direct(
+            frame, lookup, source, controller, board, reader
+        )
 
 
 def test_direct_deploy_rejects_checked_card_without_new_board_unit():
@@ -751,6 +803,7 @@ def test_direct_deploy_caches_only_board_verified_identity(monkeypatch, identity
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     checked = []
+    progress = []
 
     class Cache:
         remembered = False
@@ -774,12 +827,14 @@ def test_direct_deploy_caches_only_board_verified_identity(monkeypatch, identity
 
     monkeypatch.setattr(campaign_direct_deploy, "arrange_formation", arrange)
     outcome = campaign_direct_deploy.deploy_formation_direct(
-        frame, lookup, source, controller, board, reader, card_cache=cache
+        frame, lookup, source, controller, board, reader,
+        card_cache=cache, on_progress=progress.append,
     )
 
     assert outcome.deployed == ("Pandaroot",)
     assert cache.remembered is identity_verified
-    assert len(checked) == (0 if identity_verified else 1)
+    assert checked == []
+    assert not any("toàn bàn" in message for message in progress)
 
 
 def test_direct_deploy_uses_safe_row_four_target_on_empty_board():

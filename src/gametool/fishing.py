@@ -228,8 +228,6 @@ class FishingBaitBudget:
     reader: FishingBaitReader
     stop_at: int | None
     remaining: int | None = None
-    per_cast: int | None = None
-    casts: int = 0
 
 
 @dataclass
@@ -430,6 +428,7 @@ class FishingRunner(Runner):
         self.result_overlay_since: float | None = None
         self.awaiting_progress_since: float | None = None
         self.progress_wait_since: float | None = None
+        self.progress_was_missing = False
         self.fishing_diagnostic: dict[str, Any] = {"state": "waiting_for_bite"}
         self.bait_budget: FishingBaitBudget | None = None
         self.bait_checked = False
@@ -445,19 +444,25 @@ class FishingRunner(Runner):
             cast_button = self.screens["init"]["detectors"][0].detect(frame)
             if cast_button is not None:
                 budget = self.bait_budget
-                if budget.remaining is None:
-                    budget.remaining = self.bait_reading.observe(
+                bait_count = (
+                    budget.remaining
+                    if self.bait_reported
+                    else self.bait_reading.observe(
                         budget.reader.read(frame.image, cast_button.rect), now
                     )
-                bait_count = budget.remaining
+                )
+                multiplier = self.multiplier_reading.observe(
+                    budget.reader.multiplier(frame.image, cast_button.rect), now
+                )
                 if bait_count is None:
                     self.last_index = frame.index
                     if self.bait_reading.expired(now):
                         self._pause("fishing bait count unreadable", frame)
                     return
+                budget.remaining = bait_count
                 if not self.bait_reported:
                     self.events.append(
-                        {"event": "bait_count", "count": bait_count, "estimated": budget.casts > 0, "at": now}
+                        {"event": "bait_count", "count": bait_count, "estimated": False, "at": now}
                     )
                     self.bait_reported = True
                 if budget.stop_at is not None and bait_count <= budget.stop_at:
@@ -468,9 +473,6 @@ class FishingRunner(Runner):
                         {"event": "bait_limit", "count": bait_count, "limit": budget.stop_at, "at": now}
                     )
                     return
-                multiplier = self.multiplier_reading.observe(
-                    budget.reader.multiplier(frame.image, cast_button.rect), now
-                )
                 if multiplier is None:
                     self.last_index = frame.index
                     if self.multiplier_reading.expired(now):
@@ -482,7 +484,6 @@ class FishingRunner(Runner):
                         frame,
                     )
                     return
-                budget.per_cast = multiplier
                 self.bait_checked = True
                 self.events.append({"event": "fishing_multiplier", "value": multiplier, "at": now})
         claim_point = self.result.claim_point(frame.image)
@@ -548,6 +549,7 @@ class FishingRunner(Runner):
         observation = self.progress.observe(frame.image)
         if observation is None:
             self.fishing_diagnostic = {"state": "progress_not_detected"}
+            self.progress_was_missing = self.last_progress_at is not None
             if self.last_clicked_screen in ("bite", "timing", "result", "reward"):
                 home = self.screens["init"]["detectors"][0].detect(frame)
                 if home is not None:
@@ -558,39 +560,28 @@ class FishingRunner(Runner):
             if self.awaiting_progress_since is not None and now - self.awaiting_progress_since >= 15:
                 self._pause("fishing progress not detected after bite", frame)
                 return
-            if self.progress_wait_since is not None and now - self.progress_wait_since >= 10:
-                self._pause("fishing progress disappeared before timing click", frame)
-                return
             if self.last_progress_at is not None and now - self.last_progress_at >= 1:
                 self.timing_armed = True
                 self.predictor.reset()
-            if (
-                self.timing_clicks
-                and self.last_progress_at is not None
-                and now - self.last_progress_at >= 10
-            ):
+            if self.last_progress_at is not None and now - self.last_progress_at >= 10:
                 self.finished = True
                 self.finished_reason = "timing_complete"
                 return
             event_count = len(self.events)
             super().process(frame)
-            if self.bait_budget is not None and any(
-                event.get("screen") == "init" for event in self.events[event_count:]
-            ):
-                budget = self.bait_budget
-                assert budget.remaining is not None and budget.per_cast is not None
-                budget.remaining = max(0, budget.remaining - budget.per_cast)
-                budget.casts += 1
-                self.events.append(
-                    {"event": "bait_count", "count": budget.remaining, "estimated": True, "at": now}
-                )
             if any(event.get("screen") == "bite" for event in self.events[event_count:]):
                 self.awaiting_progress_since = now
             return
         self.last_index = frame.index
         self.awaiting_progress_since = None
-        if self.timing_armed and self.progress_wait_since is None:
+        if self.timing_armed and (
+            self.progress_wait_since is None
+            or self.progress_was_missing
+            and self.last_progress_at is not None
+            and now - self.last_progress_at >= 1
+        ):
             self.progress_wait_since = now
+        self.progress_was_missing = False
         previous_progress_at = self.last_progress_at
         self.last_progress_at = now
         self.unknown_since = None
