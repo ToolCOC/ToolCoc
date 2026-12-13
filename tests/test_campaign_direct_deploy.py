@@ -13,6 +13,37 @@ from gametool.campaign_formations import (
 from gametool.core import Frame, Point
 
 
+def test_stage_17_29_recognizes_visible_cobbledon_in_rock_roster():
+    from gametool.campaign_deploy import _identify_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_17-29_cobbledon_roster.jpg"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    card = _identify_roster_card(image, Point(54, 645), board, "rock")
+
+    assert card is not None
+    assert (card.name, card.tier) == ("Cobbledon", 2)
+
+
+def test_stage_19_24_rejects_wrong_family_after_drag():
+    from gametool.campaign_direct_deploy import _confirmed_new_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_19-24_before_wrong_waddledo_drag.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_19-24_after_wrong_waddledo_drag.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    placed = runtime.board.identify_slot(after, 3, 1, "water")
+    assert placed.candidates and placed.candidates[0].tatari.family == "Maskfry"
+    waddledo = runtime.catalog.find_name("Waddledo")[0]
+
+    assert _confirmed_new_slot(before, after, runtime.board, (3, 1), waddledo) is None
+
+
 def test_formation_signature_reuses_identical_board_across_stages():
     from gametool.campaign_direct_deploy import formation_signature
     from gametool.tatari_assets import TatariCatalog
@@ -134,7 +165,10 @@ def test_direct_deploy_rejects_identity_change_during_roster_animation():
 
 
 def _single_pandaroot_game(*, landing_point: Point | None = None):
+    from gametool.campaign_deploy import _identify_roster_card
+    from gametool.campaign_recall import CampaignSlot, DeployedTatari, campaign_board_grid
     from gametool.campaign_runtime import CampaignRuntime
+    from gametool.core import Rect
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_roster_pandaroot.png"))
@@ -153,6 +187,8 @@ def _single_pandaroot_game(*, landing_point: Point | None = None):
     frame = Frame(image, 0.0, 1)
     count = [1]
     current_image = [image]
+    landed_point = [None]
+    landed_tatari = [tatari]
     actions = []
 
     class Source:
@@ -174,6 +210,8 @@ def _single_pandaroot_game(*, landing_point: Point | None = None):
             count[0] += 1
             image_after = current_image[0].copy()
             landed = landing_point or end
+            landed_point[0] = landed
+            landed_tatari[0] = _identify_roster_card(image, start, runtime.board, "grass") or tatari
             image_after[landed.y - 40 : landed.y + 10, landed.x - 25 : landed.x + 25] = (
                 255, 0, 0
             )
@@ -188,6 +226,20 @@ def _single_pandaroot_game(*, landing_point: Point | None = None):
     class CountReader:
         def read(self, image):
             return count[0]
+
+    def identify_slot(image, row, column, element, *, require_badge=True):
+        center = campaign_board_grid(image).center(row, column)
+        landed = landed_point[0]
+        if landed is None or abs(center.x - landed.x) > 35 or abs(center.y - landed.y) > 35:
+            return CampaignSlot(row, column, ())
+        return CampaignSlot(
+            row,
+            column,
+            (DeployedTatari(landed_tatari[0], 0.95, Rect(center.x - 20, center.y - 20, 40, 40)),),
+            100,
+        )
+
+    runtime.board.identify_slot = identify_slot
 
     return frame, lookup, Source(), Controller(), runtime.board, CountReader(), count, actions
 
@@ -318,53 +370,6 @@ def test_stage_36_41_confirms_rockwu_at_nearest_cell_without_visible_badge():
     assert _new_slot(before, after, runtime.board) is None
     assert _confirmed_new_slot(before, after, runtime.board, (2, 3), rockwu) == (2, 3)
     assert _confirmed_new_slot(before, after, runtime.board, (3, 3), rockwu) is None
-
-
-def test_stage_48_75_accepts_target_visual_change_when_badge_points_next_door():
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _target_only_visual_change
-    from gametool.campaign_recall import campaign_board_grid
-    from gametool.campaign_runtime import CampaignRuntime
-
-    root = Path(__file__).resolve().parents[1]
-    after = cv2.imread(str(root / "tests/fixtures/campaign_48-75_orchitoria_after.jpg"))
-    assert after is not None
-    mask = np.zeros(after.shape[:2], dtype=np.uint8)
-    mask[315:420, 115:190] = 255
-    before = cv2.inpaint(after, mask, 10, cv2.INPAINT_TELEA)
-    neighbor = campaign_board_grid(after).center(3, 2)
-    badge = before[neighbor.y - 26 : neighbor.y - 4, neighbor.x - 27 : neighbor.x - 6]
-    hsv = cv2.cvtColor(badge, cv2.COLOR_BGR2HSV)
-    badge[(hsv[:, :, 1] > 100) & (hsv[:, :, 2] > 100)] = (100, 100, 100)
-    board = CampaignRuntime(root / "assets").board
-
-    assert _new_slot(before, after, board) == (3, 2)
-    assert _target_only_visual_change(before, after, (3, 1), (3, 2))
-    assert not _target_only_visual_change(before, after, (3, 2), (3, 1))
-
-
-def test_stage_50_11_ignores_animation_in_already_deployed_slots(monkeypatch):
-    from gametool import campaign_direct_deploy
-
-    image = np.zeros((960, 540, 3), dtype=np.uint8)
-    changed_cells = [
-        {"row": 1, "column": 1, "difference": 52.5},
-        {"row": 2, "column": 1, "difference": 51.7},
-        {"row": 4, "column": 3, "difference": 46.9},
-        {"row": 4, "column": 4, "difference": 26.3},
-    ]
-    monkeypatch.setattr(campaign_direct_deploy, "_cell_changes", lambda *_: changed_cells)
-    occupied = frozenset({(1, 1), (4, 3), (4, 4)})
-
-    assert campaign_direct_deploy._target_only_visual_change(
-        image, image, (2, 1), (4, 3), occupied
-    )
-    assert not campaign_direct_deploy._target_only_visual_change(
-        image, image, (2, 1), (4, 3)
-    )
-    assert not campaign_direct_deploy._target_only_visual_change(
-        image, image, (2, 2), (4, 3), occupied
-    )
 
 
 @pytest.mark.parametrize(
@@ -507,8 +512,8 @@ def test_direct_deploy_waits_for_slot_confirmation_after_animated_badge(monkeypa
     observations = iter(((2, 2), (3, 2)))
     monkeypatch.setattr(
         campaign_direct_deploy,
-        "_confirmed_new_slot",
-        lambda *_args: next(observations),
+        "_confirmed_new_slot_evidence",
+        lambda *_args: (next(observations), True),
     )
 
     outcome = campaign_direct_deploy.deploy_formation_direct(
@@ -557,7 +562,9 @@ def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(monke
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     checked = []
 
-    monkeypatch.setattr(campaign_direct_deploy, "_confirmed_new_slot", lambda *_args: None)
+    monkeypatch.setattr(
+        campaign_direct_deploy, "_confirmed_new_slot_evidence", lambda *_args: (None, None)
+    )
     monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
 
     def arrange(current, *args, **kwargs):
@@ -621,6 +628,44 @@ def test_direct_deploy_rejects_checked_card_without_new_board_unit():
     assert len([action for action in actions if action[0] == "drag"]) == 1
 
 
+@pytest.mark.parametrize("identity_verified", (True, False))
+def test_direct_deploy_caches_only_board_verified_identity(monkeypatch, identity_verified):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_arrange import ArrangementOutcome
+
+    frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
+    checked = []
+
+    class Cache:
+        remembered = False
+
+        def match(self, *_args):
+            return None
+
+        def remember_available(self, *_args):
+            self.remembered = True
+
+    cache = Cache()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, identity_verified or None),
+    )
+
+    def arrange(current, *_args, **_kwargs):
+        checked.append(current)
+        return ArrangementOutcome(current, (), (), True, "complete")
+
+    monkeypatch.setattr(campaign_direct_deploy, "arrange_formation", arrange)
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader, card_cache=cache
+    )
+
+    assert outcome.deployed == ("Pandaroot",)
+    assert cache.remembered is identity_verified
+    assert len(checked) == (0 if identity_verified else 1)
+
+
 def test_direct_deploy_uses_safe_row_four_target_on_empty_board():
     from gametool.campaign_direct_deploy import deploy_formation_direct
 
@@ -661,6 +706,11 @@ def test_direct_deploy_uses_current_grid_after_first_card(monkeypatch):
     from gametool.campaign_runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, True),
+    )
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
     rows = [list(row) for row in lookup.formation.board]
     rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
@@ -684,6 +734,11 @@ def test_direct_deploy_uses_intermediate_grid_when_single_badge_is_unrecognized(
     from gametool.campaign_runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, True),
+    )
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
     rows = [list(row) for row in lookup.formation.board]
     rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
@@ -707,6 +762,11 @@ def test_direct_deploy_uses_safe_row_one_target_when_grid_looks_compact(monkeypa
     from gametool.campaign_runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, True),
+    )
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
     rows = [list(row) for row in lookup.formation.board]
     rows[0][0] = runtime.catalog.find_name("Snapshade")[0]
@@ -899,6 +959,11 @@ def test_direct_deploy_relocates_roster_card_before_drag_retry(monkeypatch):
     from gametool import campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, True),
+    )
     original_drag = controller.drag
     attempts = 0
 
@@ -986,6 +1051,11 @@ def test_direct_deploy_identifies_each_unchanged_roster_card_once(monkeypatch):
     from gametool.campaign_runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (target, True),
+    )
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
     rows = [list(row) for row in lookup.formation.board]
     rows[2][2] = runtime.catalog.find_name("Snapshade")[0]

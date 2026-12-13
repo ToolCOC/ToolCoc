@@ -71,6 +71,81 @@ def test_fishing_bait_reader_reads_532_from_small_window_capture():
     assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == 532
 
 
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [("fishing_bait_1696_unreadable.png", 1696), ("fishing_bait_1695_unreadable.png", 1695)],
+)
+def test_fishing_bait_reader_reads_production_pause_capture(fixture, expected):
+    image = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))
+    assert image is not None
+
+    assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == expected
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [("fishing_bait_1696_unreadable.png", 1696), ("fishing_bait_1695_unreadable.png", 1695)],
+)
+def test_fishing_bait_reader_reads_dim_rescaled_capture(fixture, expected):
+    image = cv2.imread(str(Path(__file__).parent / "fixtures" / fixture))
+    assert image is not None
+    image = FrameNormalizer().normalize(
+        cv2.resize(cv2.convertScaleAbs(image, alpha=0.85), (824, 1464))
+    )
+    encoded, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 55])
+    assert encoded
+    image = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
+
+    assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == expected
+
+
+def test_fishing_bait_reader_keeps_closed_four_glyph():
+    canvas = np.zeros((30, 25), dtype=np.uint8)
+    cv2.putText(canvas, "4", (2, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, 255, 1, cv2.LINE_AA)
+    binary = (canvas > 170).astype(np.uint8)
+    rows, columns = np.where(binary)
+    glyph = binary[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1]
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+    image[855 : 855 + glyph.shape[0], 256 : 256 + glyph.shape[1]] = glyph[:, :, None] * 255
+
+    assert FishingBaitReader().read(image, Rect(189, 703, 156, 156)) == 4
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [("fishing_bait_1696_unreadable.png", 1696), ("fishing_bait_1695_unreadable.png", 1695)],
+)
+def test_fishing_init_accepts_production_bait_before_casting(fixture, expected):
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures" / fixture))
+    assert image is not None
+    taps = []
+
+    class Clock:
+        value = 0.0
+
+        def now(self):
+            return self.value
+
+    class Input:
+        def tap(self, point):
+            taps.append(point)
+
+    clock = Clock()
+    flow = load_flow(root / "config/fishing.yaml", root / "assets")
+    runner = compile_flow(
+        flow, root / "assets", GatedInput(Input(), ClickGate(clock, jitter=(0, 0))), clock
+    )
+    runner.bait_budget = FishingBaitBudget(FishingBaitReader(), None, 1)
+    for index, timestamp in enumerate((0.0, 0.1, 0.2), start=1):
+        clock.value = timestamp
+        runner.process(Frame(image, timestamp, index))
+
+    assert runner.paused_reason is None
+    assert runner.bait_budget.remaining == expected - 1
+    assert len(taps) == 1
+
+
 def test_fishing_init_confirms_bait_before_casting():
     root = Path(__file__).resolve().parents[1]
     home = cv2.imread(str(root / "tests/fixtures/fishing_pause_bait_532.png"))

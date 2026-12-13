@@ -119,6 +119,9 @@ class FishingBaitReader:
                                 if contours and hierarchy is not None
                                 else 0
                             )
+                            expected_holes = 2 if digit == "8" else 1 if digit in "069" else 0
+                            if holes != expected_holes and not (digit == "4" and holes == 1):
+                                continue
                             samples.append(
                                 (
                                     cv2.resize(crop, (24, 32), interpolation=cv2.INTER_NEAREST),
@@ -154,11 +157,7 @@ class FishingBaitReader:
             return None
         return scores[0][1]
 
-    def read(self, image: np.ndarray, cast_button: Rect) -> int | None:
-        region = Rect(cast_button.x + 57, cast_button.y + 145, 80, 27).crop(image)
-        if region.shape != (27, 80, 3):
-            return None
-        binary = (cv2.cvtColor(region, cv2.COLOR_BGR2GRAY) > 180).astype(np.uint8)
+    def _read_binary(self, binary: np.ndarray) -> int | None:
         count, _, stats, _ = cv2.connectedComponentsWithStats(binary)
         glyphs = sorted(
             (
@@ -177,6 +176,19 @@ class FishingBaitReader:
                 return None
             digits.append(digit)
         return int("".join(digits))
+
+    def read(self, image: np.ndarray, cast_button: Rect) -> int | None:
+        region = Rect(cast_button.x + 57, cast_button.y + 145, 80, 27).crop(image)
+        if region.shape != (27, 80, 3):
+            return None
+        gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
+        otsu, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        bright = self._read_binary((gray > 180).astype(np.uint8))
+        middle = self._read_binary((gray > round((180 + otsu) / 2)).astype(np.uint8))
+        if bright == middle:
+            return bright
+        adaptive = self._read_binary((gray > round(otsu)).astype(np.uint8))
+        return adaptive if adaptive is not None and adaptive in (bright, middle) else None
 
     def multiplier(self, image: np.ndarray, cast_button: Rect) -> int | None:
         region = Rect(cast_button.x + 153, cast_button.y + 17, 54, 48).crop(image)

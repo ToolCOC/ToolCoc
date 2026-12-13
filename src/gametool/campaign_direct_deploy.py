@@ -57,6 +57,19 @@ def _confirmed_roster_card(
     card_cache: CampaignCardCache | None,
 ) -> TatariReference | None:
     """Require stable visual identity before a cached roster label can drive a drag."""
+    if isinstance(card_cache, CampaignCardCache):
+        first_cached = card_cache.match(before, point, "available", element)
+        second_cached = card_cache.match(after, point, "available", element)
+        if first_cached is not None and first_cached == second_cached:
+            return next(
+                (
+                    tatari
+                    for tatari, _, _, _, _ in board.templates
+                    if (tatari.family.casefold(), tatari.tier) == first_cached
+                    and tatari.element == element
+                ),
+                None,
+            )
     first = _identify_roster_card(before, point, board, element, None)
     second = _identify_roster_card(after, point, board, element, None)
     if first is not None and second is not None:
@@ -95,6 +108,16 @@ def _confirmed_new_slot(
     target: tuple[int, int],
     card: TatariReference,
 ) -> tuple[int, int] | None:
+    return _confirmed_new_slot_evidence(before, after, board, target, card)[0]
+
+
+def _confirmed_new_slot_evidence(
+    before: np.ndarray,
+    after: np.ndarray,
+    board: CampaignBoardDetector,
+    target: tuple[int, int],
+    card: TatariReference,
+) -> tuple[tuple[int, int] | None, bool | None]:
     observed = _new_slot(before, after, board)
     slot = board.identify_slot(after, target[0], target[1], card.element, require_badge=False)
     if slot.candidates:
@@ -115,14 +138,29 @@ def _confirmed_new_slot(
             for column in range(1, 6)
         )
         nearest_target = distances[0][1] == target and distances[0][0] < distances[1][0]
-        if nearest_target and best.score - other_score >= 0.05:
-            if best.tatari.family == card.family and best.score >= 0.44:
-                return target
-            if best.tatari.family != card.family and best.score >= 0.6:
-                return None
+        centered_match = nearest_target and distances[0][0] * 16 < distances[1][0]
+        if nearest_target and best.score - other_score >= 0.05 and best.score >= 0.44:
+            if best.tatari.family == card.family:
+                return target, True
+            if centered_match:
+                return None, False
+        if (
+            nearest_target
+            and observed == target
+            and best.tatari.family != card.family
+            and best.score >= 0.4
+            and centered_match
+        ):
+            if any(
+                candidate.tatari.family == card.family
+                and best.score - candidate.score <= 0.05
+                for candidate in slot.candidates
+            ):
+                return observed, None
+            return None, None
     if observed is None and _overlapping_target_badge(before, after, board, target):
-        return target
-    return observed
+        return target, None
+    return observed, None
 
 
 def _cell_changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, object]]:
@@ -183,29 +221,6 @@ def _overlapping_target_badge(
         target_change >= 2 * visual_change(row, column)
         for row, column, _ in new_badges
         if (row, column) != target
-    )
-
-
-def _target_only_visual_change(
-    before: np.ndarray,
-    after: np.ndarray,
-    target: tuple[int, int],
-    observed: tuple[int, int] | None,
-    occupied_slots: frozenset[tuple[int, int]] = frozenset(),
-) -> bool:
-    if observed is None or campaign_board_grid(before) != campaign_board_grid(after):
-        return False
-    changed = [
-        cell
-        for cell in _cell_changes(before, after)
-        if (cell["row"], cell["column"]) not in occupied_slots
-    ]
-    changed_slots = {(cell["row"], cell["column"]) for cell in changed}
-    return (
-        len(changed) <= 3
-        and target in changed_slots
-        and observed not in changed_slots
-        and all(cell["column"] == target[1] for cell in changed)
     )
 
 
@@ -485,6 +500,7 @@ def deploy_formation_direct(
                 on_progress(f"Đang kéo {card.name} vào ô {placement.row}-{placement.column}")
                 card_frame = current
                 accepted = False
+                identity_verified = False
                 for drag_number in range(3):
                     before = current
                     grid = campaign_board_grid(before.image) if count else CampaignBoardGrid(False)
@@ -531,9 +547,11 @@ def deploy_formation_direct(
                     )
                     if accepted:
                         target_slot = (placement.row, placement.column)
-                        observed_slot = _confirmed_new_slot(
+                        observed_slot, slot_identity = _confirmed_new_slot_evidence(
                             before.image, current.image, board, target_slot, card
                         )
+                        identity_verified = slot_identity is True
+                        wrong_identity = slot_identity is False
                         if observed_slot != target_slot:
                             for _ in range(6):
                                 if should_stop():
@@ -545,50 +563,54 @@ def deploy_formation_direct(
                                 current = confirmation
                                 if count_reader.read(current.image) != count + 1:
                                     continue
-                                confirmed_slot = _confirmed_new_slot(
+                                confirmed_slot, confirmed_identity = _confirmed_new_slot_evidence(
                                     before.image, current.image, board, target_slot, card
                                 )
-                                if confirmed_slot == target_slot:
+                                identity_verified = confirmed_identity is True
+                                wrong_identity = (
+                                    False
+                                    if confirmed_identity is True
+                                    else wrong_identity or confirmed_identity is False
+                                )
+                                if confirmed_slot == target_slot and not wrong_identity:
                                     break
                                 observed_slot = confirmed_slot or observed_slot
                             else:
+                                if wrong_identity:
+                                    raise DirectDeploymentError(
+                                        f"Campaign drag placed wrong Tatari: {card.name}",
+                                        current,
+                                        {"expected_slot": list(target_slot), "expected_family": card.family},
+                                    )
                                 observed_count = count_reader.read(current.image)
                                 card_deployed = _card_is_deployed(current.image, point)
-                                if (
-                                    observed_count == count + 1
-                                    and card_deployed
-                                    and _target_only_visual_change(
-                                        before.image,
-                                        current.image,
-                                        target_slot,
-                                        observed_slot,
-                                        frozenset(occupied_slots),
+                                if observed_slot is not None or observed_count != count + 1 or not card_deployed:
+                                    raise DirectDeploymentError(
+                                        (
+                                            f"Campaign drag landed in wrong slot: {card.name}"
+                                            if observed_slot is not None
+                                            else f"Campaign drag slot unverified: {card.name}"
+                                        ),
+                                        current,
+                                        {
+                                            "expected_slot": list(target_slot),
+                                            "observed_slot": list(observed_slot) if observed_slot else None,
+                                            "expected_count": count + 1,
+                                            "observed_count": observed_count,
+                                            "attempts": _diagnose_drags(drag_attempts, count_reader),
+                                        },
                                     )
-                                ):
-                                    on_progress(f"Đã xác nhận {card.name} qua thay đổi tại ô đích")
-                                else:
-                                    slot_diagnosis: dict[str, object] = {
-                                        "name": card.name,
-                                        "expected_slot": [placement.row, placement.column],
-                                        "observed_slot": list(observed_slot) if observed_slot else None,
-                                        "expected_count": count + 1,
-                                        "observed_count": observed_count,
-                                    }
-                                    if not verify_board or observed_count != count + 1 or not card_deployed:
-                                        raise DirectDeploymentError(
-                                            (
-                                                f"Campaign drag landed in wrong slot: {card.name}"
-                                                if observed_slot is not None
-                                                else f"Campaign drag slot unverified: {card.name}"
-                                            ),
-                                            current,
-                                            {
-                                                **slot_diagnosis,
-                                                "attempts": _diagnose_drags(drag_attempts, count_reader),
-                                            },
-                                        )
-                                    deferred_slots.append(slot_diagnosis)
-                                    on_progress(f"Đang chờ kiểm tra vị trí {card.name} trên toàn bàn")
+                        if not identity_verified:
+                            deferred_slots.append(
+                                {
+                                    "name": card.name,
+                                    "expected_slot": list(target_slot),
+                                    "observed_slot": list(observed_slot) if observed_slot else None,
+                                    "expected_count": count + 1,
+                                    "observed_count": count_reader.read(current.image),
+                                }
+                            )
+                            on_progress(f"Đang chờ kiểm tra {card.name} trên toàn bàn")
                         break
                     if _card_is_deployed(current.image, point):
                         break
@@ -619,7 +641,7 @@ def deploy_formation_direct(
                 count += 1
                 deployed.append(card.name)
                 occupied_slots.add((placement.row, placement.column))
-                if card_cache is not None and cached is None:
+                if card_cache is not None and cached is None and identity_verified:
                     card_cache.remember_available(card_frame.image, point, card)
                 if (
                     card.name.casefold() != placement.tatari.name.casefold()
@@ -697,7 +719,7 @@ def deploy_formation_direct(
             },
         )
     result_frame = confirmed.frame
-    if verify_board:
+    if verify_board or deferred_slots:
         on_progress("Đang kiểm tra và chỉnh lại toàn bộ đội hình")
         arrangement = arrange_formation(
             result_frame,

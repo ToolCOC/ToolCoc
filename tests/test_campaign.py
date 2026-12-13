@@ -384,7 +384,6 @@ def test_campaign_stage_reader_distinguishes_nine_from_zero_at_49_50():
         "campaign_32-30_stage_unknown_42.jpg",
     ),
 )
-@pytest.mark.xfail(reason="Stage 32-30 title rejected on another user's machine", strict=True)
 def test_campaign_stage_reader_32_30_from_user_capture(name):
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures" / name))
@@ -1342,6 +1341,14 @@ def test_campaign_deployment_count_reader_uses_local_game_glyphs():
     loading = cv2.imread(str(assets.parent / "tests/fixtures/campaign_loading_15.png"))
     assert loading is not None
     assert reader.read(loading) == 15
+
+
+def test_campaign_count_reader_accepts_six_after_bubbit_drag():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_19-24_six_deployed_count.png"))
+    assert image is not None
+
+    assert CampaignDeploymentCountReader(root / "assets").read(image) == 6
 
 
 def test_campaign_count_reader_falls_back_to_occupied_slots_for_unknown_digit():

@@ -361,7 +361,7 @@ class CampaignDeploymentCountReader:
             return None
         badge_count = self._occupied_count(image)
         digits = []
-        for glyph in glyphs[:slash_index]:
+        for (start, end), glyph in zip(intervals[:slash_index], glyphs[:slash_index], strict=True):
             scores = sorted(
                 (
                     (
@@ -375,8 +375,24 @@ class CampaignDeploymentCountReader:
                 ),
                 reverse=True,
             )
-            if scores[0][0] < 0.7 or scores[0][0] - scores[1][0] < 0.02:
+            if scores[0][0] < 0.7:
                 return badge_count
+            if scores[0][0] - scores[1][0] < 0.02:
+                raw = binary[:, start:end]
+                inverted = cv2.copyMakeBorder(
+                    (~raw).astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=1
+                )
+                _, _, regions, _ = cv2.connectedComponentsWithStats(inverted)
+                holes = sum(
+                    x > 0 and y > 0 and x + width < inverted.shape[1]
+                    and y + height < inverted.shape[0]
+                    for x, y, width, height, _ in regions[1:]
+                )
+                if not (
+                    {scores[0][1], scores[1][1]} == {6, 8}
+                    and holes == (1 if scores[0][1] == 6 else 2)
+                ):
+                    return badge_count
             digits.append(str(scores[0][1]))
         value = int("".join(digits)) if digits else None
         return value

@@ -245,6 +245,8 @@ class CampaignStageReader:
     def read(self, image: np.ndarray) -> tuple[int, int] | None:
         if image.shape[:2] != (960, 540):
             return None
+        if float(np.mean(np.all(image[600:790, 15:520] > 200, axis=2))) > 0.8:
+            return None
         matches = sorted(
             (
                 (match.score, stage)
