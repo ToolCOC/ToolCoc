@@ -224,6 +224,43 @@ def test_stage_19_25_rechecks_poisoned_cache_before_drag(tmp_path):
     assert restored.match(after, point, "available", "water") is None
 
 
+def test_warm_cache_uses_fast_sprite_agreement_for_clear_roster_card(tmp_path, monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_card_cache import CampaignCardCache
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_roster_pandaroot.png"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    point = Point(276, 645)
+    cache = CampaignCardCache(tmp_path, "fast-card", root / "assets")
+    cache.remember_available(image, point, runtime.catalog.find_name("Pandaroot")[0])
+
+    def fail_full_recognition(*_args):
+        pytest.fail("Clear cached card should not require full roster recognition")
+
+    monkeypatch.setattr(campaign_direct_deploy, "_identify_roster_card", fail_full_recognition)
+    card = campaign_direct_deploy._confirmed_roster_card(
+        image, image, point, runtime.board, "grass", cache
+    )
+
+    assert card is not None
+    assert (card.family, card.tier) == ("Pandaroo", 2)
+
+
+def test_fast_sprite_agreement_rejects_similar_wrong_rock_card():
+    from gametool.campaign_direct_deploy import _quick_cached_roster_agreement
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/campaign_captures/roster_31_66_rockwu.png"))
+    assert image is not None
+    board = CampaignRuntime(root / "assets").board
+
+    assert _quick_cached_roster_agreement(image, Point(55, 745), board, "rock", ("popa", 2)) is None
+
+
 def test_direct_deploy_rejects_identity_change_during_roster_animation():
     from gametool.campaign_direct_deploy import _confirmed_roster_card
     from gametool.campaign_runtime import CampaignRuntime

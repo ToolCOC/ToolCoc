@@ -572,6 +572,9 @@ class CampaignBoardDetector:
         self.templates: list[
             tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
         ] = []
+        self._quick_roster_templates: dict[
+            str, list[tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
+        ] = {}
         self._compact_hidden_templates: list[
             tuple[TatariReference, np.ndarray, np.ndarray]
         ] | None = None

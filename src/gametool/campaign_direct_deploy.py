@@ -48,6 +48,89 @@ class DirectDeploymentError(RuntimeError):
         self.diagnostics = diagnostics
 
 
+def _quick_cached_roster_agreement(
+    image: np.ndarray,
+    point: Point,
+    board: CampaignBoardDetector,
+    element: str,
+    cached: tuple[str, int],
+) -> TatariReference | None:
+    portrait = image[point.y - 40 : point.y + 40, point.x - 40 : point.x + 40]
+    if portrait.shape != (80, 80, 3):
+        return None
+    templates = board._quick_roster_templates
+    if element not in templates:
+        templates[element] = [
+            (
+                tatari,
+                cv2.resize(color, (round(color.shape[1] / 2), round(color.shape[0] / 2))),
+                cv2.resize(
+                    mask,
+                    (round(mask.shape[1] / 2), round(mask.shape[0] / 2)),
+                    interpolation=cv2.INTER_NEAREST,
+                ),
+                color,
+                mask,
+            )
+            for tatari, _, color, mask, _ in board.templates
+            if tatari.element == element
+        ]
+    coarse_portrait = cv2.resize(portrait, (40, 40), interpolation=cv2.INTER_AREA)
+    grouped: dict[
+        tuple[str, int], list[tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
+    ] = {}
+    for template in templates[element]:
+        tatari = template[0]
+        grouped.setdefault((tatari.family.casefold(), tatari.tier), []).append(template)
+    representatives = [samples[len(samples) // 2] for samples in grouped.values()]
+    leading: dict[tuple[str, int], float] = {}
+    for tatari, color, mask, _, _ in representatives:
+        if color.shape[0] > 40 or color.shape[1] > 40:
+            continue
+        scores = cv2.matchTemplate(coarse_portrait, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+        leading[tatari.family.casefold(), tatari.tier] = float(
+            np.nanmax(np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0))
+        )
+    shortlisted = {
+        key for key, _ in sorted(leading.items(), key=lambda item: item[1], reverse=True)[:5]
+    }
+    if cached not in shortlisted:
+        return None
+    ranked: dict[tuple[str, int], tuple[float, TatariReference]] = {}
+    for key in shortlisted:
+        for tatari, color, mask, _, _ in grouped[key]:
+            if color.shape[0] > 40 or color.shape[1] > 40:
+                continue
+            scores = cv2.matchTemplate(coarse_portrait, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+            score = float(
+                np.nanmax(np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0))
+            )
+            if key not in ranked or score > ranked[key][0]:
+                ranked[key] = (score, tatari)
+    ordered = sorted(ranked.items(), key=lambda item: item[1][0], reverse=True)
+    if len(ordered) < 2 or ordered[0][0] != cached:
+        return None
+    if ordered[0][1][0] < 0.4 or ordered[0][1][0] - ordered[1][1][0] < 0.045:
+        return None
+    shortlisted = {key for key, _ in ordered[:3]}
+    full_scores: dict[tuple[str, int], float] = {}
+    for tatari, _, _, color, mask in templates[element]:
+        key = (tatari.family.casefold(), tatari.tier)
+        if key not in shortlisted:
+            continue
+        scores = cv2.matchTemplate(portrait, color, cv2.TM_CCOEFF_NORMED, mask=mask)
+        score = float(np.nanmax(np.nan_to_num(scores, nan=-1.0, posinf=-1.0, neginf=-1.0)))
+        full_scores[key] = max(score, full_scores.get(key, -1.0))
+    full_ordered = sorted(full_scores.items(), key=lambda item: item[1], reverse=True)
+    if (
+        len(full_ordered) < 2
+        or full_ordered[0][0] != cached
+        or full_ordered[0][1] - full_ordered[1][1] < 0.05
+    ):
+        return None
+    return ordered[0][1][1]
+
+
 def _confirmed_roster_card(
     before: np.ndarray,
     after: np.ndarray,
@@ -61,6 +144,9 @@ def _confirmed_roster_card(
         first_cached = card_cache.match(before, point, "available", element)
         second_cached = card_cache.match(after, point, "available", element)
         if first_cached is not None and first_cached == second_cached:
+            quick = _quick_cached_roster_agreement(after, point, board, element, first_cached)
+            if quick is not None:
+                return quick
             observed = _identify_roster_card(after, point, board, element, None)
             if observed is None:
                 return None

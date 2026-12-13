@@ -149,6 +149,19 @@ def test_apply_options_updates_running_timeout_and_keeps_values_on_invalid_input
     assert control.settings() == DesktopSettings(2500, 7500, 3, True, "yellow")
 
 
+def test_fishing_settings_discard_legacy_multiplier(tmp_path: Path):
+    path = tmp_path / "fishing" / "settings.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"bait_stop_at": 12, "fishing_multiplier": 50}))
+
+    settings = load_settings(path)
+
+    assert settings.bait_stop_at == 12
+    assert not hasattr(settings, "fishing_multiplier")
+    save_settings(path, settings)
+    assert "fishing_multiplier" not in json.loads(path.read_text())
+
+
 def test_repeated_sessions_obey_count_and_interval():
     class InstantEvent(Event):
         def __init__(self):

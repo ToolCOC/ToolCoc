@@ -484,6 +484,7 @@ def test_fishing_run_options_are_saved_separately(tmp_path: Path, monkeypatch):
     root.withdraw()
     try:
         window = GameToolWindow(root)
+        assert not hasattr(window, "fishing_multiplier_var")
         window.fishing_run_count_var.set("3")
         window.fishing_forever_var.set(True)
         window._toggle_fishing_run_count()
@@ -493,6 +494,7 @@ def test_fishing_run_options_are_saved_separately(tmp_path: Path, monkeypatch):
         assert window.fishing_control.run_count == 3
         assert window.fishing_control.run_forever is True
         assert (tmp_path / "fishing/settings.json").exists()
+        assert "fishing_multiplier" not in (tmp_path / "fishing/settings.json").read_text()
         assert not (tmp_path / "settings.json").exists()
         for child in root.winfo_children():
             child.destroy()

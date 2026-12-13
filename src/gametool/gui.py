@@ -319,7 +319,6 @@ class GameToolWindow:
             run_count=fishing_settings.run_count,
             run_forever=fishing_settings.run_forever,
             bait_stop_at=fishing_settings.bait_stop_at,
-            fishing_multiplier=fishing_settings.fishing_multiplier,
         )
         self.fishing_timing_clicks = 0
         self.fishing_success_count = 0
@@ -545,19 +544,6 @@ class GameToolWindow:
             side="left", padx=(0, 6)
         )
         ttk.Label(fishing_bait_row, text="mồi câu (để trống nếu không giới hạn)").pack(side="left")
-        ttk.Label(fishing_bait_row, text="Mức câu:").pack(side="left", padx=(18, 6))
-        self.fishing_multiplier_var = tk.StringVar(
-            value="Theo game"
-            if fishing_settings.fishing_multiplier is None
-            else f"x{fishing_settings.fishing_multiplier}"
-        )
-        ttk.Combobox(
-            fishing_bait_row,
-            textvariable=self.fishing_multiplier_var,
-            values=("Theo game", "x1", "x2", "x3", "x5", "x10", "x20", "x40", "x50", "x100", "x200", "x500"),
-            state="readonly",
-            width=11,
-        ).pack(side="left")
         ttk.Label(
             fishing_tab, textvariable=self.fishing_bait_count_var, font=("Segoe UI", 10, "bold")
         ).pack(anchor="w", pady=(8, 0))
@@ -1079,9 +1065,6 @@ class GameToolWindow:
                 self.fishing_run_count_var.get(),
                 self.fishing_forever_var.get(),
                 bait_stop_at=self.fishing_bait_limit_var.get(),
-                fishing_multiplier=(
-                    "" if self.fishing_multiplier_var.get() == "Theo game" else self.fishing_multiplier_var.get()
-                ),
             )
             save_settings(data_root() / "fishing/settings.json", settings)
         except (ValueError, OSError) as error:
@@ -1689,9 +1672,7 @@ class GameToolWindow:
         try:
             adb_path, serial, title = discover_ldplayer()
             settings = self.fishing_control.settings()
-            bait_budget = FishingBaitBudget(
-                FishingBaitReader(), settings.bait_stop_at, settings.fishing_multiplier
-            )
+            bait_budget = FishingBaitBudget(FishingBaitReader(), settings.bait_stop_at)
             emit({"event": "device", "title": title, "serial": serial})
             adb = AdbClient(str(adb_path), serial)
             density = adb.display_density()
@@ -2640,12 +2621,6 @@ class GameToolWindow:
                         self.append_log(
                             "Giới hạn mồi câu",
                             f"Còn {event['count']} ≤ {event['limit']}; không thả câu lượt mới",
-                            module="fishing",
-                        )
-                    case "fishing_multiplier_switch":
-                        self.append_log(
-                            "Mức câu",
-                            f"Đang đổi x{event['from']} → x{event['target']}",
                             module="fishing",
                         )
                     case "fishing_multiplier":

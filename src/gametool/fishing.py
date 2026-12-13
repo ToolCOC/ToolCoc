@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +153,9 @@ class FishingBaitReader:
             if any(sample_holes == holes for _, sample_holes, _ in samples)
         )
         scores.reverse()
-        if len(scores) < 2 or scores[0][0] < 0.68 or scores[0][0] - scores[1][0] < 0.01:
+        if not scores or scores[0][0] < 0.68 or (
+            len(scores) > 1 and scores[0][0] - scores[1][0] < 0.01
+        ):
             return None
         return scores[0][1]
 
@@ -225,14 +227,9 @@ class FishingBaitReader:
 class FishingBaitBudget:
     reader: FishingBaitReader
     stop_at: int | None
-    target_multiplier: int | None = None
     remaining: int | None = None
     per_cast: int | None = None
     casts: int = 0
-    seen_multipliers: set[int] = field(default_factory=set)
-    switch_at: float | None = None
-    switch_value: int | None = None
-    switch_attempts: int = 0
 
 
 @dataclass
@@ -471,12 +468,6 @@ class FishingRunner(Runner):
                         {"event": "bait_limit", "count": bait_count, "limit": budget.stop_at, "at": now}
                     )
                     return
-                if budget.target_multiplier is not None and bait_count < budget.target_multiplier:
-                    self._pause(
-                        f"fishing x{budget.target_multiplier} requires at least {budget.target_multiplier} rods; available {bait_count}",
-                        frame,
-                    )
-                    return
                 multiplier = self.multiplier_reading.observe(
                     budget.reader.multiplier(frame.image, cast_button.rect), now
                 )
@@ -485,38 +476,6 @@ class FishingRunner(Runner):
                     if self.multiplier_reading.expired(now):
                         self._pause("fishing multiplier unreadable", frame)
                     return
-                if budget.target_multiplier is not None and multiplier != budget.target_multiplier:
-                    if budget.switch_at is not None:
-                        if frame.timestamp <= budget.switch_at or now - budget.switch_at < 0.3:
-                            return
-                        if multiplier == budget.switch_value:
-                            if now - budget.switch_at < 1:
-                                return
-                            if budget.switch_attempts >= 3:
-                                self._pause("fishing multiplier did not change after click", frame)
-                                return
-                        else:
-                            if multiplier in budget.seen_multipliers:
-                                self._pause(
-                                    f"fishing x{budget.target_multiplier} unavailable with {bait_count} rods",
-                                    frame,
-                                )
-                                return
-                            budget.seen_multipliers.add(multiplier)
-                            budget.switch_attempts = 0
-                    else:
-                        budget.seen_multipliers.add(multiplier)
-                    if not self.input.gate.ready():
-                        return
-                    self.input.tap(Point(cast_button.rect.x + 179, cast_button.rect.y + 39))
-                    budget.switch_at = now
-                    budget.switch_value = multiplier
-                    budget.switch_attempts += 1
-                    self.multiplier_reading.reset()
-                    self.events.append(
-                        {"event": "fishing_multiplier_switch", "from": multiplier, "target": budget.target_multiplier, "at": now}
-                    )
-                    return
                 if bait_count < multiplier:
                     self._pause(
                         f"fishing x{multiplier} requires {multiplier} rods; available {bait_count}",
@@ -524,9 +483,6 @@ class FishingRunner(Runner):
                     )
                     return
                 budget.per_cast = multiplier
-                budget.switch_at = None
-                budget.switch_attempts = 0
-                budget.seen_multipliers.clear()
                 self.bait_checked = True
                 self.events.append({"event": "fishing_multiplier", "value": multiplier, "at": now})
         claim_point = self.result.claim_point(frame.image)
