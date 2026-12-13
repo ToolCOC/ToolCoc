@@ -61,15 +61,12 @@ def _confirmed_roster_card(
         first_cached = card_cache.match(before, point, "available", element)
         second_cached = card_cache.match(after, point, "available", element)
         if first_cached is not None and first_cached == second_cached:
-            return next(
-                (
-                    tatari
-                    for tatari, _, _, _, _ in board.templates
-                    if (tatari.family.casefold(), tatari.tier) == first_cached
-                    and tatari.element == element
-                ),
-                None,
-            )
+            observed = _identify_roster_card(after, point, board, element, None)
+            if observed is None:
+                return None
+            if (observed.family.casefold(), observed.tier) != first_cached:
+                card_cache.discard_available(*first_cached, element)
+            return observed
     first = _identify_roster_card(before, point, board, element, None)
     second = _identify_roster_card(after, point, board, element, None)
     if first is not None and second is not None:
@@ -177,6 +174,34 @@ def _cell_changes(before: np.ndarray, after: np.ndarray) -> list[dict[str, objec
             if difference >= 20:
                 changed.append({"row": row, "column": column, "difference": round(difference, 1)})
     return changed
+
+
+def _target_is_only_changed_open_slot(
+    before: np.ndarray,
+    after: np.ndarray,
+    target: tuple[int, int],
+    occupied: set[tuple[int, int]],
+) -> bool:
+    before_grid = campaign_board_grid(before)
+    after_grid = campaign_board_grid(after)
+    if target in occupied or before_grid != after_grid:
+        return False
+    changes = {}
+    for row in range(1, 6):
+        for column in range(1, 6):
+            if (row, column) in occupied:
+                continue
+            previous = before_grid.center(row, column)
+            current = after_grid.center(row, column)
+            old_crop = before[previous.y - 45 : previous.y + 15, previous.x - 25 : previous.x + 25]
+            new_crop = after[current.y - 45 : current.y + 15, current.x - 25 : current.x + 25]
+            changes[row, column] = float(np.mean(cv2.absdiff(old_crop, new_crop)))
+    target_change = changes[target]
+    return target_change >= 8 and all(
+        target_change >= 2 * change
+        for slot, change in changes.items()
+        if slot != target
+    )
 
 
 def _overlapping_target_badge(
@@ -551,6 +576,7 @@ def deploy_formation_direct(
                             before.image, current.image, board, target_slot, card
                         )
                         identity_verified = slot_identity is True
+                        position_verified = False
                         wrong_identity = slot_identity is False
                         if observed_slot != target_slot:
                             for _ in range(6):
@@ -584,7 +610,22 @@ def deploy_formation_direct(
                                     )
                                 observed_count = count_reader.read(current.image)
                                 card_deployed = _card_is_deployed(current.image, point)
-                                if observed_slot is not None or observed_count != count + 1 or not card_deployed:
+                                position_verified = (
+                                    observed_slot in occupied_slots
+                                    and observed_count == count + 1
+                                    and card_deployed
+                                    and _target_is_only_changed_open_slot(
+                                        before.image,
+                                        current.image,
+                                        target_slot,
+                                        occupied_slots,
+                                    )
+                                )
+                                if not position_verified and (
+                                    observed_slot is not None
+                                    or observed_count != count + 1
+                                    or not card_deployed
+                                ):
                                     raise DirectDeploymentError(
                                         (
                                             f"Campaign drag landed in wrong slot: {card.name}"
@@ -600,7 +641,7 @@ def deploy_formation_direct(
                                             "attempts": _diagnose_drags(drag_attempts, count_reader),
                                         },
                                     )
-                        if not identity_verified:
+                        if not identity_verified and not position_verified:
                             deferred_slots.append(
                                 {
                                     "name": card.name,

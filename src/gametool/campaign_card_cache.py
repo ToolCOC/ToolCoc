@@ -90,6 +90,14 @@ class CampaignCardCache:
     def remember_available(self, image: np.ndarray, point: Point, tatari: TatariReference) -> None:
         self._remember(image, point, tatari, "available")
 
+    def discard_available(self, family: str, tier: int, element: str) -> None:
+        key = (family, tier, "available", element)
+        if self.samples.pop(key, None) is None:
+            return
+        filename = hashlib.sha256(":".join(map(str, key)).encode()).hexdigest()[:16] + ".png"
+        (self.directory / filename).unlink(missing_ok=True)
+        self._write_index()
+
     def _remember(
         self,
         image: np.ndarray,
@@ -108,6 +116,9 @@ class CampaignCardCache:
         if not cv2.imwrite(str(self.directory / filename), crop):
             raise OSError(f"Could not save campaign card: {filename}")
         self.samples[key] = crop
+        self._write_index()
+
+    def _write_index(self) -> None:
         entries = [
             {
                 "family": family,

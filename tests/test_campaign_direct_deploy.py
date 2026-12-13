@@ -44,6 +44,60 @@ def test_stage_19_24_rejects_wrong_family_after_drag():
     assert _confirmed_new_slot(before, after, runtime.board, (3, 1), waddledo) is None
 
 
+@pytest.mark.parametrize("attempt", (1, 2))
+def test_stage_32_30_droppit_changes_only_remaining_open_slot(attempt):
+    from gametool.campaign_deploy import _new_slot
+    from gametool.campaign_direct_deploy import _target_is_only_changed_open_slot
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / f"tests/fixtures/campaign_32-30_droppit_before_{attempt}.jpg"))
+    after = cv2.imread(str(root / f"tests/fixtures/campaign_32-30_droppit_after_{attempt}.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    occupied = {(row, column) for row in range(3, 6) for column in range(1, 6)} - {(5, 4)}
+
+    assert runtime.count.read(before) == 14
+    assert runtime.count.read(after) == 15
+    assert _new_slot(before, after, runtime.board) in occupied
+    assert _target_is_only_changed_open_slot(before, after, (5, 4), occupied)
+    assert not _target_is_only_changed_open_slot(before, before, (5, 4), occupied)
+
+
+def test_direct_deploy_ignores_animated_badge_in_already_occupied_slot(monkeypatch):
+    from gametool import campaign_direct_deploy
+    from gametool.campaign_runtime import CampaignRuntime
+
+    frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
+    snapshade = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets").catalog.find_name(
+        "Snapshade"
+    )[0]
+    rows = [list(row) for row in lookup.formation.board]
+    rows[2][2] = snapshade
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_confirmed_new_slot_evidence",
+        lambda _before, _after, _board, target, _card: (
+            (3, 2) if target == (3, 3) else target,
+            None if target == (3, 3) else True,
+        ),
+    )
+    monkeypatch.setattr(
+        campaign_direct_deploy,
+        "_target_is_only_changed_open_slot",
+        lambda _before, _after, target, occupied: target == (3, 3) and (3, 2) in occupied,
+    )
+    monkeypatch.setattr(campaign_direct_deploy.time, "sleep", lambda _seconds: None)
+
+    outcome = campaign_direct_deploy.deploy_formation_direct(
+        frame, lookup, source, controller, board, reader
+    )
+
+    assert outcome.deployed == ("Pandaroot", "Snapshade")
+    assert len([action for action in actions if action[0] == "drag"]) == 2
+
+
 def test_formation_signature_reuses_identical_board_across_stages():
     from gametool.campaign_direct_deploy import formation_signature
     from gametool.tatari_assets import TatariCatalog
@@ -143,6 +197,31 @@ def test_direct_deploy_uses_stable_cheerspring_identity_over_wrong_cache():
 
     assert card is not None
     assert card.name == "Cheerspring"
+
+
+def test_stage_19_25_rechecks_poisoned_cache_before_drag(tmp_path):
+    from gametool.campaign_card_cache import CampaignCardCache
+    from gametool.campaign_direct_deploy import _confirmed_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_19-25_cached_wrong_waddledo_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_19-25_cached_wrong_waddledo_confirm.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    point = Point(143, 745)
+    cache = CampaignCardCache(tmp_path, "wrong-water-card", root / "assets")
+    cache.remember_available(before, point, runtime.catalog.find_name("Waddledo")[0])
+
+    assert cache.match(before, point, "available", "water") == ("waddledo", 1)
+    assert cache.match(after, point, "available", "water") == ("waddledo", 1)
+    card = _confirmed_roster_card(before, after, point, runtime.board, "water", cache)
+
+    assert card is not None
+    assert card.name == "Ospisces"
+    assert cache.match(after, point, "available", "water") is None
+    restored = CampaignCardCache(tmp_path, "wrong-water-card", root / "assets")
+    assert restored.match(after, point, "available", "water") is None
 
 
 def test_direct_deploy_rejects_identity_change_during_roster_animation():
