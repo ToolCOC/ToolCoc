@@ -31,11 +31,20 @@ def build(tab: ttk.Frame) -> None:
     summary.pack(anchor="w", pady=(8, 4))
     items = ttk.Frame(tab)
     items.pack(anchor="w")
-    board = tk.Canvas(tab, background="#143835", highlightthickness=0)
+    board = tk.Canvas(tab, background="#e9d8c0", highlightthickness=0)
     board.pack(anchor="w", pady=8)
     status = ttk.Label(tab, text="Mở bảng đào trên LDPlayer rồi bấm Bắt đầu.")
     status.pack(anchor="w")
-    ttk.Label(tab, text="★ Nên đào    ◆ Có vật phẩm    × Đã mở, trống").pack(anchor="w", pady=4)
+    legend = ttk.Frame(tab)
+    legend.pack(anchor="w", pady=4)
+    ttk.Label(legend, text="Tỷ lệ thấp").pack(side="left")
+    scale = tk.Canvas(legend, width=92, height=10, highlightthickness=0)
+    for index, color in enumerate(("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")):
+        scale.create_rectangle(index * 18, 0, (index + 1) * 18, 10, fill=color, outline="")
+    scale.pack(side="left", padx=6)
+    ttk.Label(legend, text="Cao    ·    ⛏ Nên đào    ·    ◆ Có vật phẩm    ·    × Ô trống").pack(
+        side="left",
+    )
 
     events: SimpleQueue[tuple[str, ...] | str | None] = SimpleQueue()
     stop = Event()
@@ -54,8 +63,21 @@ def build(tab: ttk.Frame) -> None:
         extent = size * tile + 2 * inset
         board.configure(width=extent, height=extent)
         board.delete("all")
-        board.create_rectangle(4, 4, extent - 5, extent - 5, outline="#669187", width=1)
-        board.create_rectangle(8, 8, extent - 9, extent - 9, outline="#28514b", width=1)
+        board.create_rectangle(2, 3, extent - 3, extent - 2, fill="#604236", outline="")
+        board.create_rectangle(
+            2, 2, extent - 4, extent - 5, fill="#ba7852", outline="#3a2939", width=2
+        )
+        board.create_rectangle(10, 10, extent - 11, extent - 11, fill="#483849", outline="#714e52")
+        for corner_x in (7, extent - 9):
+            for corner_y in (7, extent - 9):
+                board.create_oval(
+                    corner_x - 2,
+                    corner_y - 2,
+                    corner_x + 2,
+                    corner_y + 2,
+                    fill="#ffce81",
+                    outline="#6c4538",
+                )
         probabilities = result.probabilities if result is not None and result.total else ()
         best = max(
             (
@@ -70,43 +92,126 @@ def build(tab: ttk.Frame) -> None:
             x, y = inset + col * tile, inset + row * tile
             state = cells[index] if cells is not None else "unknown"
             probability = probabilities[index] if probabilities else None
-            fill, edge, ink, label = "#24534e", "#44726a", "#ddf2d9", ""
+            recommended = probability is not None and (probability == 1 or 0 < probability == best)
+            fill, glint = (
+                ("#586d9a", "#8298c1"),
+                ("#437f87", "#6eacaa"),
+                ("#6d6795", "#968bbb"),
+            )[(row * 2 + col) % 3]
             if state == "empty":
-                fill, edge, ink, label = "#1b302d", "#2c4843", "#9db5aa", "×"
+                fill, glint = "#443545", "#675063"
             elif state == "hit":
-                fill, edge, ink, label = "#855f2c", "#c09754", "#fff1cb", "◆"
-            elif probability is not None:
-                palette = ("#295754", "#32675b", "#397762", "#448972", "#539a7c")
-                fill = palette[min(4, int(probability / (best or 1) * 4))]
-                label = "99%+" if 0.995 <= probability < 1 else f"{probability:.0%}"
-                if probability == 1:
-                    fill, edge, ink = "#a47538", "#e8bb69", "#fff4d5"
-                elif probability == best and best > 0:
-                    fill, edge, ink, label = "#c8ed9d", "#efffd6", "#1d4029", f"★ {label}"
-            board.create_rectangle(
-                x + 3,
-                y + 4,
-                x + tile - 1,
-                y + tile,
-                fill="#0c2926",
-                outline="",
-            )
+                fill, glint = "#74518c", "#ca9bdf"
             board.create_rectangle(
                 x + 2,
-                y + 1,
+                y + 2,
                 x + tile - 2,
-                y + tile - 3,
+                y + tile - 2,
                 fill=fill,
-                outline=edge,
+                outline="#30263c",
+                width=2,
             )
-            board.create_line(x + 6, y + 5, x + tile - 6, y + 5, fill=edge)
-            board.create_text(
-                x + tile / 2,
-                y + tile / 2,
-                text=label,
-                fill=ink,
-                font=("TkDefaultFont", 10, "bold"),
+            board.create_polygon(
+                x + 5,
+                y + 15,
+                x + 5,
+                y + 5,
+                x + 21,
+                y + 5,
+                x + 13,
+                y + 9,
+                fill=glint,
+                outline="",
             )
+            board.create_polygon(
+                x + 24,
+                y + tile - 6,
+                x + tile - 6,
+                y + tile - 6,
+                x + tile - 6,
+                y + tile - 20,
+                x + tile - 12,
+                y + tile - 13,
+                fill=glint,
+                outline="",
+            )
+            cx, cy = x + tile / 2, y + tile / 2
+            if state != "unknown":
+                board.create_text(
+                    cx,
+                    cy,
+                    text="×" if state == "empty" else "◆",
+                    fill="#fff0d4",
+                    font=("TkDefaultFont", 13, "bold"),
+                )
+                continue
+            if probability is None:
+                continue
+            if recommended:
+                cy += 7
+                board.create_line(
+                    cx + 5,
+                    y + 18,
+                    cx - 3,
+                    y + 8,
+                    fill="#392839",
+                    width=5,
+                    capstyle=tk.ROUND,
+                    tags=("recommended",),
+                )
+                board.create_line(
+                    cx + 5,
+                    y + 18,
+                    cx - 3,
+                    y + 8,
+                    fill="#dd9a63",
+                    width=2,
+                    capstyle=tk.ROUND,
+                    tags=("recommended",),
+                )
+                board.create_polygon(
+                    cx - 9,
+                    y + 12,
+                    cx - 4,
+                    y + 5,
+                    cx + 1,
+                    y + 4,
+                    cx + 6,
+                    y + 8,
+                    cx,
+                    y + 8,
+                    cx - 5,
+                    y + 13,
+                    fill="#e5ecff",
+                    outline="#392839",
+                    tags=("recommended",),
+                )
+            palette = ("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")
+            level = min(4, int(probability / (best or 1) * 4))
+            badge = "#f8c46b" if probability == 1 else palette[level]
+            ink = "#fff6e5" if level == 4 and probability < 1 else "#262337"
+            # Draw a capsule with semicircular ends, sized to keep labels inside the tile.
+            for width, height, color in ((34, 17, "#30263c"), (31, 14, badge)):
+                half_w, half_h = width / 2, height / 2
+                board.create_rectangle(
+                    cx - half_w + half_h,
+                    cy - half_h,
+                    cx + half_w - half_h,
+                    cy + half_h,
+                    fill=color,
+                    outline="",
+                )
+                for end_x in (cx - half_w + half_h, cx + half_w - half_h):
+                    board.create_oval(
+                        end_x - half_h,
+                        cy - half_h,
+                        end_x + half_h,
+                        cy + half_h,
+                        fill=color,
+                        outline="",
+                    )
+            label = "99%+" if 0.995 <= probability < 1 else f"{probability:.0%}"
+            board.create_text(cx, cy, text=label, fill=ink, font=("TkDefaultFont", 9, "bold"))
 
     def show_set(_event: tk.Event[ttk.Combobox] | None = None) -> None:
         stage = STAGES[stage_picker.current()]

@@ -108,9 +108,9 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
 
         toggle.invoke()
         frames.put(board_frame(5))
-        wait_until(lambda: "★ 44%" in texts())
+        wait_until(lambda: "44%" in texts() and bool(board.find_withtag("recommended")))
         frames.put(board_frame(5, {(1, 1): "empty"}))
-        wait_until(lambda: texts()[6] == "×" and any("★" in label for label in texts()))
+        wait_until(lambda: texts()[6] == "×" and bool(board.find_withtag("recommended")))
         toggle.invoke()
         wait_until(lambda: source.stopped)
         assert "%" not in "".join(texts())
