@@ -15,7 +15,7 @@ from gametool.features.treasure_hunt.stages import STAGES
 def build(tab: ttk.Frame) -> None:
     controls = ttk.Frame(tab)
     controls.pack(fill="x")
-    ttk.Label(controls, text="Màn").pack(side="left")
+    ttk.Label(controls, text="Màn (thủ công)").pack(side="left")
     stage_picker = ttk.Combobox(
         controls,
         values=[str(i) for i in range(1, len(STAGES) + 1)],
@@ -31,13 +31,11 @@ def build(tab: ttk.Frame) -> None:
     summary.pack(anchor="w", pady=(8, 4))
     items = ttk.Frame(tab)
     items.pack(anchor="w")
-    board = tk.Canvas(tab, background="#182635", highlightthickness=0)
+    board = tk.Canvas(tab, background="#143835", highlightthickness=0)
     board.pack(anchor="w", pady=8)
-    status = ttk.Label(
-        tab, text="Mở bảng đào trên LDPlayer, chọn màn và bộ vật phẩm rồi bấm Bắt đầu."
-    )
+    status = ttk.Label(tab, text="Mở bảng đào trên LDPlayer rồi bấm Bắt đầu.")
     status.pack(anchor="w")
-    ttk.Label(tab, text="★ Nên đào     ● Trúng vật phẩm     × Ô trống").pack(anchor="w", pady=4)
+    ttk.Label(tab, text="★ Nên đào    ◆ Có vật phẩm    × Đã mở, trống").pack(anchor="w", pady=4)
 
     events: SimpleQueue[tuple[str, ...] | str | None] = SimpleQueue()
     stop = Event()
@@ -51,9 +49,13 @@ def build(tab: ttk.Frame) -> None:
 
     def draw(result: Result | None = None) -> None:
         size = STAGES[stage_picker.current()].size
-        tile = 42
-        board.configure(width=size * tile, height=size * tile)
+        tile = 43
+        inset = 14
+        extent = size * tile + 2 * inset
+        board.configure(width=extent, height=extent)
         board.delete("all")
+        board.create_rectangle(4, 4, extent - 5, extent - 5, outline="#669187", width=1)
+        board.create_rectangle(8, 8, extent - 9, extent - 9, outline="#28514b", width=1)
         probabilities = result.probabilities if result is not None and result.total else ()
         best = max(
             (
@@ -65,24 +67,46 @@ def build(tab: ttk.Frame) -> None:
         )
         for index in range(size**2):
             row, col = divmod(index, size)
-            x, y = col * tile, row * tile
+            x, y = inset + col * tile, inset + row * tile
             state = cells[index] if cells is not None else "unknown"
             probability = probabilities[index] if probabilities else None
-            fill, label = "#33485c", ""
+            fill, edge, ink, label = "#24534e", "#44726a", "#ddf2d9", ""
             if state == "empty":
-                fill, label = "#4c3a42", "×"
+                fill, edge, ink, label = "#1b302d", "#2c4843", "#9db5aa", "×"
             elif state == "hit":
-                fill, label = "#80591f", "●"
+                fill, edge, ink, label = "#855f2c", "#c09754", "#fff1cb", "◆"
             elif probability is not None:
-                palette = ("#33485c", "#285355", "#236665", "#177a68", "#12785b")
-                fill = palette[min(4, int(probability * 5))]
-                label = f"{probability:.0%}"
+                palette = ("#295754", "#32675b", "#397762", "#448972", "#539a7c")
+                fill = palette[min(4, int(probability / (best or 1) * 4))]
+                label = "99%+" if 0.995 <= probability < 1 else f"{probability:.0%}"
                 if probability == 1:
-                    fill = "#80591f"
+                    fill, edge, ink = "#a47538", "#e8bb69", "#fff4d5"
                 elif probability == best and best > 0:
-                    fill, label = "#196d43", f"★ {label}"
-            board.create_rectangle(x + 1, y + 1, x + tile - 1, y + tile - 1, fill=fill, outline="")
-            board.create_text(x + tile / 2, y + tile / 2, text=label, fill="#ffffff")
+                    fill, edge, ink, label = "#c8ed9d", "#efffd6", "#1d4029", f"★ {label}"
+            board.create_rectangle(
+                x + 3,
+                y + 4,
+                x + tile - 1,
+                y + tile,
+                fill="#0c2926",
+                outline="",
+            )
+            board.create_rectangle(
+                x + 2,
+                y + 1,
+                x + tile - 2,
+                y + tile - 3,
+                fill=fill,
+                outline=edge,
+            )
+            board.create_line(x + 6, y + 5, x + tile - 6, y + 5, fill=edge)
+            board.create_text(
+                x + tile / 2,
+                y + tile / 2,
+                text=label,
+                fill=ink,
+                font=("TkDefaultFont", 10, "bold"),
+            )
 
     def show_set(_event: tk.Event[ttk.Combobox] | None = None) -> None:
         stage = STAGES[stage_picker.current()]
@@ -90,19 +114,31 @@ def build(tab: ttk.Frame) -> None:
         for widget in items.winfo_children():
             widget.destroy()
         for width, height, count in stage.sets[set_picker.current()]:
-            icon = tk.Canvas(items, width=12 * height, height=12 * width, highlightthickness=0)
+            icon = tk.Canvas(
+                items,
+                width=12 * height + 2,
+                height=12 * width + 2,
+                background="#143835",
+                highlightthickness=0,
+            )
+            icon.create_rectangle(
+                2,
+                2,
+                12 * height - 1,
+                12 * width - 1,
+                fill="#c9a26a",
+                outline="#f0d39c",
+            )
             for y in range(width):
                 for x in range(height):
-                    icon.create_rectangle(
-                        x * 12 + 1,
-                        y * 12 + 1,
-                        x * 12 + 11,
-                        y * 12 + 11,
-                        fill="#5fc254",
-                        outline="#2b8a3e",
+                    icon.create_oval(
+                        x * 12 + 5, y * 12 + 5, x * 12 + 8, y * 12 + 8, fill="#785839", outline=""
                     )
             icon.pack(side="left")
-            ttk.Label(items, text=f"×{count}").pack(side="left", padx=(3, 10))
+            ttk.Label(items, text=f"{width}×{height} · {count} món").pack(
+                side="left",
+                padx=(4, 12),
+            )
         draw()
 
     def show_stage(_event: tk.Event[ttk.Combobox] | None = None) -> None:
