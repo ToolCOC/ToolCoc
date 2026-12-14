@@ -24,7 +24,7 @@ def build(self: GameToolWindow, rally_tab: ttk.Frame) -> None:
         rally_options, text="Stop", command=self.stop, state="disabled", style="Stop.TButton"
     )
     self.rally_stop_button.pack(side="left", padx=(0, 18))
-    self.rally_count_var = tk.StringVar(value="Đã tham gia: 0")
+    self.rally_count_var = tk.StringVar(value="Đã bấm Tham gia: 0")
     ttk.Label(rally_options, textvariable=self.rally_count_var).pack(side="left")
     self.rally_status_var = tk.StringVar(value="Sẵn sàng")
     ttk.Label(rally_tab, textvariable=self.rally_status_var, style="Status.TLabel").pack(
@@ -39,7 +39,7 @@ def handle_event(self: GameToolWindow, event: dict[str, Any]) -> bool:
     match event["event"]:
         case "rally_update":
             self.rally_status_var.set(event["message"])
-            self.rally_count_var.set(f"Đã tham gia: {event['joined']}")
+            self.rally_count_var.set(f"Đã bấm Tham gia: {event['joined']}")
             self.append_log("Săn vàng", event["message"], module="rally")
         case _:
             return False

@@ -110,12 +110,15 @@ def test_join_uses_post_tap_frame_counts_once_and_returns_via_the_map():
     h.targets = (button,)
     h.frame(0, "chat")
     h.frame(0.1)
+    assert h.runner.joined == 0
     h.frame(0.3, "map")
     h.frame(0.4, "detail")
     h.frame(0.5)
+    assert h.events[-1].joined == 1
+    assert h.events[-1].last_join_at is not None
     h.outcome = "joined"
     h.frame(0.8, captured_at=0.4)
-    assert h.runner.joined == 0
+    assert h.runner.pending_join is not None
     h.frame(0.9)
     h.frame(1.0, "map")
     h.frame(1.1)
@@ -136,9 +139,26 @@ def test_unconfirmed_join_does_not_retry_when_unchanged_chat_button_remains():
     h.frame(3.2)
     for at in range(4, 97):
         h.frame(at)
-    assert h.runner.joined == 0
+    assert h.runner.joined == 1
     assert [p for _, p in h.taps].count(button.point) == 2
     assert sum(e.kind == "unconfirmed" for e in h.events) == 1
+
+
+def test_rejected_join_tap_only_counts_after_successful_retry():
+    h = Harness()
+    button = target(300, 30)
+    h.targets = (button,)
+    h.frame(0, "chat")
+    h.frame(0.1)
+    h.frame(0.3, "detail")
+    h.reject = True
+    h.frame(0.4)
+    assert h.runner.joined == 0
+    assert h.runner.last_join_at is None
+    h.reject = False
+    h.frame(0.5)
+    assert h.events[-1].joined == 1
+    assert h.taps == [(0.1, button.point), (0.5, button.point)]
 
 
 def test_full_detail_does_not_reopen_unknown_chat_card_until_observed_slot_opens():

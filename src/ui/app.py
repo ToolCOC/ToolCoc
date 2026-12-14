@@ -525,7 +525,7 @@ class GameToolWindow:
             self.rally_status_var.set("Săn vàng cần Windows và LDPlayer.")
             return
         self.active_module = "rally"
-        self.rally_count_var.set("Đã tham gia: 0")
+        self.rally_count_var.set("Đã bấm Tham gia: 0")
         self.rally_status_var.set("Đang tìm LDPlayer...")
         self.rally_control.stop_event.clear()
         self._set_start_buttons("disabled")

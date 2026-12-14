@@ -262,8 +262,6 @@ class RallyRunner:
             return True
         self.pending_join = None
         if outcome == "joined":
-            self.joined += 1
-            self.last_join_at = self.wall_time()
             self._emit("joined", "Đã tham gia Tổng Tấn Công")
         elif outcome == "unavailable":
             full = next((
@@ -353,7 +351,9 @@ class RallyRunner:
                     self.pending_join = Join(screen, target, self.sent_at)
                     self.handled.append(target)
                     self.detail_processed = screen == "detail"
-                    self._emit("state", "Đang xác nhận lượt tham gia")
+                    self.joined += 1
+                    self.last_join_at = self.wall_time()
+                    self._emit("state", "Đã bấm Tham gia Tổng Tấn Công")
                 return
             if self.empty_since is None:
                 self.empty_since = now
