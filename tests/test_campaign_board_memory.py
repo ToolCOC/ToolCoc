@@ -1,16 +1,18 @@
 from pathlib import Path
 
 import cv2
-
-from gametool.campaign_board_assignment import assign_families, suppress_recall_for_complete_board
-from gametool.campaign_board_memory import (
+from gametool.features.campaign.board.assignment import (
+    assign_families,
+    suppress_recall_for_complete_board,
+)
+from gametool.features.campaign.board.memory import (
     CampaignBoardMemory,
     infer_inventory_from_board_memory,
     rank_from_board_memory,
     verified_retained_positions,
 )
-from gametool.campaign_recall import select_recall_candidates
-from gametool.campaign_runtime import CampaignRuntime
+from gametool.features.campaign.deployment.recall import select_recall_candidates
+from gametool.features.campaign.runtime import CampaignRuntime
 
 
 def test_campaign_board_memory_recognizes_survivors_after_camera_zoom():

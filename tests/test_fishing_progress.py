@@ -3,11 +3,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-
 from gametool.config import compile_flow, load_flow
 from gametool.core import Frame, Match, Rect
-from gametool.engine import ClickGate, GatedInput
-from gametool.fishing import (
+from gametool.features.artifact_adventure.engine import ClickGate, GatedInput
+from gametool.features.fishing.runner import (
     FishingBaitBudget,
     FishingBaitReader,
     FishingProgressDetector,
@@ -16,7 +15,7 @@ from gametool.fishing import (
     FishingTimingPredictor,
     ProgressObservation,
 )
-from gametool.vision import FrameNormalizer
+from gametool.vision.templates import FrameNormalizer
 
 
 def progress_with_yellow(left: int, right: int):
@@ -909,7 +908,7 @@ def test_fishing_runner_schedules_click_before_arrival(monkeypatch, yellow_right
         def next_center_delay(self, observation, now):
             return 0.07
 
-    monkeypatch.setattr("gametool.fishing.time.sleep", waits.append)
+    monkeypatch.setattr("gametool.features.fishing.runner.time.sleep", waits.append)
     clock = Clock()
     flow = load_flow(root / "config/fishing.yaml", root / "assets")
     runner = compile_flow(
@@ -960,7 +959,7 @@ def test_fishing_runner_schedules_click_from_slow_adb_trace(monkeypatch):
     clock = Clock()
     input_control = Input()
     monkeypatch.setattr(
-        "gametool.fishing.time.sleep", lambda delay: setattr(clock, "value", clock.value + delay)
+        "gametool.features.fishing.runner.time.sleep", lambda delay: setattr(clock, "value", clock.value + delay)
     )
     runner = FishingRunner(
         {"bite": {"detectors": [Detector()]}},

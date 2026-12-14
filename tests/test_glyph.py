@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
-
-from gametool.glyph import GlyphNumberReader, UnknownGlyph
+from gametool.vision.glyph import GlyphNumberReader, UnknownGlyph
 
 ZERO = np.array(
     [

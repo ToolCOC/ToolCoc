@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 export function pyinstallerArgs(root: string, adb: string): string[] {
   if (!existsSync(adb)) throw new Error(`adb.exe not found: ${adb}`);
   return [
-    "uv", "run", "--extra", "windows", "pyinstaller",
+    "uv", "run", "--extra", "windows", "--no-editable", "pyinstaller",
     "--noconfirm", "--clean", "--distpath", join(root, "dist"),
     join(root, "scripts", "GameTool.spec"),
   ];

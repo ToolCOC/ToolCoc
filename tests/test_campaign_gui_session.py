@@ -6,15 +6,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
-from gametool.campaign_direct_deploy import formation_signature
-from gametool.campaign_formations import resolve_campaign_positions
-from gametool.campaign_retry import CampaignLossTracker
-from gametool.campaign_selection import CampaignFormationSelection
 from gametool.core import Frame, Point
-from gametool.desktop import DesktopControl
-from gametool.gui import GameToolWindow
+from gametool.desktop.session import DesktopControl
+from gametool.features.campaign.deployment.direct import formation_signature
+from gametool.features.campaign.formations import resolve_campaign_positions
+from gametool.features.campaign.retry import CampaignLossTracker
+from gametool.features.campaign.selection import CampaignFormationSelection
 from gametool.tatari_assets import TatariCatalog
+from gametool.ui.app import GameToolWindow
 
 
 @pytest.mark.parametrize(
@@ -29,7 +28,7 @@ from gametool.tatari_assets import TatariCatalog
 def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss(
     tmp_path, monkeypatch, formation_changes, manual, platform
 ):
-    from gametool import gui
+    from gametool.features.campaign import runner as gui
 
     assets = Path(__file__).resolve().parents[1] / "assets"
     first = resolve_campaign_positions("35-35", assets)
@@ -169,7 +168,7 @@ def test_campaign_gui_rebuilds_at_start_and_only_after_changed_formation_on_loss
 
 
 def test_campaign_gui_rebuilds_when_next_stage_recommends_new_formation(tmp_path, monkeypatch):
-    from gametool import gui
+    from gametool.features.campaign import runner as gui
 
     assets = Path(__file__).resolve().parents[1] / "assets"
     first = resolve_campaign_positions("35-35", assets)
@@ -254,7 +253,7 @@ def test_campaign_gui_rebuilds_when_next_stage_recommends_new_formation(tmp_path
 
 
 def test_campaign_gui_reuses_persisted_formation_after_restart_on_defeat(tmp_path, monkeypatch):
-    from gametool import gui
+    from gametool.features.campaign import runner as gui
 
     assets = Path(__file__).resolve().parents[1] / "assets"
     lookup = resolve_campaign_positions("35-35", assets)
@@ -324,7 +323,7 @@ def test_campaign_gui_reuses_persisted_formation_after_restart_on_defeat(tmp_pat
         save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
     )
     monkeypatch.setattr(gui.sys, "platform", "darwin")
-    monkeypatch.setattr("gametool.campaign_retry.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("gametool.features.campaign.retry.time.sleep", lambda seconds: None)
     monkeypatch.setattr(gui, "AdbClient", Adb)
     monkeypatch.setattr(gui, "AdbFrameSource", Source)
     monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=tap))
@@ -353,8 +352,8 @@ def test_campaign_gui_reuses_persisted_formation_after_restart_on_defeat(tmp_pat
 
 
 def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path, monkeypatch):
-    from gametool import gui
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign import runner as gui
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     assets = Path(__file__).resolve().parents[1] / "assets"
     lookup = resolve_campaign_positions("35-35", assets)
@@ -434,7 +433,7 @@ def test_campaign_gui_does_not_start_battle_after_failed_first_rebuild(tmp_path,
 
 @pytest.mark.parametrize("failures", [1, 2])
 def test_campaign_worker_retries_one_unexpected_error_then_stops(tmp_path, monkeypatch, failures):
-    from gametool import gui
+    from gametool.features.campaign import runner as gui
 
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()

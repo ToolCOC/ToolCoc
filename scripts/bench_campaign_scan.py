@@ -10,10 +10,10 @@ from pathlib import Path
 
 import cv2
 
-from gametool.campaign_board_assignment import verified_campaign_inventory
-from gametool.campaign_board_memory import CampaignBoardMemory, infer_inventory_from_prior_board
-from gametool.campaign_runtime import CampaignRuntime
-from gametool.vision import normalize_campaign_screenshot
+from gametool.features.campaign.board.assignment import verified_campaign_inventory
+from gametool.features.campaign.board.memory import CampaignBoardMemory, infer_inventory_from_prior_board
+from gametool.features.campaign.runtime import CampaignRuntime
+from gametool.vision.templates import normalize_campaign_screenshot
 
 
 def main() -> int:

@@ -25,6 +25,9 @@ SetupIconFile=..\assets\logo.ico
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal\gametool-*.dist-info"
+Type: filesandordirs; Name: "{app}\_internal\assets\cozy_farm"
+Type: files; Name: "{app}\_internal\config\cozy_farm.yaml"
+Type: files; Name: "{app}\_internal\assets\common\btn_like*.png"
 
 [Files]
 Source: "..\dist\GameTool\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -1,0 +1,1 @@
+"""GameTool campaign modules."""

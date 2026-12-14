@@ -19,11 +19,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from gametool.campaign_card_cache import CampaignCardCache
-from gametool.campaign_direct_deploy import deploy_formation_direct as current_deploy
-from gametool.campaign_formations import CampaignFormation, FormationLookup
-from gametool.campaign_recall import CampaignSlot, DeployedTatari, campaign_board_grid
-from gametool.campaign_runtime import CampaignRuntime
+from gametool.features.campaign.card_cache import CampaignCardCache
+from gametool.features.campaign.deployment.direct import deploy_formation_direct as current_deploy
+from gametool.features.campaign.formations import CampaignFormation, FormationLookup
+from gametool.features.campaign.deployment.recall import CampaignSlot, DeployedTatari, campaign_board_grid
+from gametool.features.campaign.runtime import CampaignRuntime
 from gametool.core import Frame, Point, Rect
 
 root = Path(__file__).resolve().parents[1]
@@ -172,13 +172,33 @@ def run(deploy, cache=None):
 
 
 def deploy_from_git_ref(reference: str):
-    source = subprocess.run(
-        ["git", "show", f"{reference}:src/gametool/campaign_direct_deploy.py"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    path = "src/features/campaign/deployment/direct.py"
+    result = subprocess.run(
+        ["git", "show", f"{reference}:{path}"], cwd=root, capture_output=True, text=True
+    )
+    if result.returncode == 0:
+        source = result.stdout
+    else:
+        legacy_path = "src/gametool/campaign_direct_deploy.py"
+        source = subprocess.run(
+            ["git", "show", f"{reference}:{legacy_path}"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        legacy_imports = {
+            "campaign_arrange": "deployment.arrange",
+            "campaign_board_assignment": "board.assignment",
+            "campaign_card_cache": "card_cache",
+            "campaign_deploy": "deployment.deploy",
+            "campaign_formations": "formations",
+            "campaign_recall": "deployment.recall",
+        }
+        for old, new in legacy_imports.items():
+            source = source.replace(
+                f"from gametool.{old} import ", f"from gametool.features.campaign.{new} import "
+            )
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "campaign_direct_deploy.py"
         path.write_text(source, encoding="utf-8")

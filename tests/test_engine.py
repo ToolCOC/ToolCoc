@@ -4,10 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
-
 from gametool.core import Frame, Match, Point, Rect
-from gametool.engine import ClickGate, ClickTooSoon, GatedInput, Runner
-from gametool.vision import ColorResult
+from gametool.features.artifact_adventure.engine import ClickGate, ClickTooSoon, GatedInput, Runner
+from gametool.vision.templates import ColorResult
 
 
 class FakeClock:

@@ -12,7 +12,7 @@ test("Windows package builds the onedir spec with bundled ADB", () => {
     }
     const args = pyinstallerArgs(join(temp, "repo"), join(temp, "adb.exe"));
     expect(args).toEqual([
-      "uv", "run", "--extra", "windows", "pyinstaller", "--noconfirm", "--clean",
+      "uv", "run", "--extra", "windows", "--no-editable", "pyinstaller", "--noconfirm", "--clean",
       "--distpath", join(temp, "repo", "dist"),
       join(temp, "repo", "scripts", "GameTool.spec"),
     ]);

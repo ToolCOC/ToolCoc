@@ -1,9 +1,8 @@
 from types import SimpleNamespace
 
 import numpy as np
-
-from gametool.campaign_retry import CampaignLossTracker, retry_if_defeated
 from gametool.core import Frame, Point
+from gametool.features.campaign.retry import CampaignLossTracker, retry_if_defeated
 
 
 def test_campaign_loss_tracker_counts_same_formation_across_stages_and_resets_on_change(tmp_path):
@@ -32,7 +31,7 @@ def test_campaign_retry_discovers_stage_after_click(tmp_path, monkeypatch):
     defeat = Frame(np.zeros((960, 540, 3), np.uint8), 0, 1)
     home = Frame(np.ones((960, 540, 3), np.uint8), 1, 2)
     taps = []
-    monkeypatch.setattr("gametool.campaign_retry.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("gametool.features.campaign.retry.time.sleep", lambda seconds: None)
 
     result = retry_if_defeated(
         defeat,
@@ -59,8 +58,8 @@ def test_campaign_retry_clicks_again_when_button_stays_visible(monkeypatch):
     def advance(seconds):
         clock[0] += seconds
 
-    monkeypatch.setattr("gametool.campaign_retry.time.monotonic", lambda: clock[0])
-    monkeypatch.setattr("gametool.campaign_retry.time.sleep", advance)
+    monkeypatch.setattr("gametool.features.campaign.retry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("gametool.features.campaign.retry.time.sleep", advance)
 
     result = retry_if_defeated(
         defeat,
@@ -82,7 +81,7 @@ def test_campaign_retry_accepts_deployment_even_when_retry_matches(monkeypatch):
     defeat = Frame(np.zeros((960, 540, 3), np.uint8), 0, 1)
     home = Frame(np.ones((960, 540, 3), np.uint8), 1, 2)
     taps = []
-    monkeypatch.setattr("gametool.campaign_retry.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("gametool.features.campaign.retry.time.sleep", lambda seconds: None)
 
     result = retry_if_defeated(
         defeat,

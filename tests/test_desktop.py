@@ -4,9 +4,8 @@ from threading import Event
 
 import numpy as np
 import pytest
-
 from gametool.core import Frame, Match, Point, Rect
-from gametool.desktop import (
+from gametool.desktop.session import (
     DesktopControl,
     DesktopSettings,
     DisplayConfigurationError,
@@ -55,7 +54,7 @@ def test_repeated_sessions_never_retries_invalid_display(during_wait):
 def test_windows_data_root_uses_roaming_appdata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("gametool.desktop.sys.platform", "win32")
+    monkeypatch.setattr("gametool.desktop.session.sys.platform", "win32")
     monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     assert data_root() == tmp_path / "roaming" / "GameTool"
@@ -541,7 +540,7 @@ def test_wait_for_start_saves_frame_when_home_never_appears(tmp_path: Path, monk
             self.screens = {"init": {"detectors": [Detector()]}}
 
     ticks = iter([0.0, 31.0, 31.0, 31.0])
-    monkeypatch.setattr("gametool.desktop.time.monotonic", lambda: next(ticks))
+    monkeypatch.setattr("gametool.desktop.session.time.monotonic", lambda: next(ticks))
 
     with pytest.raises(RuntimeError, match="start timeout frame"):
         wait_for_start(Source(), Runner, DesktopControl(), verify_resolution=False, output=tmp_path)

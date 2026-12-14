@@ -48,58 +48,6 @@ LDPlayer chỉ chạy trên Windows.
 Nhánh xanh hiện dùng màu tham chiếu trong plan; chưa có ảnh thật gần mốc 40% để xác nhận
 thời điểm game đổi màu.
 
-## CozyFarm — quét nhà và danh sách UID
-
-Giao diện desktop có tab **Phiêu Lưu Cổ Vật**, **CozyFarm**, **Câu Cá** và **Chiến dịch**. Ở tab CozyFarm, mở trang
-chủ sự kiện rồi bấm **Start**: tool tìm nút có cả biểu tượng lẫn chữ **Hỗ Trợ** ở góc dưới
-phải và bấm vào đó. Khi màn **Yêu Cầu Hỗ Trợ** xuất hiện, tool bấm kính lúp ở mép phải.
-Trong hộp **Tìm Kiếm**, tool nhập UID đầu tiên từ danh sách, bấm kính lúp cạnh ô nhập,
-chờ profile xuất hiện rồi bấm nút **Hỗ Trợ** trên profile. Khi nút **Thích** xuất hiện,
-tool biết đã vào nhà. Tool nhấn F5 của LDPlayer từng lần để thu nhỏ camera; ảnh chụp xác
-nhận khi tỷ lệ không giảm nữa. Sau đó tool tìm biểu tượng cây trồng trên đầu Tatari, kéo
-qua hai mép nhà khi cần và bấm trực tiếp **một** biểu tượng để mở bảng Tatari.
-Khi bảng Tatari hiện ra, tool đọc **Tốc Độ Tăng Trưởng**. Nếu số đọc được lớn hơn hoặc bằng
-ngưỡng đã lưu (mặc định **220%**), tool nhận diện và bấm nút **Hỗ Trợ**, chờ chữ
-**Đã được hỗ trợ** xuất hiện, chạm vùng tối để đóng bảng rồi tiếp tục quét nhà.
-Nếu thấp hơn, tool chạm vùng tối bên ngoài để đóng bảng, bỏ qua Tatari vừa xem và tiếp tục
-quét nhà. Tool đối chiếu hình chữ của tên Tatari trên bảng với các bảng đã xem, kết hợp
-vị trí biểu tượng để phân biệt các Tatari trùng tên. Số Tatari có biểu tượng không cố định;
-tool tìm đến hai mép nhà, bấm nút **X** dùng chung để về màn **Yêu Cầu Hỗ Trợ** khi không
-còn mục phù hợp. Nếu không đọc chắc chắn
-phần trăm hoặc tên trên bảng, tool tạm dừng và lưu ảnh để kiểm tra.
-Danh sách UID là ô nhiều dòng, phân cách bằng dấu phẩy; mặc định
-`33212285,30623618,12200354`. Có thể bật **Chạy theo lịch** với các mốc hằng ngày
-theo UTC, mặc định **00:00 và 07:00 UTC** nhưng tắt sẵn. Lịch chỉ hoạt động khi ứng dụng
-desktop đang mở. Mỗi mốc chỉ kích hoạt một lần; nếu tool đang chạy thì mốc đó được bỏ qua.
-Sau khi sửa danh sách, ngưỡng hoặc lịch, bấm **Lưu cấu hình** để kiểm tra, áp dụng
-cho lần chạy tiếp theo và lưu trong cấu hình riêng của CozyFarm. Nếu có thay đổi chưa lưu,
-**Start** sẽ yêu cầu lưu trước. Sau khi về màn hỗ trợ, tool tìm UID tiếp theo, xóa UID cũ
-trong ô nhập trước khi gõ UID mới. Hết danh sách thì phiên dừng ở màn bước 2. Mỗi lúc chỉ một module được điều khiển
-LDPlayer. **Stop** chặn các click tiếp theo.
-
-Flow nằm ở `config/cozy_farm.yaml`; mẫu biểu tượng cây nằm trong `assets/cozy_farm/`, còn
-mẫu nút Thích và thuật toán quét nhà nằm trong phần `common`/`house` để module khác dùng lại.
-Mẫu X gọn nằm trong `assets/common/` và bộ nhận diện X nhận ROI từ từng màn hình.
-CozyFarm dùng cùng chuẩn framebuffer **1080×1920, 480 DPI** của ứng dụng desktop. Crop đã
-được kiểm tra với ảnh mẫu 1080×2400 và ảnh AVD thật 1080×1920; frame AVD được chuẩn hóa
-về 540×960 trước khi nhận diện và ánh xạ ngược khi bấm. Bộ đọc nhận đúng 57%
-trong ảnh mẫu; các giá trị khác được kiểm tra bằng chữ số mô phỏng. Chưa có lượt chạy thật
-trên LDPlayer Windows ở 1080×1920; cần chụp màn hình thực tế để hiệu chỉnh nếu biểu tượng
-không được nhận diện.
-
-Để chạy CozyFarm trực tiếp trên AVD đang mở bằng CLI của tool:
-
-```bash
-bun run test:cozy-farm
-```
-
-Lệnh dùng danh sách UID và ngưỡng đã lưu trong GameTool, hoặc giá trị mặc định khi chưa
-có cấu hình; lịch chạy không tham gia phiên test. AVD cần hiển thị trang chủ sự kiện ở
-1080×1920, 480 DPI. Sự kiện và ảnh khi tạm dừng/lỗi nằm trong `output/cozy_e2e/`.
-Có thể dùng `uv run gametool diagnose --config config/cozy_farm.yaml --image <ảnh-chụp>`
-để xem điểm nhận diện từ ảnh đã lưu. Trên AVD, thao tác thu nhỏ gửi phím Android
-`KEYCODE_ZOOM_OUT`; nếu game không phản hồi, tool tạm dừng và lưu ảnh để kiểm tra.
-
 ## Chiến dịch — kéo đội hình trực tiếp
 
 Mở màn triển khai đội hình Chiến dịch trên LDPlayer như ảnh mẫu, chọn tab **Chiến dịch**
@@ -329,7 +277,7 @@ rồi mới chạy tiếp. **Apply** hoặc **Start** áp dụng và lưu các g
 và các giới hạn an toàn trong flow. Log và ảnh khi tạm dừng lưu tại
 `%APPDATA%\GameTool\output`.
 Mỗi module lưu sự kiện thường trong `events.jsonl`, còn lỗi, tạm dừng và các lần thử lại
-trong `errors.jsonl`. CozyFarm đang tạm ẩn khỏi GUI và lịch chạy tự động đã tắt. Thư mục GUI
+trong `errors.jsonl`. Thư mục GUI
 của các module đang hiển thị lần lượt là `output`, `fishing/output` và `campaign/output`
 dưới thư mục dữ liệu GameTool. Nút chung
 **Mở thư mục log** mở thư mục tương ứng với tab đang chọn. Các script terminal dùng

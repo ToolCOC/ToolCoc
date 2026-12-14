@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import cv2
+import numpy as np
+from gametool.core import Frame, Point, Rect
+from gametool.vision.common import make_close_button_detector
+from gametool.vision.templates import TemplateMatcher
+
+STAGE_SAMPLE_PATTERN = re.compile(r"stage_(\d+)-(\d+)\.png")
+
+
+class CampaignHomeDetector:
+    """Recognize the deployment screen without taking any game action."""
+
+    def __init__(self, reference_path: Path):
+        reference = cv2.imread(str(reference_path))
+        if reference is None:
+            raise FileNotFoundError(reference_path)
+        reference = cv2.resize(reference, (540, 960), interpolation=cv2.INTER_LINEAR)
+        self.anchors = (
+            self._anchor(reference, Rect(13, 558, 280, 42)),
+            self._anchor(reference, Rect(88, 887, 206, 65)),
+            self._anchor(reference, Rect(500, 887, 18, 65)),
+        )
+
+    @staticmethod
+    def _anchor(reference: np.ndarray, rect: Rect) -> TemplateMatcher:
+        return TemplateMatcher(
+            rect.crop(reference),
+            (0.97, 1.0, 1.03),
+            0.65,
+            roi=Rect(max(0, rect.x - 25), rect.y - 25, rect.w + 50, rect.h + 50),
+        )
+
+    def detect(self, image: np.ndarray) -> float | None:
+        if image.shape[:2] != (960, 540):
+            return None
+        matches = [anchor.match(image) for anchor in self.anchors[1:]]
+        if any(match is None for match in matches):
+            return None
+        return min(match.score for match in matches if match is not None)
+
+    def deployment_bar_visible(self, image: np.ndarray) -> bool:
+        """Recognize the two deployment controls while the Tatari count changes."""
+        return image.shape[:2] == (960, 540) and all(
+            anchor.match(image) is not None for anchor in self.anchors[1:]
+        )
+
+
+class GameHomeBattleDetector:
+    """Find the crossed swords on the game's main screen."""
+
+    def __init__(self, reference_path: Path):
+        self.swords = TemplateMatcher.from_file(
+            reference_path,
+            (0.75, 0.8, 0.85),
+            0.8,
+            roi=Rect(0, 820, 120, 140),
+        )
+        self.mode_button = TemplateMatcher.from_file(
+            reference_path.parent / "game_home_mode.png",
+            (0.97, 1.0, 1.03),
+            0.8,
+            roi=Rect(105, 860, 120, 100),
+        )
+
+    def detect(self, image: np.ndarray) -> Point | None:
+        if image.shape[:2] != (960, 540) or self.mode_button.match(image) is None:
+            return None
+        match = self.swords.match(image)
+        return match.rect.center if match is not None else None
+
+
+class CampaignAutoBattleDetector:
+    """Recognize the x4 speed control shown during automatic battles."""
+
+    def __init__(self, reference_path: Path):
+        self.speed_control = TemplateMatcher.from_file(
+            reference_path,
+            (0.97, 1.0, 1.03),
+            0.82,
+            roi=Rect(450, 735, 90, 90),
+        )
+
+    def detect(self, image: np.ndarray) -> bool:
+        return image.shape[:2] == (960, 540) and self.speed_control.match(image) is not None
+
+
+class CampaignBossEntryDetector:
+    """Recognize the chapter map's Trùm button before deployment opens."""
+
+    def __init__(self, reference_path: Path):
+        reference = cv2.imread(str(reference_path))
+        if reference is None:
+            raise FileNotFoundError(reference_path)
+        self.button = TemplateMatcher(reference, (0.97, 1.0, 1.03), 0.8, roi=Rect(0, 780, 540, 125))
+
+    def detect(self, image: np.ndarray) -> Point | None:
+        if image.shape[:2] != (960, 540):
+            return None
+        match = self.button.match(image)
+        if match is None:
+            return None
+        return Point(match.rect.x + match.rect.w // 2, match.rect.y + match.rect.h // 2)
+
+
+class CampaignContinueDetector:
+    """Find the Tiếp Tục button on a completed campaign screen."""
+
+    def __init__(self, reference_path: Path):
+        reference = cv2.imread(str(reference_path))
+        if reference is None:
+            raise FileNotFoundError(reference_path)
+        self.button = TemplateMatcher(
+            reference, (0.97, 1.0, 1.03), 0.8, roi=Rect(280, 830, 260, 130)
+        )
+
+    def detect(self, image: np.ndarray) -> Point | None:
+        if image.shape[:2] != (960, 540):
+            return None
+        match = self.button.match(image)
+        if match is None:
+            return None
+        return Point(match.rect.x + match.rect.w // 2, match.rect.y + match.rect.h // 2)
+
+
+class CampaignRetryDetector:
+    """Find only the Thử Lại button on a campaign defeat screen."""
+
+    def __init__(self, reference_path: Path):
+        reference = cv2.imread(str(reference_path))
+        if reference is None:
+            raise FileNotFoundError(reference_path)
+        self.button = TemplateMatcher(
+            reference, (0.97, 1.0, 1.03), 0.8, roi=Rect(50, 760, 300, 130)
+        )
+
+    def detect(self, image: np.ndarray) -> Point | None:
+        if image.shape[:2] != (960, 540):
+            return None
+        match = self.button.match(image)
+        if match is None:
+            return None
+        return Point(match.rect.x + match.rect.w // 2, match.rect.y + match.rect.h // 2)
+
+
+class CampaignUnlockDetector:
+    """Recognize the occasional chapter reward sequence after a campaign victory."""
+
+    def __init__(self, campaign_assets: Path):
+        self.unlock = TemplateMatcher.from_file(
+            campaign_assets / "reward_unlocked_banner.png",
+            (0.97, 1.0, 1.03),
+            0.85,
+            roi=Rect(80, 300, 440, 350),
+        )
+        self.close = make_close_button_detector(campaign_assets.parent, Rect(205, 810, 130, 140))
+        self.next_banner = TemplateMatcher.from_file(
+            campaign_assets / "reward_next_banner.png",
+            (0.97, 1.0, 1.03),
+            0.7,
+            roi=Rect(80, 150, 440, 500),
+        )
+        self.received_banner = TemplateMatcher.from_file(
+            campaign_assets / "reward_received_banner.png",
+            (0.97, 1.0, 1.03),
+            0.8,
+            roi=Rect(30, 570, 300, 190),
+        )
+        self.battle = TemplateMatcher.from_file(
+            campaign_assets / "unlock_battle.png",
+            (0.97, 1.0, 1.03),
+            0.8,
+            roi=Rect(170, 790, 220, 120),
+        )
+
+    def unlock_button(self, image: np.ndarray) -> Point | None:
+        match = self.unlock.match(image)
+        return match.rect.center if match is not None else None
+
+    def reward_received(self, image: np.ndarray) -> bool:
+        return self.received_banner.match(image) is not None
+
+    def close_button(self, image: np.ndarray) -> Point | None:
+        if self.unlock_button(image) is not None or self.next_banner.match(image) is None:
+            return None
+        match = self.close.detect(Frame(image, 0, 0))
+        if match is None:
+            return None
+        gray = cv2.cvtColor(match.rect.crop(image), cv2.COLOR_BGR2GRAY)
+        if np.count_nonzero(gray > 180) < gray.size * 0.05:
+            return None
+        return match.rect.center
+
+    def battle_button(self, image: np.ndarray) -> Point | None:
+        match = self.battle.match(image)
+        return match.rect.center if match is not None else None
+
+
+class CampaignStageReader:
+    """Read known stage samples, then decode title digits for new stages."""
+
+    def __init__(self, asset_root: Path):
+        directory = asset_root / "campaign"
+        home = cv2.imread(str(directory / "home_reference.png"))
+        if home is None:
+            raise FileNotFoundError(directory / "home_reference.png")
+        self.samples: list[tuple[tuple[int, int], TemplateMatcher]] = []
+        for path in sorted(directory.glob("stage_*.png")):
+            label = STAGE_SAMPLE_PATTERN.fullmatch(path.name)
+            if label is None:
+                continue
+            sample = cv2.imread(str(path))
+            if sample is None or sample.shape[0] < 27 or sample.shape[1] < 68:
+                raise ValueError(f"Invalid campaign stage sample: {path}")
+            text = sample[9:27, 23:68]
+            text = cv2.resize(
+                text,
+                (
+                    round(text.shape[1] * 540 / home.shape[1]),
+                    round(text.shape[0] * 960 / home.shape[0]),
+                ),
+                interpolation=cv2.INTER_LINEAR,
+            )
+            self.samples.append(
+                (
+                    (int(label.group(1)), int(label.group(2))),
+                    TemplateMatcher(text, (0.97, 1.0, 1.03), 0.9, roi=Rect(170, 45, 120, 75)),
+                )
+            )
+        if not self.samples:
+            raise ValueError("No campaign stage samples")
+        self.digits = {
+            str(digit): [
+                cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+                for path in sorted((directory / "stage_digits").glob(f"{digit}*.png"))
+            ]
+            for digit in range(10)
+        }
+
+    def read(self, image: np.ndarray) -> tuple[int, int] | None:
+        if image.shape[:2] != (960, 540):
+            return None
+        if float(np.mean(np.all(image[600:790, 15:520] > 200, axis=2))) > 0.8:
+            return None
+        matches = sorted(
+            (
+                (match.score, stage)
+                for stage, matcher in self.samples
+                if (match := matcher.match(image)) is not None
+            ),
+            reverse=True,
+        )
+        if matches and (len(matches) == 1 or matches[0][0] - matches[1][0] >= 0.05):
+            return matches[0][1]
+        return self._read_digits(image)
+
+    def _read_digits(self, image: np.ndarray) -> tuple[int, int] | None:
+        if any(
+            not samples or any(value is None for value in samples)
+            for samples in self.digits.values()
+        ):
+            return None
+        for crop, dash_area, minimum_score, minimum_gap in (
+            (image[60:100, 190:300], 8, 0.77, 0.06),
+            (image[10:50, 175:280], 5, 0.75, 0.045),
+        ):
+            stage = self._decode_digits(crop, dash_area, minimum_score, minimum_gap)
+            if stage is not None:
+                return stage
+        return None
+
+    def _decode_digits(
+        self, crop: np.ndarray, dash_area: int, minimum_score: float, minimum_gap: float
+    ) -> tuple[int, int] | None:
+        binary = cv2.inRange(crop, (190, 190, 190), (255, 255, 255))
+        _, _, components, _ = cv2.connectedComponentsWithStats(binary)
+        glyphs = sorted(
+            (int(x), int(y), int(width), int(height))
+            for x, y, width, height, area in components[1:]
+            if area >= 25 and 10 <= height <= 18 and width >= 4 and 5 <= y <= 20
+        )
+        dashes = [
+            int(x + width / 2)
+            for x, y, width, height, area in components[1:]
+            if area >= dash_area and width >= 4 and height <= 3
+        ]
+        if len(glyphs) not in (3, 4, 5) or len(dashes) != 1:
+            return None
+        dash = dashes[0]
+        before_dash = sum(x + width <= dash for x, _, width, _ in glyphs)
+        stage_digits = len(glyphs) - before_dash
+        if before_dash not in (2, 3) or stage_digits not in (1, 2):
+            return None
+        values: list[str] = []
+        for x, y, width, height in glyphs:
+            crop = binary[y : y + height, x : x + width]
+            normalized = cv2.resize(crop, (16, 24), interpolation=cv2.INTER_NEAREST)
+            inverted = cv2.copyMakeBorder(
+                cv2.bitwise_not(crop), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255
+            )
+            component_count, _, component_stats, _ = cv2.connectedComponentsWithStats(
+                inverted
+            )
+            closed_loops = component_count - 2
+            scores = sorted(
+                (
+                    max(float(np.mean(normalized == template)) for template in templates),
+                    digit,
+                )
+                for digit, templates in self.digits.items()
+                if (digit != "9" or closed_loops >= 1)
+                and (digit != "8" or closed_loops >= 2)
+            )
+            gap = minimum_gap if stage_digits == 2 else min(minimum_gap, 0.015)
+            if scores[-1][0] < minimum_score:
+                return None
+            if scores[-1][0] - scores[-2][0] < gap:
+                if (scores[-1][1], scores[-2][1]) != ("9", "0") or closed_loops != 1:
+                    return None
+                holes = [
+                    int(hole_height)
+                    for x, y, width, hole_height, _ in component_stats[1:]
+                    if x > 0
+                    and y > 0
+                    and x + width < inverted.shape[1]
+                    and y + hole_height < inverted.shape[0]
+                ]
+                if len(holes) != 1 or holes[0] * 2 >= height:
+                    return None
+            values.append(scores[-1][1])
+        return int("".join(values[:before_dash])), int("".join(values[before_dash:]))

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from gametool import observability
-from gametool.desktop import write_log_event
+from gametool.desktop.session import write_log_event
 
 
 class FakePosthog:
@@ -26,7 +26,7 @@ def test_error_report_contains_local_logs_and_trace(tmp_path: Path, monkeypatch:
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     client = FakePosthog()
     monkeypatch.setattr(observability, "_client_from_environment", lambda _: client)
-    monkeypatch.setattr("gametool.desktop.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.desktop.session.data_root", lambda: tmp_path)
     output = tmp_path / "fishing" / "output"
     output.mkdir(parents=True)
     (output / "events.jsonl").write_text(
@@ -59,7 +59,7 @@ def test_pytest_error_is_logged_locally_without_posthog(tmp_path: Path, monkeypa
     client = FakePosthog()
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "test_campaign_timeout")
     monkeypatch.setattr(observability, "_client_from_environment", lambda _: client)
-    monkeypatch.setattr("gametool.desktop.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.desktop.session.data_root", lambda: tmp_path)
     output = tmp_path / "campaign" / "output"
 
     write_log_event(output, {"event": "campaign_battle_timeout"})
@@ -112,7 +112,7 @@ def test_usage_sends_one_session_with_duration_and_module_counts(
     observability.start_usage_session(tmp_path, "gui")
     observability.track_module_started("fishing")
     observability.track_module_started("fishing")
-    observability.track_module_started("cozy_farm", scheduled=True)
+    observability.track_module_started("campaign", scheduled=True)
     assert client.usage == []
     observability.finish_usage_session()
     observability.finish_usage_session()
@@ -123,8 +123,8 @@ def test_usage_sends_one_session_with_duration_and_module_counts(
     assert (tmp_path / "install_id").read_text(encoding="utf-8") == kwargs["distinct_id"]
     assert kwargs["timestamp"].isoformat() == kwargs["properties"]["started_at"]
     assert kwargs["properties"]["duration_seconds"] >= 0
-    assert kwargs["properties"]["modules_used"] == ["cozy_farm", "fishing"]
-    assert kwargs["properties"]["module_start_counts"] == {"fishing": 2, "cozy_farm": 1}
+    assert kwargs["properties"]["modules_used"] == ["campaign", "fishing"]
+    assert kwargs["properties"]["module_start_counts"] == {"fishing": 2, "campaign": 1}
     assert kwargs["properties"]["module_starts_total"] == 3
     assert kwargs["properties"]["scheduled_starts"] == 1
     assert "gametool_logs" not in kwargs["properties"]

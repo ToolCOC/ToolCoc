@@ -2,8 +2,7 @@ import json
 
 import cv2
 import numpy as np
-
-from gametool.campaign_frame_log import FRAME_LOG_INTERVAL_S, CampaignFrameLog
+from gametool.features.campaign.frame_log import FRAME_LOG_INTERVAL_S, CampaignFrameLog
 
 
 def test_campaign_frame_log_buffers_at_least_five_fps_until_saved(tmp_path):

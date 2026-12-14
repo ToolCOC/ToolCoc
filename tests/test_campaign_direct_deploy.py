@@ -4,18 +4,17 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-
-from gametool.campaign_formations import (
+from gametool.core import Frame, Point
+from gametool.features.campaign.formations import (
     CampaignFormation,
     FormationLookup,
     resolve_campaign_positions,
 )
-from gametool.core import Frame, Point
 
 
 def test_stage_17_29_recognizes_visible_cobbledon_in_rock_roster():
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_17-29_cobbledon_roster.jpg"))
@@ -29,9 +28,9 @@ def test_stage_17_29_recognizes_visible_cobbledon_in_rock_roster():
 
 
 def test_stage_29_5_confirms_zapup_as_zapooch_family_with_card_cache(tmp_path):
-    from gametool.campaign_card_cache import CampaignCardCache
-    from gametool.campaign_direct_deploy import _confirmed_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.card_cache import CampaignCardCache
+    from gametool.features.campaign.deployment.direct import _confirmed_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(
@@ -53,8 +52,8 @@ def test_stage_29_5_confirms_zapup_as_zapooch_family_with_card_cache(tmp_path):
 
 
 def test_stage_19_24_rejects_wrong_family_after_drag():
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_19-24_before_wrong_waddledo_drag.jpg"))
@@ -70,9 +69,9 @@ def test_stage_19_24_rejects_wrong_family_after_drag():
 
 @pytest.mark.parametrize("attempt", (1, 2))
 def test_stage_32_30_droppit_changes_only_remaining_open_slot(attempt):
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _target_is_only_changed_open_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.deployment.direct import _target_is_only_changed_open_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / f"tests/fixtures/campaign_32-30_droppit_before_{attempt}.jpg"))
@@ -89,11 +88,11 @@ def test_stage_32_30_droppit_changes_only_remaining_open_slot(attempt):
 
 
 def test_stage_32_30_zappur_confirms_position_when_board_identity_is_ambiguous():
-    from gametool.campaign_direct_deploy import (
+    from gametool.features.campaign.deployment.direct import (
         _confirmed_drag_position,
         _confirmed_new_slot_evidence,
     )
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-30_zappur_before.jpg"))
@@ -119,12 +118,12 @@ def test_stage_32_30_zappur_confirms_position_when_board_identity_is_ambiguous()
 
 
 def test_stage_32_31_droppit_ignores_low_score_wrong_identity_and_false_badge():
-    from gametool.campaign_direct_deploy import (
+    from gametool.features.campaign.deployment.direct import (
         _confirmed_drag_position,
         _confirmed_new_slot_evidence,
         _target_is_only_changed_open_slot,
     )
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-31_droppit_before.jpg"))
@@ -151,11 +150,11 @@ def test_stage_32_31_droppit_ignores_low_score_wrong_identity_and_false_badge():
 
 
 def test_stage_32_31_manteeny_confirms_target_without_neighbor_animation():
-    from gametool.campaign_direct_deploy import (
+    from gametool.features.campaign.deployment.direct import (
         _confirmed_drag_position,
         _confirmed_new_slot_evidence,
     )
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-31_manteeny_before.jpg"))
@@ -176,11 +175,11 @@ def test_stage_32_31_manteeny_confirms_target_without_neighbor_animation():
 
 
 def test_stage_32_31_pyropup_needs_settled_frame_to_confirm_position():
-    from gametool.campaign_direct_deploy import (
+    from gametool.features.campaign.deployment.direct import (
         _confirmed_drag_position,
         _confirmed_new_slot_evidence,
     )
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     frames = [
@@ -206,8 +205,8 @@ def test_stage_32_31_pyropup_needs_settled_frame_to_confirm_position():
 
 
 def test_stage_28_74_accepts_complete_board_positions_with_substituted_cards():
-    from gametool.campaign_direct_deploy import _complete_direct_board_positions
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _complete_direct_board_positions
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_28-74_full_substituted_board.png"))
@@ -223,8 +222,8 @@ def test_stage_28_74_accepts_complete_board_positions_with_substituted_cards():
 
 
 def test_direct_deploy_ignores_animated_badge_in_already_occupied_slot(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     snapshade = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets").catalog.find_name(
@@ -257,7 +256,7 @@ def test_direct_deploy_ignores_animated_badge_in_already_occupied_slot(monkeypat
 
 
 def test_formation_signature_reuses_identical_board_across_stages():
-    from gametool.campaign_direct_deploy import formation_signature
+    from gametool.features.campaign.deployment.direct import formation_signature
     from gametool.tatari_assets import TatariCatalog
 
     assets = Path(__file__).resolve().parents[1] / "assets"
@@ -291,7 +290,7 @@ def test_formation_signature_reuses_identical_board_across_stages():
 
 
 def test_rebuild_decision_tracks_changed_formation():
-    from gametool.campaign_direct_deploy import should_rebuild_formation
+    from gametool.features.campaign.deployment.direct import should_rebuild_formation
 
     original = ((3, 1, "pandaroo"),)
     changed = ((3, 2, "pandaroo"),)
@@ -302,7 +301,7 @@ def test_rebuild_decision_tracks_changed_formation():
 
 
 def test_element_filter_waits_past_stale_roster_frame():
-    from gametool.campaign_direct_deploy import _wait_for_element_filter
+    from gametool.features.campaign.deployment.direct import _wait_for_element_filter
 
     root = Path(__file__).resolve().parents[1]
     rock = cv2.imread(str(root / "tests/campaign_captures/deployment_ten_of_fifteen_avd.png"))
@@ -338,8 +337,8 @@ def test_element_filter_waits_past_stale_roster_frame():
 
 
 def test_direct_deploy_uses_stable_cheerspring_identity_over_wrong_cache():
-    from gametool.campaign_direct_deploy import _confirmed_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _confirmed_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_before.jpg"))
@@ -358,9 +357,9 @@ def test_direct_deploy_uses_stable_cheerspring_identity_over_wrong_cache():
 
 
 def test_stage_19_25_rechecks_poisoned_cache_before_drag(tmp_path):
-    from gametool.campaign_card_cache import CampaignCardCache
-    from gametool.campaign_direct_deploy import _confirmed_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.card_cache import CampaignCardCache
+    from gametool.features.campaign.deployment.direct import _confirmed_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_19-25_cached_wrong_waddledo_before.jpg"))
@@ -383,9 +382,9 @@ def test_stage_19_25_rechecks_poisoned_cache_before_drag(tmp_path):
 
 
 def test_warm_cache_uses_fast_sprite_agreement_for_clear_roster_card(tmp_path, monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_card_cache import CampaignCardCache
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.card_cache import CampaignCardCache
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_roster_pandaroot.png"))
@@ -408,8 +407,8 @@ def test_warm_cache_uses_fast_sprite_agreement_for_clear_roster_card(tmp_path, m
 
 
 def test_fast_sprite_agreement_rejects_similar_wrong_rock_card():
-    from gametool.campaign_direct_deploy import _quick_cached_roster_agreement
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _quick_cached_roster_agreement
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/campaign_captures/roster_31_66_rockwu.png"))
@@ -420,8 +419,8 @@ def test_fast_sprite_agreement_rejects_similar_wrong_rock_card():
 
 
 def test_direct_deploy_rejects_identity_change_during_roster_animation():
-    from gametool.campaign_direct_deploy import _confirmed_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _confirmed_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     transition = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_transition.jpg"))
@@ -439,10 +438,14 @@ def test_direct_deploy_rejects_identity_change_during_roster_animation():
 
 
 def _single_pandaroot_game(*, landing_point: Point | None = None):
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_recall import CampaignSlot, DeployedTatari, campaign_board_grid
-    from gametool.campaign_runtime import CampaignRuntime
     from gametool.core import Rect
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.deployment.recall import (
+        CampaignSlot,
+        DeployedTatari,
+        campaign_board_grid,
+    )
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_roster_pandaroot.png"))
@@ -519,7 +522,7 @@ def _single_pandaroot_game(*, landing_point: Point | None = None):
 
 
 def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     outcome = deploy_formation_direct(frame, lookup, source, controller, board, reader)
@@ -535,8 +538,8 @@ def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
 
 
 def test_stage_32_55_regression_rejects_wrong_family_and_landing():
-    from gametool.campaign_deploy import _identify_roster_card, _new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card, _new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_before_wrong_slot.jpg"))
@@ -555,8 +558,8 @@ def test_stage_32_55_regression_rejects_wrong_family_and_landing():
 
 
 def test_stage_32_55_regression_accepts_real_tideon_badge_below_old_threshold():
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_low_badge_before.jpg"))
@@ -569,10 +572,10 @@ def test_stage_32_55_regression_accepts_real_tideon_badge_below_old_threshold():
 
 @pytest.mark.parametrize("attempt", (1, 2))
 def test_stage_32_61_confirms_solaflora_when_empty_cell_has_badge_noise(attempt):
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_recall import campaign_board_grid
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.deployment.recall import campaign_board_grid
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(
@@ -593,9 +596,9 @@ def test_stage_32_61_confirms_solaflora_when_empty_cell_has_badge_noise(attempt)
 
 
 def test_stage_36_15_prefers_cheerspring_at_target_over_star_effect_below():
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_36-15_cheerspring_before.jpg"))
@@ -611,8 +614,8 @@ def test_stage_36_15_prefers_cheerspring_at_target_over_star_effect_below():
 
 @pytest.mark.parametrize("attempt", (1, 2))
 def test_stage_36_15_confirms_blitzmane_with_covered_element_badge(attempt):
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(
@@ -627,10 +630,10 @@ def test_stage_36_15_confirms_blitzmane_with_covered_element_badge(attempt):
 
 
 def test_stage_36_41_confirms_rockwu_at_nearest_cell_without_visible_badge():
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_recall import campaign_board_grid
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.deployment.recall import campaign_board_grid
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_36-41_rockwu_before.jpg"))
@@ -651,8 +654,8 @@ def test_stage_36_41_confirms_rockwu_at_nearest_cell_without_visible_badge():
     ("campaign_roster_zenscarab_984.jpg", "campaign_roster_zenscarab_966.jpg"),
 )
 def test_stage_43_60_recognizes_zenscarab_in_rock_roster(fixture):
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures" / fixture))
@@ -666,8 +669,8 @@ def test_stage_43_60_recognizes_zenscarab_in_rock_roster(fixture):
 
 
 def test_stage_48_1_recognizes_pandarrior_in_windows_roster():
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_48-1_pandarrior_roster.png"))
@@ -681,8 +684,8 @@ def test_stage_48_1_recognizes_pandarrior_in_windows_roster():
 
 
 def test_stage_43_60_finds_sealoon_after_roster_shifts_on_failed_drag():
-    from gametool.campaign_direct_deploy import _available_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _available_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_sealoon_after_missed_drag.png"))
@@ -694,8 +697,8 @@ def test_stage_43_60_finds_sealoon_after_roster_shifts_on_failed_drag():
 
 
 def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_clawzor_before.jpg"))
@@ -710,8 +713,8 @@ def test_stage_32_55_regression_confirms_clawzor_after_camera_change():
 
 
 def test_stage_32_55_regression_rejects_wrong_family_even_at_target_slot():
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_before_wrong_slot.jpg"))
@@ -724,9 +727,9 @@ def test_stage_32_55_regression_rejects_wrong_family_even_at_target_slot():
 
 
 def test_stage_49_47_confirms_phantifox_despite_neighboring_false_badge():
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_49-47_phantifox_before.jpg"))
@@ -741,9 +744,9 @@ def test_stage_49_47_confirms_phantifox_despite_neighboring_false_badge():
 
 
 def test_stage_49_50_confirms_rockong_despite_weak_wrong_sprite_match():
-    from gametool.campaign_deploy import _new_slot
-    from gametool.campaign_direct_deploy import _confirmed_new_slot
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _new_slot
+    from gametool.features.campaign.deployment.direct import _confirmed_new_slot
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/fixtures/campaign_49-50_rockong_before.jpg"))
@@ -760,8 +763,8 @@ def test_stage_49_50_confirms_rockong_despite_weak_wrong_sprite_match():
 
 
 def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game(
         landing_point=Point(210, 302)
@@ -780,7 +783,7 @@ def test_direct_deploy_rejects_wrong_slot_even_when_count_increases(monkeypatch)
 
 
 def test_direct_deploy_waits_for_slot_confirmation_after_animated_badge(monkeypatch):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     observations = iter(((2, 2), (3, 2)))
@@ -799,7 +802,7 @@ def test_direct_deploy_waits_for_slot_confirmation_after_animated_badge(monkeypa
 
 
 def test_direct_deploy_rechecks_uncertain_target_after_animation(monkeypatch):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     checked = []
@@ -831,8 +834,8 @@ def test_direct_deploy_rechecks_uncertain_target_after_animation(monkeypatch):
 def test_direct_deploy_uses_board_positions_before_full_arrangement(
     monkeypatch, positions_verified
 ):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_arrange import ArrangementOutcome
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.arrange import ArrangementOutcome
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     checked = []
@@ -863,9 +866,9 @@ def test_direct_deploy_uses_board_positions_before_full_arrangement(
 
 @pytest.mark.parametrize("verified", (True, False))
 def test_direct_deploy_requires_full_board_verification_before_completion(monkeypatch, verified):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_arrange import ArrangementOutcome
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.arrange import ArrangementOutcome
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     checked = []
@@ -895,9 +898,9 @@ def test_direct_deploy_requires_full_board_verification_before_completion(monkey
 def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(
     monkeypatch, verified, observed
 ):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_arrange import ArrangementOutcome
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.arrange import ArrangementOutcome
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     checked = []
@@ -939,8 +942,8 @@ def test_direct_deploy_defers_unrecognized_slot_to_full_board_verification(
 
 
 def test_direct_deploy_rejects_wrong_identity_despite_target_position_proof(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -956,7 +959,10 @@ def test_direct_deploy_rejects_wrong_identity_despite_target_position_proof(monk
 
 
 def test_direct_deploy_rejects_checked_card_without_new_board_unit():
-    from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import (
+        DirectDeploymentError,
+        deploy_formation_direct,
+    )
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     original_drag = controller.drag
@@ -988,8 +994,8 @@ def test_direct_deploy_rejects_checked_card_without_new_board_unit():
 
 @pytest.mark.parametrize("identity_verified", (True, False))
 def test_direct_deploy_caches_only_board_verified_identity(monkeypatch, identity_verified):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_arrange import ArrangementOutcome
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.arrange import ArrangementOutcome
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     checked = []
@@ -1028,7 +1034,7 @@ def test_direct_deploy_caches_only_board_verified_identity(monkeypatch, identity
 
 
 def test_direct_deploy_uses_safe_row_four_target_on_empty_board():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     rows = [list(row) for row in lookup.formation.board]
@@ -1045,7 +1051,7 @@ def test_direct_deploy_uses_safe_row_four_target_on_empty_board():
 
 
 def test_direct_deploy_uses_safe_row_one_target_on_empty_board():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     rows = [list(row) for row in lookup.formation.board]
@@ -1062,9 +1068,9 @@ def test_direct_deploy_uses_safe_row_one_target_on_empty_board():
 
 
 def test_direct_deploy_uses_current_grid_after_first_card(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_recall import CampaignBoardGrid
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.recall import CampaignBoardGrid
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -1090,9 +1096,9 @@ def test_direct_deploy_uses_current_grid_after_first_card(monkeypatch):
 
 
 def test_direct_deploy_uses_intermediate_grid_when_single_badge_is_unrecognized(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_recall import CampaignBoardGrid
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.recall import CampaignBoardGrid
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -1118,9 +1124,9 @@ def test_direct_deploy_uses_intermediate_grid_when_single_badge_is_unrecognized(
 
 
 def test_direct_deploy_uses_safe_row_one_target_when_grid_looks_compact(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_recall import CampaignBoardGrid
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.recall import CampaignBoardGrid
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -1149,7 +1155,7 @@ def test_direct_deploy_uses_safe_row_one_target_when_grid_looks_compact(monkeypa
 
 
 def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     controller.tap = lambda point: actions.append(("tap", point))
@@ -1162,8 +1168,8 @@ def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
 
 
 def test_direct_deploy_retries_unstable_recall_once(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_recall import CampaignCountConfirmation
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.recall import CampaignCountConfirmation
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     confirm = campaign_direct_deploy.confirm_recall_count
@@ -1188,8 +1194,8 @@ def test_direct_deploy_retries_unstable_recall_once(monkeypatch):
 
 
 def test_direct_deploy_stops_if_recalled_board_reappears_during_filter(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
 
@@ -1208,8 +1214,8 @@ def test_direct_deploy_stops_if_recalled_board_reappears_during_filter(monkeypat
 
 
 def test_direct_deploy_stops_if_recalled_board_reappears_after_filter(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_direct_deploy import DirectDeploymentError
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.deployment.direct import DirectDeploymentError
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     filter_finished = [False]
@@ -1237,7 +1243,10 @@ def test_direct_deploy_stops_if_recalled_board_reappears_after_filter(monkeypatc
 
 
 def test_direct_deploy_raises_when_drag_does_not_add_unit():
-    from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import (
+        DirectDeploymentError,
+        deploy_formation_direct,
+    )
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     controller.drag = lambda start, end, duration_ms: actions.append(
@@ -1255,7 +1264,7 @@ def test_direct_deploy_raises_when_drag_does_not_add_unit():
 
 
 def test_direct_deploy_retries_only_the_missed_drag():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     rows = [list(row) for row in lookup.formation.board]
@@ -1286,7 +1295,7 @@ def test_direct_deploy_retries_only_the_missed_drag():
 
 
 def test_direct_deploy_rescans_when_failed_drag_moves_card_out_of_view(monkeypatch):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     identify = campaign_direct_deploy._identify_roster_card
@@ -1317,7 +1326,7 @@ def test_direct_deploy_rescans_when_failed_drag_moves_card_out_of_view(monkeypat
 
 
 def test_direct_deploy_relocates_roster_card_before_drag_retry(monkeypatch):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -1355,7 +1364,7 @@ def test_direct_deploy_relocates_roster_card_before_drag_retry(monkeypatch):
 
 
 def test_direct_deploy_retries_right_edge_cell_below_center(monkeypatch):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
     rows = [list(row) for row in lookup.formation.board]
@@ -1389,7 +1398,7 @@ def test_direct_deploy_retries_right_edge_cell_below_center(monkeypatch):
 
 
 def test_direct_deploy_stops_before_dragging_any_card():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
 
@@ -1408,8 +1417,8 @@ def test_direct_deploy_stops_before_dragging_any_card():
 
 
 def test_direct_deploy_identifies_each_unchanged_roster_card_once(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -1441,8 +1450,8 @@ def test_direct_deploy_identifies_each_unchanged_roster_card_once(monkeypatch):
 
 @pytest.mark.parametrize("first_match", ["unknown", "wrong_family"])
 def test_direct_deploy_rechecks_roster_card_after_reversing_scroll(monkeypatch, first_match):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     wanted = lookup.positions[0].tatari
@@ -1473,8 +1482,8 @@ def test_direct_deploy_rechecks_roster_card_after_reversing_scroll(monkeypatch, 
 
 
 def test_direct_deploy_rechecks_last_roster_page_before_reporting_missing(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, _ = _single_pandaroot_game()
     wanted = lookup.positions[0].tatari
@@ -1506,7 +1515,7 @@ def test_direct_deploy_rechecks_last_roster_page_before_reporting_missing(monkey
 
 @pytest.mark.parametrize("stable_reads", [0, 1])
 def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch, stable_reads):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     shifted = frame.image.copy()
@@ -1548,8 +1557,8 @@ def test_direct_deploy_rechecks_card_position_after_roster_animation(monkeypatch
 
 
 def test_direct_deploy_confirms_count_before_dragging_next_card():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
@@ -1572,8 +1581,8 @@ def test_direct_deploy_confirms_count_before_dragging_next_card():
 
 
 def test_direct_deploy_uses_available_tier_of_the_same_family():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
@@ -1589,8 +1598,8 @@ def test_direct_deploy_uses_available_tier_of_the_same_family():
 
 
 def test_direct_deploy_uses_t2_when_formation_requests_t3():
-    from gametool.campaign_direct_deploy import deploy_formation_direct
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.direct import deploy_formation_direct
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
@@ -1606,7 +1615,7 @@ def test_direct_deploy_uses_t2_when_formation_requests_t3():
 
 
 def test_direct_deploy_uses_visible_family_without_roster_scroll(monkeypatch):
-    from gametool import campaign_direct_deploy
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     monkeypatch.setattr(
@@ -1624,8 +1633,8 @@ def test_direct_deploy_uses_visible_family_without_roster_scroll(monkeypatch):
 
 
 def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     frame, lookup, source, controller, board, reader, _, actions = _single_pandaroot_game()
     runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
@@ -1670,7 +1679,10 @@ def test_direct_deploy_scans_cards_revealed_while_scrolling_back(monkeypatch):
 
 
 def test_direct_deploy_rejects_count_increase_without_visible_new_slot():
-    from gametool.campaign_direct_deploy import DirectDeploymentError, deploy_formation_direct
+    from gametool.features.campaign.deployment.direct import (
+        DirectDeploymentError,
+        deploy_formation_direct,
+    )
 
     frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
 
@@ -1689,7 +1701,7 @@ def test_direct_deploy_rejects_count_increase_without_visible_new_slot():
 
 
 def test_drag_diagnosis_marks_camera_transition_as_uncertain():
-    from gametool.campaign_direct_deploy import _diagnose_drags
+    from gametool.features.campaign.deployment.direct import _diagnose_drags
 
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png"))
@@ -1712,8 +1724,8 @@ def test_drag_diagnosis_marks_camera_transition_as_uncertain():
 
 
 def test_live_roster_identifies_zapantler_after_other_cards_are_deployed():
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/campaign_captures/deployment_two_of_fifteen_avd.png"))
@@ -1731,8 +1743,8 @@ def test_live_roster_identifies_zapantler_after_other_cards_are_deployed():
     [(Point(144, 745), "Voltfawn"), (Point(233, 745), "Zappur")],
 )
 def test_production_lightning_roster_separates_similar_adjacent_families(point, family):
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/campaign_captures/roster_lightning_production_31_66.png"))
@@ -1746,8 +1758,8 @@ def test_production_lightning_roster_separates_similar_adjacent_families(point, 
 
 
 def test_direct_deploy_reuses_cached_family_on_next_run(tmp_path, monkeypatch):
-    from gametool import campaign_direct_deploy
-    from gametool.campaign_card_cache import CampaignCardCache
+    from gametool.features.campaign.card_cache import CampaignCardCache
+    from gametool.features.campaign.deployment import direct as campaign_direct_deploy
 
     matches: list[tuple[str, int] | None] = []
     original = CampaignCardCache.match

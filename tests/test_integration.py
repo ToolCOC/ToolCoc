@@ -3,11 +3,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-
 from gametool.cli import diagnose_frame, main
 from gametool.config import FlowConfig, compile_flow, load_flow
 from gametool.core import Frame, Point
-from gametool.engine import ClickGate, GatedInput
+from gametool.features.artifact_adventure.engine import ClickGate, GatedInput
 
 
 class Clock:

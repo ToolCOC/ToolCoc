@@ -1,0 +1,75 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from gametool.core import Frame, Rect
+from gametool.features.rally.vision import RallySlotReader, RallyTarget, RallyVision
+from gametool.vision.templates import FrameNormalizer
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def captured(name: str) -> Frame:
+    image = cv2.imread(str(ROOT / "tests/fixtures/rally" / f"{name}.png"))
+    return Frame(FrameNormalizer().normalize(image), 0, 1)
+
+
+def test_map_requires_alliance_label_and_targets_the_chat_button():
+    vision = RallyVision(ROOT / "assets")
+    frame = captured("map")
+    assert vision.screen(frame) == "map"
+    button = vision.nav_point(frame, "open_chat")
+    assert button is not None and 470 < button.x < 530 and 720 < button.y < 780
+    frame.image[790:920, 415:] = 0
+    assert vision.screen(frame) != "map"
+    assert vision.nav_point(frame, "open_chat") is None
+
+
+def test_green_full_button_is_read_from_the_correct_chat_card():
+    vision = RallyVision(ROOT / "assets")
+    frame = captured("chat_full")
+    assert vision.screen(frame) == "chat"
+    targets = vision.joins(frame, "chat")
+    assert len(targets) == 1
+    assert targets[0].slots == (4, 4)
+    assert targets[0].full
+    assert vision.slots.read(frame.image[730:795, 260:385]) == (1, 4)
+    assert vision.confirm_point(frame) is None
+
+
+def test_already_joined_label_is_detected_after_reference_frame_is_normalized():
+    vision = RallyVision(ROOT / "assets")
+    frame = captured("chat_full")
+    joined_bounds = Rect(279, 553, 94, 26)
+    visible_anchor = vision._anchor(frame.image, joined_bounds, "chat")
+    assert vision.result(frame, "chat", RallyTarget(joined_bounds, visible_anchor)) == "joined"
+    another_card = vision.joins(frame, "chat")[0]
+    assert vision.result(frame, "chat", RallyTarget(joined_bounds, another_card.anchor)) == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("4/4", (4, 4)), ("8/8", (8, 8)), ("12/12", (12, 12)), ("30/30", (30, 30)),
+     ("31/30", (31, 30)),
+     ("1/4", (1, 4)), ("8/12", (8, 12)), ("29/30", (29, 30)), ("12", None)],
+)
+def test_slot_reader_reads_both_numbers(text, expected):
+    reader = RallySlotReader(ROOT / "assets/rally")
+    crop = np.full((31, 130), 255, np.uint8)
+    cv2.putText(crop, text, (2, 23), cv2.FONT_HERSHEY_DUPLEX, 0.7, 0, 2)
+    assert reader.read_text(crop) == expected
+
+
+def test_green_confirm_is_independent_of_the_popup_title():
+    vision = RallyVision(ROOT / "assets")
+    image = np.full((960, 540, 3), 30, dtype=np.uint8)
+    button = cv2.imread(str(ROOT / "assets/common/btn_confirm.png"))
+    button = cv2.resize(button, None, fx=0.6, fy=0.6)
+    h, w = button.shape[:2]
+    image[610 : 610 + h, 201 : 201 + w] = button
+    frame = Frame(image, 0, 1)
+    confirm = vision.confirm_point(frame)
+    assert confirm and abs(confirm.x - 266) <= 2 and abs(confirm.y - 627) <= 2
+    image[:] = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+    assert vision.confirm_point(frame) is None

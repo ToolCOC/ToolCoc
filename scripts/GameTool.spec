@@ -31,8 +31,8 @@ if token := os.environ.get("POSTHOG_USAGE_PROJECT_TOKEN"):
     usage_data.append((str(config), "."))
 
 a = Analysis(
-    [str(root / "src" / "gametool" / "gui.py")],
-    pathex=[str(root / "src")],
+    [str(root / "src" / "gui.py")],
+    pathex=[],
     binaries=[*cv2_binaries, *capture_binaries, *adb_binaries],
     datas=[
         (str(root / "assets"), "assets"),

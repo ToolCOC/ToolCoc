@@ -18,3 +18,4 @@ output/
 release-key.pem
 release-secrets/
 firebase/public/version.json
+*.egg-info/

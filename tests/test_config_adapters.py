@@ -3,11 +3,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-
-from gametool.adapters import AdbClient, AdbFrameSource, AdbInput, FileSource
 from gametool.config import load_flow
 from gametool.core import Point
-from gametool.engine import ClickGate, GatedInput
+from gametool.desktop.adapters import AdbClient, AdbFrameSource, AdbInput, FileSource
+from gametool.features.artifact_adventure.engine import ClickGate, GatedInput
 
 
 class FakeAdb:
@@ -293,7 +292,7 @@ screens:
 
 def test_flow_compiles_optional_glyph_fallback(tmp_path: Path):
     from gametool.config import compile_flow
-    from gametool.glyph import GlyphNumberReader
+    from gametool.vision.glyph import GlyphNumberReader
 
     for name in ("retreat", "fight"):
         cv2.imwrite(str(tmp_path / f"{name}.png"), np.zeros((30, 30, 3), np.uint8))

@@ -4,13 +4,12 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
-
-from gametool import capture_diagnostics
-from gametool.adapters import AdbFrameSource
 from gametool.cli import main
 from gametool.core import DetectionResult, Frame, Match, Rect
-from gametool.macos import MacFrameSource
-from gametool.windows import DxcamSource, Viewport
+from gametool.desktop import capture_diagnostics
+from gametool.desktop.adapters import AdbFrameSource
+from gametool.desktop.macos import MacFrameSource
+from gametool.desktop.windows import DxcamSource, Viewport
 
 
 def test_capture_sources_identify_backend_for_shared_session_log():

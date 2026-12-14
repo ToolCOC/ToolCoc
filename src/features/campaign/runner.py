@@ -1,0 +1,746 @@
+from __future__ import annotations
+
+import sys
+import threading
+import time
+import traceback
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import cv2
+from gametool.core import InputController, Point
+from gametool.desktop.adapters import AdbClient, AdbFrameSource, AdbInput
+from gametool.desktop.session import (
+    DesktopControl,
+    DisplayConfigurationError,
+    check_density,
+    check_resolution,
+    data_root,
+    discover_ldplayer,
+    find_ldplayer_windows,
+    publish_worker_event,
+    resource_root,
+    write_log_event,
+)
+from gametool.desktop.window_binding import PinnedViewport
+from gametool.desktop.windows import (
+    PostMessageInput,
+    WgcSource,
+    WindowOrAdbInput,
+    locate_viewport,
+)
+from gametool.features.campaign.card_cache import CampaignCardCache, campaign_card_cache_root
+from gametool.features.campaign.deployment.arrange import start_auto_battle
+from gametool.features.campaign.deployment.direct import (
+    DirectDeploymentError,
+    deploy_formation_direct,
+    formation_signature,
+    should_rebuild_formation,
+)
+from gametool.features.campaign.frame_log import CampaignFrameLog
+from gametool.features.campaign.retry import CampaignLossTracker, retry_if_defeated
+from gametool.features.campaign.runtime import CampaignRuntimeCache
+from gametool.features.campaign.selection import CampaignFormationSelection
+
+
+def run_campaign(
+    control: DesktopControl,
+    publish: Callable[[dict[str, Any]], None],
+    *,
+    cache: CampaignRuntimeCache | None = None,
+    editor: CampaignFormationSelection | None = None,
+    resume: threading.Event | None = None,
+    device: tuple[Path, str, str] | None = None,
+    output: Path | None = None,
+    retry_after_error: bool = True,
+) -> None:
+    output = output or data_root() / "campaign/output"
+    runtime = None
+    last_frame = None
+    retrying = False
+    frame_log: CampaignFrameLog | None = None
+
+    def emit(event: dict[str, Any], exception: Exception | None = None) -> None:
+        if event["event"].startswith("campaign_"):
+            write_log_event(output, event, exception)
+        publish_worker_event(publish, output, event, exception)
+
+    try:
+        adb_path, serial, title = device or discover_ldplayer()
+        emit({"event": "device", "title": title, "serial": serial})
+        adb = AdbClient(str(adb_path), serial)
+        density = adb.display_density()
+        fast_capture = sys.platform == "win32" and device is None
+        source: AdbFrameSource | WgcSource
+        controller: InputController
+        fallback_source: AdbFrameSource | None = None
+        fallback_input: AdbInput | None = None
+        if fast_capture:
+            windows = find_ldplayer_windows()
+            if len(windows) != 1:
+                raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
+            viewport = locate_viewport(root_hwnd=windows[0].hwnd)
+            fallback_source = AdbFrameSource(adb)
+            fallback_input = AdbInput(adb, fallback_source)
+            source = WgcSource(viewport, locator=PinnedViewport(viewport), fallback=fallback_source)
+            controller = WindowOrAdbInput(
+                source, PostMessageInput(viewport, delay_s=0.01), fallback_input
+            )
+        else:
+            source = AdbFrameSource(adb)
+            controller = AdbInput(adb, source)
+        if cache is None:
+            cache = CampaignRuntimeCache(resource_root() / "assets")
+        runtime = cache.get()
+        card_cache = CampaignCardCache(
+            campaign_card_cache_root(output), serial, resource_root() / "assets"
+        )
+        detector = runtime.home
+        stage_reader = runtime.stage
+        loss_tracker = CampaignLossTracker(output / "losses.json", serial)
+        source.start()
+        try:
+            capture_deadline = time.monotonic() + 10
+            transition_deadline: float | None = None
+            battle_started_at: float | None = None
+            last_battle_evidence_at: float | None = None
+            stage_read_deadline: float | None = None
+            next_wait_notice = 0.0
+            boss_clicked_at: float | None = None
+            boss_click_attempts = 0
+            game_home_clicked = False
+            continue_clicked_at: float | None = None
+            continue_attempts = 0
+            chapter_battle_clicked_at: float | None = None
+            chapter_battle_attempts = 0
+            unlock_clicked_at: float | None = None
+            unlock_attempts = 0
+            reward_dismissed = False
+            battle_stage: str | None = None
+            deployed_signature: tuple[tuple[int, int, str], ...] | None = None
+            after_defeat = False
+            pending_defeat = False
+            while not control.stop_event.is_set():
+                frame = source.latest()
+                if frame is None:
+                    if time.monotonic() >= capture_deadline:
+                        break
+                    control.stop_event.wait(0.05)
+                    continue
+                capture_deadline = time.monotonic() + 10
+                last_frame = frame
+                if not fast_capture:
+                    check_resolution(source.raw_width, source.raw_height)
+                check_density(density)
+                now = time.monotonic()
+                unlock = getattr(runtime, "unlock", None)
+                reward_received = (
+                    unlock.reward_received(frame.image) if unlock is not None else False
+                )
+                if reward_received:
+                    if not reward_dismissed:
+                        emit({"event": "campaign_unlock"})
+                        controller.tap(Point(450, 690))
+                        emit({"event": "campaign_reward_dismiss"})
+                        reward_dismissed = True
+                    control.stop_event.wait(0.1)
+                    continue
+                if reward_dismissed:
+                    reward_dismissed = False
+                    unlock_clicked_at = None
+                    unlock_attempts = 0
+                unlock_point = unlock.unlock_button(frame.image) if unlock is not None else None
+                if unlock_clicked_at is not None and now - unlock_clicked_at >= 3:
+                    settled_close = unlock.close_button(frame.image) if unlock is not None else None
+                    if (
+                        settled_close is not None
+                        and runtime.retry_button.detect(frame.image) is None
+                    ):
+                        emit({"event": "campaign_unlock", "confirmation": "reward_map"})
+                        unlock_clicked_at = None
+                        unlock_attempts = 0
+                        controller.tap(settled_close)
+                        emit({"event": "campaign_reward_close"})
+                        transition_deadline = now + 60
+                        control.stop_event.wait(0.5)
+                        continue
+                if unlock_clicked_at is not None and now - unlock_clicked_at >= 10:
+                    screenshot = output / "unlock_timeout.png"
+                    output.mkdir(parents=True, exist_ok=True)
+                    if not cv2.imwrite(str(screenshot), frame.image):
+                        raise OSError(f"Could not save screenshot: {screenshot}")
+                    diagnosis = runtime.save_diagnosis(output, frame.image, "unlock_timeout")
+                    emit(
+                        {
+                            "event": "campaign_unlock_timeout",
+                            "frame": str(screenshot),
+                            "diagnosis": str(diagnosis),
+                        }
+                    )
+                    return
+                if unlock_point is not None and (
+                    unlock_clicked_at is None
+                    or (unlock_attempts < 3 and now - unlock_clicked_at >= 2)
+                ):
+                    controller.tap(unlock_point)
+                    unlock_attempts += 1
+                    unlock_clicked_at = now
+                    emit({"event": "campaign_unlock_tap", "attempt": unlock_attempts})
+                    transition_deadline = now + 60
+                    control.stop_event.wait(0.1)
+                    continue
+                if unlock_clicked_at is not None:
+                    control.stop_event.wait(0.1)
+                    continue
+                chapter_battle_point = (
+                    unlock.battle_button(frame.image) if unlock is not None else None
+                )
+                if chapter_battle_point is None:
+                    chapter_battle_clicked_at = None
+                    chapter_battle_attempts = 0
+                elif chapter_battle_attempts < 3 and (
+                    chapter_battle_clicked_at is None or now - chapter_battle_clicked_at >= 2
+                ):
+                    use_adb = chapter_battle_attempts > 0 and fallback_input is not None
+                    if use_adb:
+                        assert fallback_source is not None
+                        assert fallback_input is not None
+                        started_fallback = not fallback_source.running
+                        if started_fallback:
+                            fallback_source.start()
+                        try:
+                            if fallback_source.latest() is None:
+                                raise RuntimeError("ADB screenshot unavailable for campaign click")
+                            fallback_input.tap(chapter_battle_point)
+                        finally:
+                            if started_fallback:
+                                fallback_source.stop()
+                    else:
+                        controller.tap(chapter_battle_point)
+                    chapter_battle_attempts += 1
+                    chapter_battle_clicked_at = now
+                    emit(
+                        {
+                            "event": "campaign_chapter_battle_entry",
+                            "attempt": chapter_battle_attempts,
+                            "input": "adb" if use_adb else "window" if fast_capture else "adb",
+                        }
+                    )
+                    transition_deadline = now + 60
+                    control.stop_event.wait(0.5)
+                    continue
+                close_point = (
+                    unlock.close_button(frame.image)
+                    if unlock is not None and chapter_battle_point is None
+                    else None
+                )
+                if close_point is not None and runtime.retry_button.detect(frame.image) is None:
+                    controller.tap(close_point)
+                    emit({"event": "campaign_reward_close"})
+                    transition_deadline = now + 60
+                    control.stop_event.wait(0.5)
+                    continue
+                if not detector.deployment_bar_visible(frame.image):
+                    stage_read_deadline = None
+                    now = time.monotonic()
+                    observed_stage = stage_reader.read(frame.image)
+                    auto_battle = getattr(runtime, "auto_battle", None)
+                    auto_battle_visible = auto_battle is not None and auto_battle.detect(
+                        frame.image
+                    )
+                    if auto_battle_visible and battle_started_at is None:
+                        battle_started_at = now
+                        transition_deadline = None
+                    battle_visible = battle_started_at is not None and (
+                        auto_battle_visible
+                        or (
+                            observed_stage is not None
+                            and f"{observed_stage[0]}-{observed_stage[1]}" == battle_stage
+                        )
+                    )
+                    if battle_visible:
+                        last_battle_evidence_at = now
+                    game_home_battle = getattr(runtime, "game_home_battle", None)
+                    home_point = (
+                        game_home_battle.detect(frame.image)
+                        if game_home_battle is not None
+                        and (
+                            battle_started_at is None
+                            or (
+                                last_battle_evidence_at is not None
+                                and now - last_battle_evidence_at >= 3
+                            )
+                        )
+                        else None
+                    )
+                    if home_point is None:
+                        game_home_clicked = False
+                    elif not game_home_clicked:
+                        controller.tap(home_point)
+                        emit({"event": "campaign_game_home_entry"})
+                        game_home_clicked = True
+                        battle_started_at = None
+                        transition_deadline = time.monotonic() + 60
+                        control.stop_event.wait(0.5)
+                        continue
+                    if observed_stage is not None:
+                        observed = f"{observed_stage[0]}-{observed_stage[1]}"
+                        battle_stage = observed
+                    retry = retry_if_defeated(
+                        frame,
+                        source,
+                        controller,
+                        runtime.retry_button.detect,
+                        detector.deployment_bar_visible,
+                        stage_reader.read,
+                    )
+                    if retry is not None:
+                        battle_started_at = None
+                        if retry.reason != "retry":
+                            screenshot = output / "retry_unverified.png"
+                            output.mkdir(parents=True, exist_ok=True)
+                            if not cv2.imwrite(str(screenshot), retry.frame.image):
+                                raise OSError(f"Could not save screenshot: {screenshot}")
+                            diagnosis = runtime.save_diagnosis(
+                                output, retry.frame.image, retry.reason
+                            )
+                            emit(
+                                {
+                                    "event": "campaign_retry",
+                                    "stage": None,
+                                    "last_known_stage": battle_stage,
+                                    "losses": loss_tracker.count(),
+                                    "reason": retry.reason,
+                                    "frame": str(screenshot),
+                                    "diagnosis": str(diagnosis),
+                                }
+                            )
+                            return
+                        battle_stage = retry.stage
+                        after_defeat = True
+                        pending_defeat = True
+                        deployed_signature = loss_tracker.deployed_signature()
+                        transition_deadline = time.monotonic() + 60
+                        continue
+                    continue_point = runtime.continue_button.detect(frame.image)
+                    if continue_point is None:
+                        if continue_clicked_at is not None:
+                            emit(
+                                {
+                                    "event": "campaign_continue_confirmed",
+                                    "attempts": continue_attempts,
+                                }
+                            )
+                        continue_clicked_at = None
+                        continue_attempts = 0
+                    elif continue_clicked_at is None or now - continue_clicked_at >= 2:
+                        use_adb = continue_attempts > 0 and fallback_input is not None
+                        if use_adb:
+                            assert fallback_source is not None
+                            assert fallback_input is not None
+                            started_fallback = not fallback_source.running
+                            if started_fallback:
+                                fallback_source.start()
+                            try:
+                                if fallback_source.latest() is None:
+                                    raise RuntimeError(
+                                        "ADB screenshot unavailable for campaign click"
+                                    )
+                                fallback_input.tap(continue_point)
+                            finally:
+                                if started_fallback:
+                                    fallback_source.stop()
+                        else:
+                            controller.tap(continue_point)
+                        battle_started_at = None
+                        if continue_clicked_at is None:
+                            transition_deadline = now + 60
+                        continue_clicked_at = now
+                        continue_attempts += 1
+                        emit(
+                            {
+                                "event": "campaign_continue",
+                                "attempt": continue_attempts,
+                                "input": "adb" if use_adb else "window" if fast_capture else "adb",
+                            }
+                        )
+                        control.stop_event.wait(0.5)
+                        continue
+                    boss_point = runtime.boss.detect(frame.image)
+                    if boss_point is None:
+                        boss_clicked_at = None
+                        boss_click_attempts = 0
+                    elif (
+                        continue_point is None
+                        and boss_click_attempts < 3
+                        and (boss_clicked_at is None or now - boss_clicked_at >= 2)
+                    ):
+                        use_adb = boss_click_attempts > 0 and fallback_input is not None
+                        if use_adb:
+                            assert fallback_source is not None
+                            assert fallback_input is not None
+                            started_fallback = not fallback_source.running
+                            if started_fallback:
+                                fallback_source.start()
+                            try:
+                                if fallback_source.latest() is None:
+                                    raise RuntimeError(
+                                        "ADB screenshot unavailable for campaign click"
+                                    )
+                                fallback_input.tap(boss_point)
+                            finally:
+                                if started_fallback:
+                                    fallback_source.stop()
+                        else:
+                            controller.tap(boss_point)
+                        battle_started_at = None
+                        boss_click_attempts += 1
+                        boss_clicked_at = now
+                        emit(
+                            {
+                                "event": "campaign_boss_entry",
+                                "attempt": boss_click_attempts,
+                                "input": "adb" if use_adb else "window" if fast_capture else "adb",
+                            }
+                        )
+                        transition_deadline = now + 60
+                        control.stop_event.wait(0.5)
+                        continue
+                    now = time.monotonic()
+                    if battle_started_at is not None and now - battle_started_at >= 600:
+                        screenshot = output / "battle_timeout.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(screenshot), frame.image):
+                            raise OSError(f"Could not save screenshot: {screenshot}")
+                        diagnosis = runtime.save_diagnosis(output, frame.image, "battle_timeout")
+                        emit(
+                            {
+                                "event": "campaign_battle_timeout",
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis),
+                            }
+                        )
+                        return
+                    if (
+                        battle_started_at is None
+                        and transition_deadline is not None
+                        and now >= transition_deadline
+                    ):
+                        screenshot = output / "deployment_timeout.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(screenshot), frame.image):
+                            raise OSError(f"Could not save screenshot: {screenshot}")
+                        diagnosis = runtime.save_diagnosis(
+                            output, frame.image, "deployment_timeout"
+                        )
+                        emit(
+                            {
+                                "event": "campaign_deployment_timeout",
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis),
+                            }
+                        )
+                        return
+                    if now >= next_wait_notice:
+                        emit({"event": "campaign_waiting_for_bar"})
+                        next_wait_notice = now + 10
+                    control.stop_event.wait(0.5)
+                    continue
+                if continue_clicked_at is not None:
+                    emit(
+                        {
+                            "event": "campaign_continue_confirmed",
+                            "attempts": continue_attempts,
+                        }
+                    )
+                    continue_clicked_at = None
+                    continue_attempts = 0
+                transition_deadline = None
+                battle_started_at = None
+                last_battle_evidence_at = None
+                boss_clicked_at = None
+                boss_click_attempts = 0
+                score = detector.detect(frame.image)
+                if score is not None:
+                    emit({"event": "campaign_home", "score": score})
+                    stage_code = stage_reader.read(frame.image)
+                    if stage_code is None:
+                        if stage_read_deadline is None:
+                            stage_read_deadline = time.monotonic() + 10
+                        if time.monotonic() < stage_read_deadline:
+                            control.stop_event.wait(0.5)
+                            continue
+                        screenshot = output / "unknown_stage.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(screenshot), frame.image):
+                            raise OSError(f"Could not save screenshot: {screenshot}")
+                        diagnosis = runtime.save_diagnosis(output, frame.image, "stage_unknown")
+                        emit(
+                            {
+                                "event": "campaign_stage_unknown",
+                                "frame": str(screenshot),
+                                "diagnosis": str(diagnosis),
+                            }
+                        )
+                        return
+                    stage_read_deadline = None
+                    chapter, stage = stage_code
+                    lookup = runtime.formation(f"{chapter}-{stage}")
+                    formation = lookup.formation
+                    if editor is None:
+                        editor = CampaignFormationSelection()
+                    editor.load(f"{chapter}-{stage}", lookup)
+                    if formation is None:
+                        diagnosis = runtime.save_diagnosis(output, frame.image, "formation_missing")
+                        emit(
+                            {
+                                "event": "campaign_formation_missing",
+                                "chapter": chapter,
+                                "stage": stage,
+                                "errors": lookup.errors,
+                                "diagnosis": str(diagnosis),
+                            }
+                        )
+                        return
+                    emit(
+                        {
+                            "event": "campaign_formation",
+                            "chapter": chapter,
+                            "stage": stage,
+                            "level": formation.level,
+                            "source_url": formation.source_url,
+                            "provider": lookup.provider,
+                            "errors": lookup.errors,
+                            "board": [
+                                [f"{unit.name} T{unit.tier}" if unit else "" for unit in row]
+                                for row in formation.board
+                            ],
+                        }
+                    )
+                    if editor.manual_enabled:
+                        emit({"event": "campaign_manual_ready", "stage": f"{chapter}-{stage}"})
+                        if resume is None:
+                            resume = threading.Event()
+                        while not control.stop_event.is_set():
+                            if resume.wait(0.1):
+                                break
+                        if control.stop_event.is_set():
+                            emit({"event": "stopped"})
+                            return
+                    lookup = editor.active_lookup()
+                    signature = formation_signature(lookup)
+                    if pending_defeat:
+                        formation_changed = (
+                            deployed_signature is not None and deployed_signature != signature
+                        )
+                        losses = 0 if formation_changed else loss_tracker.record()
+                        reason = (
+                            "formation_changed"
+                            if formation_changed
+                            else "loss_limit"
+                            if losses >= 3
+                            else "retry"
+                        )
+                        emit(
+                            {
+                                "event": "campaign_retry",
+                                "stage": f"{chapter}-{stage}",
+                                "losses": losses,
+                                "reason": reason,
+                            }
+                        )
+                        pending_defeat = False
+                        if reason == "loss_limit":
+                            return
+                    elif (
+                        loss_tracker.deployed_signature() == signature and loss_tracker.count() >= 3
+                    ):
+                        emit(
+                            {
+                                "event": "campaign_retry",
+                                "stage": f"{chapter}-{stage}",
+                                "losses": 3,
+                                "reason": "loss_limit",
+                            }
+                        )
+                        return
+                    if should_rebuild_formation(deployed_signature, signature):
+                        emit(
+                            {
+                                "event": "campaign_deploy_progress",
+                                "message": "Đang thu hồi và đặt đội hình trực tiếp",
+                            }
+                        )
+                        frame_log = CampaignFrameLog()
+                        frame_log.capture(frame.image, time.monotonic())
+                        if isinstance(source, WgcSource):
+                            source.frame_observer = partial(
+                                frame_log.capture, normalize=source.normalizer.normalize
+                            )
+                        try:
+                            deployment = deploy_formation_direct(
+                                frame,
+                                lookup,
+                                source,
+                                controller,
+                                runtime.board,
+                                runtime.count,
+                                should_stop=control.stop_event.is_set,
+                                on_progress=lambda message: emit(
+                                    {"event": "campaign_deploy_progress", "message": message}
+                                ),
+                                card_cache=card_cache,
+                                # Tạm bỏ bước rà soát toàn bộ đội hình sau khi kéo.
+                                # verify_board=True,
+                            )
+                        except InterruptedError:
+                            emit({"event": "stopped"})
+                            return
+                        finally:
+                            if isinstance(source, WgcSource):
+                                source.frame_observer = None
+                        frame_log = None
+                        frame = deployment.frame
+                        last_frame = frame
+                        deployed_signature = signature
+                        loss_tracker.remember_deployed(signature)
+                        screenshot = output / "deployment_after.png"
+                        output.mkdir(parents=True, exist_ok=True)
+                        if not cv2.imwrite(str(screenshot), frame.image):
+                            raise OSError(f"Could not save screenshot: {screenshot}")
+                        emit(
+                            {
+                                "event": "campaign_deploy",
+                                "deployed": deployment.deployed,
+                                "substitutions": [
+                                    {"requested": requested, "used": used}
+                                    for requested, used in getattr(deployment, "substitutions", ())
+                                ],
+                                "missing": (),
+                                "reason": "complete",
+                                "attempts": len(deployment.deployed),
+                                "frame": str(screenshot),
+                            }
+                        )
+                    elif after_defeat:
+                        emit(
+                            {
+                                "event": "campaign_formation_reused",
+                                "stage": f"{chapter}-{stage}",
+                            }
+                        )
+                    after_defeat = False
+                    if control.stop_event.is_set():
+                        emit({"event": "stopped"})
+                        return
+                    emit({"event": "campaign_battle_progress"})
+                    battle_stage = f"{chapter}-{stage}"
+                    battle = start_auto_battle(
+                        source,
+                        controller,
+                        runtime.home.deployment_bar_visible,
+                    )
+                    last_frame = battle.frame
+                    battle_frame = output / "battle_after.png"
+                    output.mkdir(parents=True, exist_ok=True)
+                    if not cv2.imwrite(str(battle_frame), battle.frame.image):
+                        raise OSError(f"Could not save screenshot: {battle_frame}")
+                    emit(
+                        {
+                            "event": "campaign_battle",
+                            "started": battle.started,
+                            "frame": str(battle_frame),
+                        }
+                    )
+                    if battle.started:
+                        battle_started_at = time.monotonic()
+                        last_battle_evidence_at = battle_started_at
+                        transition_deadline = None
+                        continue
+                    return
+            if control.stop_event.is_set():
+                emit({"event": "stopped"})
+            else:
+                if last_frame is None:
+                    raise RuntimeError("LDPlayer did not provide a screenshot")
+                screenshot = output / "unrecognized_home.png"
+                output.mkdir(parents=True, exist_ok=True)
+                if not cv2.imwrite(str(screenshot), last_frame.image):
+                    raise OSError(f"Could not save screenshot: {screenshot}")
+                diagnosis = runtime.save_diagnosis(output, last_frame.image, "home_unrecognized")
+                emit(
+                    {
+                        "event": "campaign_unrecognized",
+                        "frame": str(screenshot),
+                        "diagnosis": str(diagnosis),
+                    }
+                )
+        finally:
+            source.stop()
+    except DisplayConfigurationError as error:
+        publish({"event": "preflight_error", "reason": str(error)})
+    except Exception as error:  # noqa: BLE001 - surface worker failures in the GUI
+        if isinstance(error, DirectDeploymentError):
+            last_frame = error.frame
+        saved_frame_log = None
+        if frame_log is not None:
+            if last_frame is not None:
+                frame_log.capture(last_frame.image, time.monotonic(), force=True)
+            try:
+                saved_frame_log = frame_log.save(output)
+            except OSError:
+                pass
+        diagnosis = None
+        if runtime is not None and last_frame is not None:
+            try:
+                diagnosis = runtime.save_diagnosis(output, last_frame.image, str(error))
+            except OSError:
+                pass
+        if retry_after_error and not control.stop_event.is_set():
+            emit(
+                {
+                    "event": "campaign_worker_retry",
+                    "reason": str(error),
+                    "traceback": traceback.format_exc(),
+                    **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                    **({"frame_log": str(saved_frame_log)} if saved_frame_log is not None else {}),
+                    **(
+                        {"drag_diagnostics": error.diagnostics}
+                        if isinstance(error, DirectDeploymentError)
+                        else {}
+                    ),
+                },
+                error,
+            )
+            retrying = True
+            run_campaign(
+                control,
+                publish,
+                cache=cache,
+                editor=editor,
+                resume=resume,
+                device=device,
+                output=output,
+                retry_after_error=False,
+            )
+        else:
+            emit(
+                {
+                    "event": "error",
+                    "reason": str(error),
+                    "traceback": traceback.format_exc(),
+                    **({"diagnosis": str(diagnosis)} if diagnosis is not None else {}),
+                    **({"frame_log": str(saved_frame_log)} if saved_frame_log is not None else {}),
+                    **(
+                        {"drag_diagnostics": error.diagnostics}
+                        if isinstance(error, DirectDeploymentError)
+                        else {}
+                    ),
+                },
+                error,
+            )
+    finally:
+        if not retrying:
+            publish({"event": "worker_done"})

@@ -7,16 +7,10 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
-
-from gametool import campaign_deploy, campaign_recall
-from gametool.campaign import (
-    CampaignContinueDetector,
-    CampaignHomeDetector,
-    CampaignRetryDetector,
-    CampaignStageReader,
-    CampaignUnlockDetector,
-)
-from gametool.campaign_deploy import (
+from gametool.core import Frame, Point, Rect
+from gametool.features.campaign.deployment import deploy as campaign_deploy
+from gametool.features.campaign.deployment import recall as campaign_recall
+from gametool.features.campaign.deployment.deploy import (
     _card_is_deployed,
     _identify_roster_card,
     _scroll_roster,
@@ -24,7 +18,15 @@ from gametool.campaign_deploy import (
     deploy_missing,
     missing_deployments,
 )
-from gametool.campaign_formations import (
+from gametool.features.campaign.deployment.recall import (
+    CampaignBoardDetector,
+    CampaignDeploymentCountReader,
+    CampaignSlot,
+    DeployedTatari,
+    campaign_board_grid,
+    select_recall_candidates,
+)
+from gametool.features.campaign.formations import (
     EMPTY_CAMPAIGN_DEPLOYMENT_MATRIX,
     BundledFormationProvider,
     CampaignFormation,
@@ -34,16 +36,14 @@ from gametool.campaign_formations import (
     get_campaign_deployment_groups,
     resolve_campaign_positions,
 )
-from gametool.campaign_recall import (
-    CampaignBoardDetector,
-    CampaignDeploymentCountReader,
-    CampaignSlot,
-    DeployedTatari,
-    campaign_board_grid,
-    select_recall_candidates,
+from gametool.features.campaign.runtime import CampaignRuntime, CampaignRuntimeCache
+from gametool.features.campaign.vision import (
+    CampaignContinueDetector,
+    CampaignHomeDetector,
+    CampaignRetryDetector,
+    CampaignStageReader,
+    CampaignUnlockDetector,
 )
-from gametool.campaign_runtime import CampaignRuntime, CampaignRuntimeCache
-from gametool.core import Frame, Point, Rect
 from gametool.tatari_assets import TatariCatalog
 
 
@@ -1281,9 +1281,9 @@ def test_campaign_card_tap_without_count_change_stops_at_attempt_limit(monkeypat
     lookup = FormationLookup(formation, "test", ())
     frame = Frame(image, 0, 1)
     taps: list[Point] = []
-    monkeypatch.setattr("gametool.campaign_deploy.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("gametool.features.campaign.deployment.deploy.time.sleep", lambda seconds: None)
     monkeypatch.setattr(
-        "gametool.campaign_deploy.confirm_recall_count",
+        "gametool.features.campaign.deployment.deploy.confirm_recall_count",
         lambda *args, **kwargs: SimpleNamespace(stopped=False, verified=False, frame=frame),
     )
     monkeypatch.setattr(

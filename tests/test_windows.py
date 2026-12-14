@@ -6,13 +6,12 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
-
-from gametool import windows
-from gametool.adapters import AdbFrameSource
 from gametool.cli import main
 from gametool.core import Frame, Point
-from gametool.window_binding import PinnedViewport
-from gametool.windows import (
+from gametool.desktop import windows
+from gametool.desktop.adapters import AdbFrameSource
+from gametool.desktop.window_binding import PinnedViewport
+from gametool.desktop.windows import (
     DxcamSource,
     PostMessageInput,
     SendInputInput,
@@ -129,7 +128,7 @@ def test_dxcam_selects_monitor_containing_ldplayer_and_uses_local_coordinates(mo
     fake_dxcam = SimpleNamespace(create=lambda **kwargs: Camera(kwargs["output_idx"]))
     fake_dxcam.__factory = SimpleNamespace(outputs=outputs)
     monkeypatch.setitem(sys.modules, "dxcam", fake_dxcam)
-    monkeypatch.setattr("gametool.windows.sys.platform", "win32")
+    monkeypatch.setattr("gametool.desktop.windows.sys.platform", "win32")
 
     source = DxcamSource(viewport)
     source.start()
@@ -153,7 +152,7 @@ def test_dxcam_explains_when_ldplayer_is_not_fully_on_one_monitor(monkeypatch):
     fake_dxcam = SimpleNamespace(create=lambda **kwargs: object())
     fake_dxcam.__factory = SimpleNamespace(outputs=[[Output()]])
     monkeypatch.setitem(sys.modules, "dxcam", fake_dxcam)
-    monkeypatch.setattr("gametool.windows.sys.platform", "win32")
+    monkeypatch.setattr("gametool.desktop.windows.sys.platform", "win32")
 
     with pytest.raises(ValueError, match="fully inside one display"):
         DxcamSource(viewport)
@@ -219,7 +218,7 @@ def test_dxcam_source_stops_if_emulator_window_moves(monkeypatch):
     viewport = Viewport(2, "", 120, 130, 540, 960)
     positions = iter([viewport, Viewport(2, "", 150, 130, 540, 960)])
     now = [0.0]
-    monkeypatch.setattr("gametool.windows.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("gametool.desktop.windows.time.monotonic", lambda: now[0])
     source = DxcamSource(viewport, Camera(), locator=lambda: next(positions))
     source.start()
     assert source.latest() is not None

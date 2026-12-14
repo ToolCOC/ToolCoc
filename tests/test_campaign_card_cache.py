@@ -5,9 +5,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-
-from gametool.campaign_card_cache import CampaignCardCache, campaign_card_cache_root
 from gametool.core import Point
+from gametool.features.campaign.card_cache import CampaignCardCache, campaign_card_cache_root
 from gametool.tatari_assets import TatariCatalog
 
 
@@ -91,8 +90,11 @@ def test_campaign_card_cache_invalidates_when_stars_change(tmp_path: Path):
 
 
 def test_verified_cheerspring_portrait_overrides_poisoned_cache(monkeypatch):
-    from gametool.campaign_deploy import CampaignCardFeatureMatcher, _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import (
+        CampaignCardFeatureMatcher,
+        _identify_roster_card,
+    )
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_38-10_cheerspring_fresh.jpg"))
@@ -155,8 +157,8 @@ def test_campaign_card_cache_discards_mislabeled_verified_portrait(tmp_path: Pat
 
 
 def test_campaign_card_cache_reidentifies_sharpup_after_catalog_update(tmp_path: Path):
-    from gametool.campaign_deploy import _identify_roster_card
-    from gametool.campaign_runtime import CampaignRuntime
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
 
     root = Path(__file__).resolve().parents[1]
     crop = cv2.imread(str(root / "tests/campaign_captures/roster_sharpup_mislabeled_avd.png"))

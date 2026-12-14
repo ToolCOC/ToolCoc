@@ -17,12 +17,12 @@ def test_campaign_avd_entrypoint_continues_until_three_losses(tmp_path, monkeypa
 
     calls = []
 
-    def worker(self, *, device, output):
+    def worker(control, publish, *, device, output):
         calls.append((device, output))
-        self.messages.put({"event": "campaign_deploy", "deployed": ("Cheerspring",)})
+        publish({"event": "campaign_deploy", "deployed": ("Cheerspring",)})
         for losses in range(1, 4):
-            self.messages.put({"event": "campaign_battle", "started": True})
-            self.messages.put({
+            publish({"event": "campaign_battle", "started": True})
+            publish({
                 "event": "campaign_retry",
                 "stage": "36-5",
                 "losses": losses,
@@ -30,7 +30,7 @@ def test_campaign_avd_entrypoint_continues_until_three_losses(tmp_path, monkeypa
             })
 
     monkeypatch.setattr(campaign_cli, "find_adb", lambda: Path("/tmp/adb"))
-    monkeypatch.setattr(campaign_cli.GameToolWindow, "run_campaign_worker", worker)
+    monkeypatch.setattr(campaign_cli, "run_campaign", worker)
     dialogs = []
     monkeypatch.setattr(campaign_cli, "_show_loss_limit_dialog", dialogs.append)
 
@@ -46,11 +46,11 @@ def test_campaign_avd_entrypoint_continues_until_three_losses(tmp_path, monkeypa
 def test_campaign_avd_entrypoint_reports_worker_error(tmp_path, monkeypatch, capsys):
     from gametool import campaign_cli
 
-    def worker(self, *, device, output):
-        self.messages.put({"event": "error", "reason": "Sonarbat T3 unavailable"})
+    def worker(control, publish, *, device, output):
+        publish({"event": "error", "reason": "Sonarbat T3 unavailable"})
 
     monkeypatch.setattr(campaign_cli, "find_adb", lambda: Path("/tmp/adb"))
-    monkeypatch.setattr(campaign_cli.GameToolWindow, "run_campaign_worker", worker)
+    monkeypatch.setattr(campaign_cli, "run_campaign", worker)
 
     result = campaign_cli.main(["emulator-5554", "--output", str(tmp_path), "--timeout", "2"])
 

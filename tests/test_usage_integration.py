@@ -5,18 +5,18 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from gametool import gui
+from gametool.ui import app as gui
+from gametool.ui import session
 
 
 def test_gui_tracks_module_only_after_preflight(tmp_path: Path, monkeypatch: Any) -> None:
     recorded: list[tuple[str, bool] | str] = []
     window = gui.GameToolWindow.__new__(gui.GameToolWindow)
-    window.active_module = "cozy_farm"
-    window._cozy_scheduled = True
+    window.active_module = "campaign"
     window.messages = queue.Queue()
     monkeypatch.setattr(gui, "data_root", lambda: tmp_path)
     monkeypatch.setattr(
-        gui,
+        session,
         "track_module_started",
         lambda module, *, scheduled=False: recorded.append((module, scheduled)),
     )
@@ -24,7 +24,7 @@ def test_gui_tracks_module_only_after_preflight(tmp_path: Path, monkeypatch: Any
     def unavailable() -> None:
         raise RuntimeError("LDPlayer unavailable")
 
-    monkeypatch.setattr(gui, "discover_ldplayer", unavailable)
+    monkeypatch.setattr(session, "discover_ldplayer", unavailable)
     window._start_checked_worker(lambda: recorded.append("worker"), "test", threading.Event())
     window.worker.join(timeout=2)
     assert recorded == []
@@ -40,8 +40,8 @@ def test_gui_tracks_module_only_after_preflight(tmp_path: Path, monkeypatch: Any
         def display_density(self) -> int:
             return 480
 
-    monkeypatch.setattr(gui, "discover_ldplayer", lambda: (Path("adb"), "serial", "title"))
-    monkeypatch.setattr(gui, "AdbClient", Adb)
+    monkeypatch.setattr(session, "discover_ldplayer", lambda: (Path("adb"), "serial", "title"))
+    monkeypatch.setattr(session, "AdbClient", Adb)
     window._start_checked_worker(lambda: recorded.append("worker"), "test", threading.Event())
     window.worker.join(timeout=2)
-    assert recorded == [("cozy_farm", True), "worker"]
+    assert recorded == [("campaign", False), "worker"]

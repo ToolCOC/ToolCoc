@@ -1,15 +1,14 @@
 from pathlib import Path
 
 import cv2
-
-from gametool.campaign_board_assignment import (
+from gametool.features.campaign.board.assignment import (
     assign_families,
     suppress_recall_for_complete_board,
     verified_partial_recommended_inventory,
     verified_recommended_inventory,
 )
-from gametool.campaign_recall import select_recall_candidates
-from gametool.campaign_runtime import CampaignRuntime
+from gametool.features.campaign.deployment.recall import select_recall_candidates
+from gametool.features.campaign.runtime import CampaignRuntime
 
 
 def test_campaign_board_assignment_finds_two_units_with_hidden_badges():

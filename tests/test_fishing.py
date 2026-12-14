@@ -5,21 +5,20 @@ from types import SimpleNamespace
 
 import cv2
 import pytest
-
-from gametool.adapters import AdbFrameSource, AdbInput
 from gametool.config import compile_flow, load_flow
 from gametool.core import Frame
-from gametool.desktop import (
+from gametool.desktop.adapters import AdbFrameSource, AdbInput
+from gametool.desktop.session import (
     DesktopControl,
     DesktopSettings,
     load_settings,
     save_settings,
     wait_for_start,
 )
-from gametool.engine import ClickGate, GatedInput, RealClock
-from gametool.gui import GameToolWindow
-from gametool.vision import FrameNormalizer
-from gametool.windows import Viewport, WindowOrAdbInput
+from gametool.desktop.windows import Viewport, WindowOrAdbInput
+from gametool.features.artifact_adventure.engine import ClickGate, GatedInput, RealClock
+from gametool.ui.app import GameToolWindow
+from gametool.vision.templates import FrameNormalizer
 
 
 @pytest.mark.parametrize("changed_rod", [False, True])
@@ -64,11 +63,11 @@ def test_fishing_start_clicks_both_buttons_when_rod_changes(
                 window.fishing_control.stop_event.set()
 
     monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+        "gametool.features.fishing.session.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
     )
-    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr("gametool.gui.sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("gametool.features.fishing.session.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.features.fishing.session.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.features.fishing.session.sys", SimpleNamespace(platform="darwin"))
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
     window.fishing_control = DesktopControl()
@@ -144,26 +143,26 @@ def test_fishing_worker_uses_adb_when_windows_capture_loses_viewport(
         assert wait_until_ready()
         assert run_once() == "finished"
 
-    monkeypatch.setattr("gametool.gui.sys.platform", "win32")
+    monkeypatch.setattr("gametool.features.fishing.session.sys.platform", "win32")
     monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "clone 22kg team")
+        "gametool.features.fishing.session.discover_ldplayer", lambda: (tmp_path / "adb", "one", "clone 22kg team")
     )
-    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.features.fishing.session.AdbClient", FakeAdb)
     monkeypatch.setattr(
-        "gametool.gui.find_ldplayer_windows",
+        "gametool.features.fishing.session.find_ldplayer_windows",
         lambda: [SimpleNamespace(hwnd=42, title="clone 22kg team")],
     )
     def locate_viewport(*, root_hwnd):
         observed["root_hwnd"] = root_hwnd
         return viewport
 
-    monkeypatch.setattr("gametool.gui.locate_viewport", locate_viewport)
-    monkeypatch.setattr("gametool.gui.WgcSource", FakeSource, raising=False)
-    monkeypatch.setattr("gametool.gui.PostMessageInput", FakeInput)
-    monkeypatch.setattr("gametool.gui.run_session", fake_run_session)
-    monkeypatch.setattr("gametool.gui.wait_for_start", fake_wait_for_start)
-    monkeypatch.setattr("gametool.gui.run_repeated_sessions", fake_repeated)
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.features.fishing.session.locate_viewport", locate_viewport)
+    monkeypatch.setattr("gametool.features.fishing.session.WgcSource", FakeSource, raising=False)
+    monkeypatch.setattr("gametool.features.fishing.session.PostMessageInput", FakeInput)
+    monkeypatch.setattr("gametool.features.fishing.session.run_session", fake_run_session)
+    monkeypatch.setattr("gametool.features.fishing.session.wait_for_start", fake_wait_for_start)
+    monkeypatch.setattr("gametool.features.fishing.session.run_repeated_sessions", fake_repeated)
+    monkeypatch.setattr("gametool.features.fishing.session.data_root", lambda: tmp_path)
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
     window.fishing_control = DesktopControl()
@@ -325,8 +324,8 @@ def test_fishing_terminal_forever_restarts_after_reward(tmp_path: Path, monkeypa
 def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
     import tkinter as tk
 
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    monkeypatch.setattr("gametool.ui.app.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.ui.app.PUBLIC_KEYS", {})
     save_settings(tmp_path / "fishing/settings.json", DesktopSettings(session_interval_ms=150))
     try:
         root = tk.Tk()
@@ -339,6 +338,7 @@ def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
             "Phiêu Lưu Cổ Vật",
             "Câu Cá",
             "Chiến dịch",
+            "Săn vàng",
         ]
         assert window.fishing_start_button.cget("text") == "Start"
         assert window.fishing_stop_button.instate(["disabled"])
@@ -365,8 +365,8 @@ def test_fishing_gui_counts_catches_and_completed_failures_once(
 ):
     import tkinter as tk
 
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    monkeypatch.setattr("gametool.ui.app.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.ui.app.PUBLIC_KEYS", {})
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -481,8 +481,8 @@ def test_fishing_flow_waits_for_bite_then_clicks_purple_button():
 def test_fishing_run_options_are_saved_separately(tmp_path: Path, monkeypatch):
     import tkinter as tk
 
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr("gametool.gui.PUBLIC_KEYS", {})
+    monkeypatch.setattr("gametool.ui.app.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.ui.app.PUBLIC_KEYS", {})
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -520,7 +520,7 @@ def test_fishing_worker_repeats_without_progress_bar(tmp_path: Path, monkeypatch
     bite_screenshot = cv2.imencode(".png", cv2.resize(bite[180:1204], (1080, 1920)))[1].tobytes()
     adbs = []
     capture_lifecycle = {"starts": 0, "stops": 0}
-    from gametool.adapters import AdbFrameSource
+    from gametool.desktop.adapters import AdbFrameSource
 
     original_start = AdbFrameSource.start
     original_stop = AdbFrameSource.stop
@@ -561,11 +561,11 @@ def test_fishing_worker_repeats_without_progress_bar(tmp_path: Path, monkeypatch
             self.taps.append((x, y))
 
     monkeypatch.setattr(
-        "gametool.gui.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
+        "gametool.features.fishing.session.discover_ldplayer", lambda: (tmp_path / "adb", "one", "LDPlayer")
     )
-    monkeypatch.setattr("gametool.gui.AdbClient", FakeAdb)
-    monkeypatch.setattr("gametool.gui.data_root", lambda: tmp_path)
-    monkeypatch.setattr("gametool.gui.sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("gametool.features.fishing.session.AdbClient", FakeAdb)
+    monkeypatch.setattr("gametool.features.fishing.session.data_root", lambda: tmp_path)
+    monkeypatch.setattr("gametool.features.fishing.session.sys", SimpleNamespace(platform="darwin"))
     window = GameToolWindow.__new__(GameToolWindow)
     window.messages = Queue()
     window.fishing_control = DesktopControl(session_interval_ms=0, run_count=2)

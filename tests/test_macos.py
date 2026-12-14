@@ -1,11 +1,10 @@
 from pathlib import Path
 
 import cv2
-
-from gametool.adapters import AdbFrameSource
 from gametool.cli import main
 from gametool.core import Rect
-from gametool.macos import MacFrameSource, find_game_viewport
+from gametool.desktop.adapters import AdbFrameSource
+from gametool.desktop.macos import MacFrameSource, find_game_viewport
 
 
 def test_mac_source_captures_game_window_and_keeps_adb_input_mapping():
@@ -86,7 +85,7 @@ def test_cli_capture_uses_mac_source_and_writes_to_requested_path(tmp_path, monk
             sources.append(self)
 
     monkeypatch.setattr("gametool.cli.AdbClient", Adb)
-    monkeypatch.setattr("gametool.macos.MacFrameSource", Source)
+    monkeypatch.setattr("gametool.desktop.macos.MacFrameSource", Source)
     output = tmp_path / "capture.png"
 
     result = main(

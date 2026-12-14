@@ -1,9 +1,8 @@
 from pathlib import Path
 
 import pytest
-
-from gametool.campaign_formations import resolve_campaign_positions
-from gametool.campaign_selection import CampaignFormationSelection
+from gametool.features.campaign.formations import resolve_campaign_positions
+from gametool.features.campaign.selection import CampaignFormationSelection
 from gametool.tatari_assets import TatariCatalog
 
 

@@ -7,17 +7,16 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import pytest
-
-from gametool import campaign_arrange
-from gametool.campaign_arrange import plan_empty_moves, plan_swaps
-from gametool.campaign_formations import (
+from gametool.core import Frame, Point, Rect
+from gametool.features.campaign.deployment import arrange as campaign_arrange
+from gametool.features.campaign.deployment.arrange import plan_empty_moves, plan_swaps
+from gametool.features.campaign.deployment.recall import CampaignSlot, DeployedTatari
+from gametool.features.campaign.formations import (
     BundledFormationProvider,
     CampaignFormation,
     FormationLookup,
 )
-from gametool.campaign_recall import CampaignSlot, DeployedTatari
-from gametool.campaign_runtime import CampaignRuntime
-from gametool.core import Frame, Point, Rect
+from gametool.features.campaign.runtime import CampaignRuntime
 from gametool.tatari_assets import TatariCatalog
 
 
@@ -298,7 +297,7 @@ def test_campaign_arrangement_verifies_stage_35_61_intermediate_board_without_dr
 
 
 def test_campaign_arrangement_rechecks_false_cluckeroo_move_before_swiping():
-    from gametool.campaign_board_assignment import verified_campaign_inventory
+    from gametool.features.campaign.board.assignment import verified_campaign_inventory
 
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_37-15_false_cluckeroo_move.png"))

@@ -1,0 +1,1 @@
+"""GameTool artifact adventure modules."""

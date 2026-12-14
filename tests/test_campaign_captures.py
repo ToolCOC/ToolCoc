@@ -5,15 +5,17 @@ from pathlib import Path
 
 import cv2
 import pytest
-
-from gametool import campaign_board_assignment
-from gametool.campaign_arrange import arrange_formation
-from gametool.campaign_board_assignment import verified_campaign_inventory
-from gametool.campaign_board_memory import CampaignBoardMemory, infer_inventory_from_prior_board
-from gametool.campaign_recall import select_recall_candidates
-from gametool.campaign_runtime import CampaignRuntime
 from gametool.core import Frame
-from gametool.vision import normalize_campaign_screenshot
+from gametool.features.campaign.board import assignment as campaign_board_assignment
+from gametool.features.campaign.board.assignment import verified_campaign_inventory
+from gametool.features.campaign.board.memory import (
+    CampaignBoardMemory,
+    infer_inventory_from_prior_board,
+)
+from gametool.features.campaign.deployment.arrange import arrange_formation
+from gametool.features.campaign.deployment.recall import select_recall_candidates
+from gametool.features.campaign.runtime import CampaignRuntime
+from gametool.vision.templates import normalize_campaign_screenshot
 
 
 @pytest.fixture(scope="module")

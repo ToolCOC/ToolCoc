@@ -32,7 +32,7 @@ def main() -> None:
     )
     args.private_key.chmod(0o600)
     public = key.public_key().public_bytes_raw().hex()
-    target = Path("src/gametool/updater/trusted_keys.py")
+    target = Path("src/updater/trusted_keys.py")
     target.write_text(
         '"""Trusted release public keys. Private keys are never stored here."""\n\n'
         f'PUBLIC_KEYS: list[bytes] = [\n    bytes.fromhex("{public}")\n]\n',

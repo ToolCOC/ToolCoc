@@ -1,6 +1,6 @@
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "gametool"
@@ -18,15 +18,8 @@ release = ["boto3>=1.35,<2"]
 [project.scripts]
 gametool = "gametool.cli:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/gametool"]
-
-[tool.hatch.version]
-path = "package.json"
-pattern = '"version"\s*:\s*"(?P<version>[^"]+)"'
-
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "package.json" }, { dir = "src" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "package.json" }, { file = "setup.py" }, { file = "src/**/*.py" }]
 exclude-dependencies = [{ package = { name = "windows-capture" }, dependencies = ["opencv-python"] }]
 
 [tool.pytest.ini_options]

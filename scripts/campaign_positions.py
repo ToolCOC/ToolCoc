@@ -7,8 +7,8 @@ import json
 import sys
 from pprint import pprint
 
-from gametool.campaign_formations import resolve_campaign_positions
-from gametool.desktop import resource_root
+from gametool.features.campaign.formations import resolve_campaign_positions
+from gametool.desktop.session import resource_root
 
 
 def main(argv: list[str] | None = None) -> int:

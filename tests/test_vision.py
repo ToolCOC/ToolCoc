@@ -1,8 +1,7 @@
 import cv2
 import numpy as np
-
 from gametool.core import Frame, Rect
-from gametool.vision import (
+from gametool.vision.templates import (
     ColorClassifier,
     FrameNormalizer,
     TemplateDetector,

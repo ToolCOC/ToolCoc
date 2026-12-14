@@ -50,3 +50,11 @@ test("installer removes stale GameTool version metadata before copying the new b
   expect(script).toContain('[InstallDelete]\nType: filesandordirs; Name: "{app}\\_internal\\gametool-*.dist-info"');
   expect(script.indexOf("[InstallDelete]")).toBeLessThan(script.indexOf("[Files]"));
 });
+
+test("installer removes retired Cozy Farm assets from the app directory", () => {
+  const script = readFileSync(join(import.meta.dir, "game-tool.iss"), "utf8");
+  const cleanup = script.split("[InstallDelete]")[1]?.split("[Files]")[0];
+  expect(cleanup).toContain('Type: filesandordirs; Name: "{app}\\_internal\\assets\\cozy_farm"');
+  expect(cleanup).toContain('Type: files; Name: "{app}\\_internal\\config\\cozy_farm.yaml"');
+  expect(cleanup).not.toContain("{userappdata}");
+});
