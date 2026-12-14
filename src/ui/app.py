@@ -204,12 +204,20 @@ class GameToolWindow:
         self.notebook.add(adventure_tab, text="Phiêu Lưu Cổ Vật")
         self.notebook.add(fishing_tab, text="Câu Cá")
         self.notebook.add(campaign_tab, text="Chiến dịch")
-        self._rally_badge_space = tk.PhotoImage(master=self.notebook, width=33, height=1)
-        self.notebook.add(
-            rally_tab, text="Săn vàng", image=self._rally_badge_space, compound="right"
+        self._new_module_badge_font = Font(
+            root=self.notebook, family="Segoe UI", size=9, weight="bold"
         )
-        self._place_new_module_badge(rally_tab)
-        self.notebook.add(treasure_tab, text="Treasure Hunt")
+        badge_width = max(38, self._new_module_badge_font.measure("Mới") + 14)
+        badge_height = max(20, self._new_module_badge_font.metrics("linespace") + 5)
+        self._new_module_badge_space = tk.PhotoImage(
+            master=self.notebook, width=badge_width - 5, height=1
+        )
+        self._new_module_badge_image = rounded_photo(
+            self.notebook, badge_width, badge_height, badge_height // 2, "#cf2033"
+        )
+        for tab, title in ((rally_tab, "Săn vàng"), (treasure_tab, "Treasure Hunt")):
+            self.notebook.add(tab, text=title, image=self._new_module_badge_space, compound="right")
+            self._place_new_module_badge(tab)
         treasure_hunt.build(treasure_tab)
         self.notebook.bind("<<NotebookTabChanged>>", lambda _: self._on_campaign_tab(), add="+")
         artifact_adventure.build(self, adventure_tab, settings)
@@ -290,21 +298,14 @@ class GameToolWindow:
         style.layout("Module.TNotebook.Tab", [("Module.tab.shape", layout[0][1])])
 
     def _place_new_module_badge(self, tab: ttk.Frame) -> None:
-        self._rally_badge_font = Font(root=self.notebook, family="Segoe UI", size=9, weight="bold")
-        width = max(38, self._rally_badge_font.measure("Mới") + 14)
-        height = max(20, self._rally_badge_font.metrics("linespace") + 5)
-        self._rally_badge_space.configure(width=width - 5)
-        self._rally_badge_image = rounded_photo(
-            self.notebook, width, height, height // 2, "#cf2033"
-        )
         badge = tk.Label(
             self.notebook,
             text="Mới",
-            image=self._rally_badge_image,
+            image=self._new_module_badge_image,
             compound="center",
             bg="#e8eef6",
             fg="#ffffff",
-            font=self._rally_badge_font,
+            font=self._new_module_badge_font,
             padx=0,
             pady=0,
             bd=0,

@@ -1,4 +1,5 @@
 import tkinter as tk
+from pathlib import Path
 from queue import Empty, Queue
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -7,7 +8,8 @@ import cv2
 import numpy as np
 import pytest
 from gametool.core import Frame
-from gametool.features.treasure_hunt.vision import BoardTracker
+from gametool.features.treasure_hunt.solver import solve
+from gametool.features.treasure_hunt.vision import BoardTracker, read_board, stage_reader
 from gametool.ui.tabs import treasure_hunt
 
 
@@ -50,8 +52,41 @@ def test_transient_observation_does_not_replace_confirmed_board():
     assert not tracker.tick(1.5)
     assert tracker.published == covered
     assert not tracker.observe(None, 2)
-    assert tracker.tick(2.3)
+    assert not tracker.tick(2.3)
+    assert tracker.tick(2.7)
     assert tracker.published is None
+
+
+def recorded_frame(number):
+    path = Path(__file__).parent / "fixtures" / "treasure_hunt" / f"photo_{number}.jpg"
+    return cv2.imread(str(path))
+
+
+@pytest.mark.parametrize(
+    ("number", "stage", "remaining", "hits", "layouts"),
+    [
+        (2, 2, ((2, 2, 1), (1, 2, 2)), (), 2514),
+        (4, 2, ((2, 2, 1), (1, 2, 2)), (24,), 226),
+        (5, 2, ((1, 2, 1),), (), 10),
+        (7, 3, ((1, 2, 1),), (), 13),
+    ],
+)
+def test_recorded_stage_inventory_and_probabilities(number, stage, remaining, hits, layouts):
+    image = recorded_frame(number)
+    size = (540, round(image.shape[0] * 540 / image.shape[1]))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert (observed.stage, observed.item_set, observed.remaining) == (stage, 0, remaining)
+    assert tuple(i for i, _ in observed.patches) == hits
+    assert tuple(i for i, state in enumerate(observed.cells) if state == "hit") == hits
+    result = solve(5, remaining, observed.cells)
+    assert result.total == layouts
+    unopened = [
+        chance for cell, chance in zip(observed.cells, result.probabilities) if cell == "unknown"
+    ]
+    assert any(0 < chance < 1 for chance in unopened)
+    assert 1.0 not in unopened
 
 
 def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
@@ -89,6 +124,9 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
         toggle = next(
             widget for widget in controls.winfo_children() if isinstance(widget, tk.ttk.Button)
         )
+        stage_picker = next(
+            widget for widget in controls.winfo_children() if isinstance(widget, tk.ttk.Combobox)
+        )
 
         def wait_until(condition):
             deadline = monotonic() + 3
@@ -106,11 +144,25 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
                 if board.type(item) == "text"
             ]
 
+        initial_frame = board.find_all()[0]
         toggle.invoke()
-        frames.put(board_frame(5))
-        wait_until(lambda: "44%" in texts() and bool(board.find_withtag("recommended")))
-        frames.put(board_frame(5, {(1, 1): "empty"}))
-        wait_until(lambda: texts()[6] == "×" and bool(board.find_withtag("recommended")))
+        frames.put(recorded_frame(2))
+        wait_until(lambda: stage_picker.get() == "2" and bool(board.find_withtag("recommended")))
+        frames.put(recorded_frame(4))
+        wait_until(
+            lambda: any(board.type(item) == "image" for item in board.find_withtag("cell-24"))
+        )
+        assert board.find_all()[0] == initial_frame
+        frames.put(recorded_frame(5))
+        wait_until(
+            lambda: (
+                "%" in "".join(texts())
+                and all(board.type(item) != "image" for item in board.find_withtag("cell-24"))
+            )
+        )
+        frames.put(recorded_frame(7))
+        wait_until(lambda: stage_picker.get() == "3" and bool(board.find_withtag("recommended")))
+        assert "100%" not in texts()
         toggle.invoke()
         wait_until(lambda: source.stopped)
         assert "%" not in "".join(texts())

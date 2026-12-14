@@ -1,13 +1,48 @@
 from collections.abc import Callable
+from dataclasses import replace
 from threading import Event
 from time import monotonic
 
 import cv2
 from gametool.core import FrameSource
-from gametool.desktop.session import find_ldplayer_windows
+from gametool.desktop.session import find_ldplayer_windows, resource_root
 from gametool.desktop.window_binding import PinnedViewport
 from gametool.desktop.windows import WgcSource, locate_viewport
-from gametool.features.treasure_hunt.vision import BoardTracker
+from gametool.features.treasure_hunt.vision import (
+    BoardObservation,
+    StableBoard,
+    read_board,
+    stage_reader,
+)
+
+
+def merge_reveals(
+    previous: BoardObservation | None,
+    current: BoardObservation,
+) -> BoardObservation:
+    if (
+        previous is None
+        or current.stage is None
+        or previous.stage != current.stage
+        or len(current.cells) != len(previous.cells)
+        or any(
+            old != "unknown" and new == "unknown" for old, new in zip(previous.cells, current.cells)
+        )
+        or (current.item_set is not None and previous.item_set != current.item_set)
+        or (current.remaining is not None and previous.remaining != current.remaining)
+    ):
+        return current
+    patches = dict(previous.patches)
+    patches.update(current.patches)
+    return replace(
+        current,
+        item_set=current.item_set if current.item_set is not None else previous.item_set,
+        remaining=current.remaining if current.remaining is not None else previous.remaining,
+        cells=tuple(
+            "hit" if old == "hit" else new for old, new in zip(previous.cells, current.cells)
+        ),
+        patches=tuple(patches.items()),
+    )
 
 
 def open_source() -> FrameSource:
@@ -27,9 +62,11 @@ def track(
     source: FrameSource,
     size: int,
     stop: Event,
-    publish: Callable[[tuple[str, ...] | None], None],
+    publish: Callable[[BoardObservation | None], None],
 ) -> None:
-    tracker = BoardTracker(size)
+    tracker = StableBoard[BoardObservation]()
+    digits = stage_reader(resource_root() / "assets")
+    seen: BoardObservation | None = None
     try:
         source.start()
         while not stop.is_set():
@@ -45,8 +82,17 @@ def track(
                         (540, round(image.shape[0] * 540 / image.shape[1])),
                         interpolation=cv2.INTER_AREA,
                     )
-                changed = tracker.observe(tracker.read(image), now)
+                observation = read_board(image, size, digits)
+                if observation is not None:
+                    if observation.stage is None and seen is not None and seen.stage is not None:
+                        observation = None
+                    else:
+                        observation = merge_reveals(seen, observation)
+                changed = tracker.observe(observation, now)
             if changed:
+                if tracker.published is not None:
+                    seen = tracker.published
+                    size = int(len(seen.cells) ** 0.5)
                 publish(tracker.published)
     finally:
         source.stop()

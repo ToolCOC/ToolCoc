@@ -10,20 +10,21 @@ from tkinter import ttk
 from gametool.features.treasure_hunt.session import open_source, track
 from gametool.features.treasure_hunt.solver import Result, solve
 from gametool.features.treasure_hunt.stages import STAGES
+from gametool.features.treasure_hunt.vision import BoardObservation
 
 
 def build(tab: ttk.Frame) -> None:
     controls = ttk.Frame(tab)
     controls.pack(fill="x")
-    ttk.Label(controls, text="Màn (thủ công)").pack(side="left")
+    ttk.Label(controls, text="Màn").pack(side="left")
     stage_picker = ttk.Combobox(
         controls,
-        values=[str(i) for i in range(1, len(STAGES) + 1)],
+        values=[*[str(i) for i in range(1, len(STAGES) + 1)], "Tự động"],
         state="readonly",
-        width=4,
+        width=8,
     )
     stage_picker.pack(side="left", padx=(4, 12))
-    stage_picker.current(0)
+    stage_picker.set("Tự động")
     ttk.Label(controls, text="Bộ vật phẩm").pack(side="left")
     set_picker = ttk.Combobox(controls, state="readonly", width=4)
     set_picker.pack(side="left", padx=4)
@@ -42,42 +43,61 @@ def build(tab: ttk.Frame) -> None:
     for index, color in enumerate(("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")):
         scale.create_rectangle(index * 18, 0, (index + 1) * 18, 10, fill=color, outline="")
     scale.pack(side="left", padx=6)
-    ttk.Label(legend, text="Cao    ·    ⛏ Nên đào    ·    ◆ Có vật phẩm    ·    × Ô trống").pack(
+    ttk.Label(legend, text="Cao    ·    ⛏ Nên đào    ·    ◆ Đã thấy vật phẩm    ·    × Ô trống").pack(
         side="left",
     )
 
-    events: SimpleQueue[tuple[str, ...] | str | None] = SimpleQueue()
+    events: SimpleQueue[BoardObservation | str | None] = SimpleQueue()
     stop = Event()
     cancel = Event()
     capture: Thread | None = None
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="treasure-solver")
     job: Future[Result] | None = None
+    observation: BoardObservation | None = None
     cells: tuple[str, ...] | None = None
+    displayed: Result | None = None
+    rendered_size = 0
+    rendered_cells: dict[int, tuple[str, float | None, bool, int, bytes | None]] = {}
+    tile_images: dict[int, tk.PhotoImage] = {}
+    inventory_images: list[tk.PhotoImage] = []
     poll_id: str | None = None
     active = False
+    manual = False
+    recovering = False
 
-    def draw(result: Result | None = None) -> None:
-        size = STAGES[stage_picker.current()].size
+    def stage_index() -> int:
+        value = stage_picker.get()
+        return int(value) - 1 if value.isdigit() else 0
+
+    def draw(result: Result | None = None, *, pending: bool = False) -> None:
+        nonlocal rendered_size
+        size = STAGES[stage_index()].size
         tile = 43
         inset = 14
         extent = size * tile + 2 * inset
-        board.configure(width=extent, height=extent)
-        board.delete("all")
-        board.create_rectangle(2, 3, extent - 3, extent - 2, fill="#604236", outline="")
-        board.create_rectangle(
-            2, 2, extent - 4, extent - 5, fill="#ba7852", outline="#3a2939", width=2
-        )
-        board.create_rectangle(10, 10, extent - 11, extent - 11, fill="#483849", outline="#714e52")
-        for corner_x in (7, extent - 9):
-            for corner_y in (7, extent - 9):
-                board.create_oval(
-                    corner_x - 2,
-                    corner_y - 2,
-                    corner_x + 2,
-                    corner_y + 2,
-                    fill="#ffce81",
-                    outline="#6c4538",
-                )
+        if rendered_size != size:
+            rendered_size = size
+            rendered_cells.clear()
+            tile_images.clear()
+            board.configure(width=extent, height=extent)
+            board.delete("all")
+            board.create_rectangle(2, 3, extent - 3, extent - 2, fill="#604236", outline="")
+            board.create_rectangle(
+                2, 2, extent - 4, extent - 5, fill="#ba7852", outline="#3a2939", width=2
+            )
+            board.create_rectangle(
+                10, 10, extent - 11, extent - 11, fill="#483849", outline="#714e52"
+            )
+            for corner_x in (7, extent - 9):
+                for corner_y in (7, extent - 9):
+                    board.create_oval(
+                        corner_x - 2,
+                        corner_y - 2,
+                        corner_x + 2,
+                        corner_y + 2,
+                        fill="#ffce81",
+                        outline="#6c4538",
+                    )
         probabilities = result.probabilities if result is not None and result.total else ()
         best = max(
             (
@@ -87,12 +107,29 @@ def build(tab: ttk.Frame) -> None:
             ),
             default=0,
         )
+        patches = dict(observation.patches) if observation is not None else {}
         for index in range(size**2):
             row, col = divmod(index, size)
             x, y = inset + col * tile, inset + row * tile
             state = cells[index] if cells is not None else "unknown"
             probability = probabilities[index] if probabilities else None
-            recommended = probability is not None and (probability == 1 or 0 < probability == best)
+            if pending and probability == 1:
+                probability = None
+            recommended = (
+                not pending
+                and probability is not None
+                and (probability == 1 or 0 < probability == best)
+            )
+            palette = ("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")
+            level = min(4, int(probability / (best or 1) * 4)) if probability is not None else 0
+            patch = patches.get(index)
+            key = (state, probability, recommended, level, patch)
+            if rendered_cells.get(index) == key:
+                continue
+            rendered_cells[index] = key
+            tag = f"cell-{index}"
+            board.delete(tag)
+            tile_images.pop(index, None)
             fill, glint = (
                 ("#586d9a", "#8298c1"),
                 ("#437f87", "#6eacaa"),
@@ -110,6 +147,7 @@ def build(tab: ttk.Frame) -> None:
                 fill=fill,
                 outline="#30263c",
                 width=2,
+                tags=(tag,),
             )
             board.create_polygon(
                 x + 5,
@@ -122,6 +160,7 @@ def build(tab: ttk.Frame) -> None:
                 y + 9,
                 fill=glint,
                 outline="",
+                tags=(tag,),
             )
             board.create_polygon(
                 x + 24,
@@ -134,8 +173,13 @@ def build(tab: ttk.Frame) -> None:
                 y + tile - 13,
                 fill=glint,
                 outline="",
+                tags=(tag,),
             )
             cx, cy = x + tile / 2, y + tile / 2
+            if patch is not None:
+                tile_images[index] = tk.PhotoImage(master=board, data=patch, format="PPM")
+                board.create_image(cx, cy, image=tile_images[index], tags=(tag,))
+                continue
             if state != "unknown":
                 board.create_text(
                     cx,
@@ -143,6 +187,7 @@ def build(tab: ttk.Frame) -> None:
                     text="×" if state == "empty" else "◆",
                     fill="#fff0d4",
                     font=("TkDefaultFont", 13, "bold"),
+                    tags=(tag,),
                 )
                 continue
             if probability is None:
@@ -157,7 +202,7 @@ def build(tab: ttk.Frame) -> None:
                     fill="#392839",
                     width=5,
                     capstyle=tk.ROUND,
-                    tags=("recommended",),
+                    tags=(tag, "recommended"),
                 )
                 board.create_line(
                     cx + 5,
@@ -167,7 +212,7 @@ def build(tab: ttk.Frame) -> None:
                     fill="#dd9a63",
                     width=2,
                     capstyle=tk.ROUND,
-                    tags=("recommended",),
+                    tags=(tag, "recommended"),
                 )
                 board.create_polygon(
                     cx - 9,
@@ -184,10 +229,8 @@ def build(tab: ttk.Frame) -> None:
                     y + 13,
                     fill="#e5ecff",
                     outline="#392839",
-                    tags=("recommended",),
+                    tags=(tag, "recommended"),
                 )
-            palette = ("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")
-            level = min(4, int(probability / (best or 1) * 4))
             badge = "#f8c46b" if probability == 1 else palette[level]
             ink = "#fff6e5" if level == 4 and probability < 1 else "#262337"
             # Draw a capsule with semicircular ends, sized to keep labels inside the tile.
@@ -200,6 +243,7 @@ def build(tab: ttk.Frame) -> None:
                     cy + half_h,
                     fill=color,
                     outline="",
+                    tags=(tag,),
                 )
                 for end_x in (cx - half_w + half_h, cx + half_w - half_h):
                     board.create_oval(
@@ -209,16 +253,45 @@ def build(tab: ttk.Frame) -> None:
                         cy + half_h,
                         fill=color,
                         outline="",
+                        tags=(tag,),
                     )
-            label = "99%+" if 0.995 <= probability < 1 else f"{probability:.0%}"
-            board.create_text(cx, cy, text=label, fill=ink, font=("TkDefaultFont", 9, "bold"))
+            if probability >= 0.995:
+                # A modeled placement can be forced even when an observation is wrong.
+                label = "Cao"
+            else:
+                label = f"{probability:.0%}"
+            board.create_text(
+                cx, cy, text=label, fill=ink, font=("TkDefaultFont", 9, "bold"), tags=(tag,)
+            )
 
     def show_set(_event: tk.Event[ttk.Combobox] | None = None) -> None:
-        stage = STAGES[stage_picker.current()]
-        summary.configure(text=f"Bảng {stage.size} × {stage.size} · {stage.cost} cuốc mỗi ô")
+        stage = STAGES[stage_index()]
+        summary.configure(
+            text=f"Bảng {stage.size} × {stage.size} · {stage.cost} cuốc mỗi ô"
+            if stage_picker.get().isdigit()
+            else "Chờ nhận diện màn và vật phẩm"
+        )
         for widget in items.winfo_children():
             widget.destroy()
-        for width, height, count in stage.sets[set_picker.current()]:
+        inventory_images.clear()
+        selected = set_picker.current()
+        shapes = (
+            observation.remaining
+            if observation is not None and observation.remaining is not None
+            else stage.sets[selected]
+            if selected >= 0
+            else ()
+        )
+        if observation is not None and observation.icons:
+            for data in observation.icons:
+                image = tk.PhotoImage(master=items, data=data, format="PPM")
+                inventory_images.append(image)
+                ttk.Label(items, image=image).pack(side="left", padx=(0, 3))
+            ttk.Label(items, text=f"Còn {sum(count for _, _, count in shapes)} món").pack(
+                side="left",
+                padx=6,
+            )
+        for width, height, count in () if inventory_images else shapes:
             icon = tk.Canvas(
                 items,
                 width=12 * height + 2,
@@ -244,33 +317,47 @@ def build(tab: ttk.Frame) -> None:
                 side="left",
                 padx=(4, 12),
             )
-        draw()
+        draw(displayed)
 
     def show_stage(_event: tk.Event[ttk.Combobox] | None = None) -> None:
-        stage = STAGES[stage_picker.current()]
-        set_picker.configure(values=[str(i) for i in range(1, len(stage.sets) + 1)])
-        set_picker.current(0)
+        nonlocal manual
+        manual = stage_picker.get().isdigit()
+        if manual:
+            stage = STAGES[stage_index()]
+            set_picker.configure(
+                values=[str(i) for i in range(1, len(stage.sets) + 1)],
+                state="readonly",
+            )
+            set_picker.current(0)
+        else:
+            set_picker.set("")
+            set_picker.configure(state="disabled")
         show_set()
 
     def finish(message: str) -> None:
-        nonlocal active, cells, job
+        nonlocal active, cells, job, displayed, observation, recovering
         active = False
         stop.set()
         cancel.set()
         cells = None
+        displayed = None
+        observation = None
+        recovering = False
         job = None
         toggle.configure(text="Bắt đầu")
         stage_picker.configure(state="readonly")
-        set_picker.configure(state="readonly")
+        if not manual:
+            stage_picker.set("Tự động")
+        show_stage()
         status.configure(text=message)
-        draw()
 
     def poll() -> None:
-        nonlocal cells, job, cancel, poll_id
+        nonlocal cells, job, cancel, poll_id, displayed, observation, recovering
         poll_id = None
         if not active:
             return
-        latest = cells
+        latest = observation
+        received = False
         try:
             while True:
                 event = events.get_nowait()
@@ -278,26 +365,56 @@ def build(tab: ttk.Frame) -> None:
                     finish(event)
                     return
                 latest = event
+                received = True
         except Empty:
             pass
-        if latest != cells:
+        if received and (latest != observation or recovering):
             cancel.set()
+            if job is not None:
+                job.cancel()
+            job = None
             cancel = Event()
-            cells = latest
-            draw()
-            if cells is None:
-                job = None
+            if latest is None:
+                # Keep the painted board while the capture recovers.
+                recovering = True
+                draw(displayed, pending=True)
                 status.configure(text="Đang tìm lại bảng đào…")
+                poll_id = tab.after(40, poll)
+                return
+            recovering = False
+            configuration_changed = observation is None or (
+                latest.stage,
+                latest.item_set,
+                latest.remaining,
+            ) != (observation.stage, observation.item_set, observation.remaining)
+            observation = latest
+            cells = latest.cells
+            if configuration_changed:
+                displayed = None
+                if latest.stage is not None:
+                    stage_picker.current(latest.stage - 1)
+                    stage = STAGES[latest.stage - 1]
+                    set_picker.configure(values=[str(i) for i in range(1, len(stage.sets) + 1)])
+                    if latest.item_set is None:
+                        set_picker.set("")
+                    else:
+                        set_picker.current(latest.item_set)
+                show_set()
+            draw(displayed, pending=True)
+            stage = STAGES[stage_index()]
+            selected = set_picker.current()
+            shapes = (
+                stage.sets[selected]
+                if manual and latest.stage is None and selected >= 0
+                else latest.remaining
+            )
+            if shapes is None:
+                status.configure(text="Đang xác nhận bộ vật phẩm còn lại từ game…")
+            elif not shapes:
+                status.configure(text="Đã tìm hết vật phẩm · Đang chờ màn tiếp theo…")
             else:
-                stage = STAGES[stage_picker.current()]
-                job = executor.submit(
-                    solve,
-                    stage.size,
-                    stage.sets[set_picker.current()],
-                    cells,
-                    cancel=cancel,
-                )
-                status.configure(text="Đang tính tỷ lệ…")
+                job = executor.submit(solve, stage.size, shapes, cells, cancel=cancel)
+                status.configure(text="Đang tính tỷ lệ mới…")
         if job is not None and job.done():
             try:
                 result = job.result()
@@ -305,6 +422,7 @@ def build(tab: ttk.Frame) -> None:
                 finish(f"Lỗi tính tỷ lệ: {error}")
                 return
             job = None
+            displayed = result
             draw(result)
             status.configure(
                 text=(
@@ -329,7 +447,7 @@ def build(tab: ttk.Frame) -> None:
         if capture is not None and capture.is_alive():
             status.configure(text="Đang đóng phiên ghi hình trước…")
             return
-        stage = STAGES[stage_picker.current()]
+        stage = STAGES[stage_index()]
         events = SimpleQueue()
         stop = Event()
         active = True

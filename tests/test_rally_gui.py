@@ -13,6 +13,7 @@ from gametool.ui.tabs import rally
 def test_san_vang_tab_has_visible_new_badge_and_start_stop(monkeypatch, tmp_path):
     monkeypatch.setattr("gametool.ui.app.data_root", lambda: tmp_path)
     monkeypatch.setattr("gametool.ui.app.PUBLIC_KEYS", {})
+    monkeypatch.setattr(GameToolWindow, "_show_initial_donate_popup", lambda _: None)
     try:
         root = tk.Tk()
     except tk.TclError:
@@ -24,7 +25,7 @@ def test_san_vang_tab_has_visible_new_badge_and_start_stop(monkeypatch, tmp_path
             tab for tab in window.notebook.tabs() if window.notebook.tab(tab, "text") == "Săn vàng"
         )
         assert window.notebook.tab(tab, "text") == "Săn vàng"
-        badge = next(
+        badge, treasure_badge = (
             child for child in window.notebook.winfo_children()
             if isinstance(child, tk.Label) and child.cget("text") == "Mới"
         )
@@ -32,8 +33,14 @@ def test_san_vang_tab_has_visible_new_badge_and_start_stop(monkeypatch, tmp_path
         assert window.notebook.index(f"@{badge.winfo_x() + badge.winfo_width() - 1},16") == 3
         assert badge.winfo_y() == 5
         assert badge.winfo_width() >= 38 and badge.winfo_height() >= 20
-        assert window._rally_badge_image.transparency_get(0, 0)
-        assert window._rally_badge_image.get(19, 10) == (207, 32, 51)
+        assert window._new_module_badge_image.transparency_get(0, 0)
+        assert window._new_module_badge_image.get(19, 10) == (207, 32, 51)
+        assert treasure_badge.winfo_manager() == "place"
+        assert treasure_badge.cget("image") == badge.cget("image")
+        treasure_badge.event_generate("<Button-1>", x=3, y=3)
+        root.update()
+        assert window.notebook.tab(window.notebook.select(), "text") == "Treasure Hunt"
+        assert treasure_badge.cget("background") == "#ffffff"
         assert window.notebook.cget("style") == "Module.TNotebook"
         assert all(image.transparency_get(0, 0) for image in window._module_tab_images)
         assert window.notebook.select() != tab
