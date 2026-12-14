@@ -190,6 +190,20 @@ def test_unknown_popup_gets_priority_and_persistent_button_stops():
     assert h.events[-1].kind == "paused"
 
 
+def test_fresh_confirm_popup_is_processed_when_screen_timeout_expires():
+    h = Harness()
+    h.frame(0, "unknown")
+    h.confirm = Point(270, 606)
+    h.frame(15)
+    assert h.taps == [(15, h.confirm)]
+    assert h.events[-1].message == "Đang xác nhận popup"
+    h.confirm = None
+    h.frame(15.1, "chat")
+    h.frame(15.2)
+    assert h.runner.entered
+    assert not h.runner.finished
+
+
 def test_rejected_route_does_not_start_pending_action_and_stop_blocks_input():
     h = Harness()
     h.reject = True

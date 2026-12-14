@@ -388,13 +388,15 @@ class RallyRunner:
     def step(self, frame: Frame | None) -> None:
         if self.finished or self.stop.is_set():
             return
+        fresh = frame is not None and frame.index > self.last_index and frame.timestamp > self.sent_at
+        if frame is not None and fresh:
+            self.last_index = frame.index
+            if self._confirm(frame):
+                return
         if self.monotonic() - self.last_known_at >= UNKNOWN_TIMEOUT_S:
             self._pause("Không nhận diện được màn hình Tổng Tấn Công")
             return
-        if frame is None or frame.index <= self.last_index or frame.timestamp <= self.sent_at:
-            return
-        self.last_index = frame.index
-        if self._confirm(frame):
+        if frame is None or not fresh:
             return
         observed = self._observe(frame)
         if not self.entered:

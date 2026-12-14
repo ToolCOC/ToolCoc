@@ -73,3 +73,9 @@ def test_green_confirm_is_independent_of_the_popup_title():
     assert confirm and abs(confirm.x - 266) <= 2 and abs(confirm.y - 627) <= 2
     image[:] = cv2.cvtColor(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
     assert vision.confirm_point(frame) is None
+
+
+def test_attack_unavailable_popup_targets_confirm_button():
+    vision = RallyVision(ROOT / "assets")
+    button = vision.confirm_point(captured("attack_unavailable"))
+    assert button is not None and 260 <= button.x <= 280 and 594 <= button.y <= 617
