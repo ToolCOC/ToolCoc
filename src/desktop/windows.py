@@ -505,7 +505,11 @@ class WindowOrAdbInput:
         self._active().swipe(start, end, duration_ms)
 
     def drag(self, start: Point, end: Point, duration_ms: int) -> None:
-        drag = getattr(self._active(), "drag", None)
+        # A capture timeout can leave the HWND valid while the game is only
+        # responsive through ADB. Use the backend that supplied the drag frame.
+        use_window = self.source.window_valid and self.source.last_backend == "wgc"
+        self.source.last_input_backend = "window" if use_window else "adb"
+        drag = getattr(self.window_input if use_window else self.adb_input, "drag", None)
         if not callable(drag):
             raise TypeError("Direct drag input is unavailable")
         drag(start, end, duration_ms)

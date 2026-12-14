@@ -306,6 +306,23 @@ def _confirmed_drag_position(
     )
 
 
+def _checked_drag_identity(
+    before: np.ndarray,
+    after: np.ndarray,
+    board: CampaignBoardDetector,
+    target: tuple[int, int],
+    point: Point,
+    expected: TatariReference,
+) -> TatariReference | None:
+    if not _card_is_deployed(after, point):
+        return None
+    checked = _identify_roster_card(after, point, board, expected.element)
+    if checked is None or checked.family == expected.family:
+        return None
+    _, verified = _confirmed_new_slot_evidence(before, after, board, target, checked)
+    return checked if verified else None
+
+
 def _complete_direct_board_positions(
     image: np.ndarray,
     board: CampaignBoardDetector,
@@ -456,6 +473,40 @@ def _wait_for_element_filter(
                 next_retry = time.monotonic() + 1
         time.sleep(0.05)
     raise RuntimeError("Campaign element filter did not switch")
+
+
+def _drag_destination(
+    grid: CampaignBoardGrid, row: int, column: int, count: int, attempt: int
+) -> Point:
+    intermediate = CampaignBoardGrid(False, True)
+    if count and not grid.compact:
+        center = intermediate.center(row, column)
+        return Point(center.x, center.y + (0, -16, 16)[attempt])
+
+    center = grid.center(row, column)
+    intermediate_center = intermediate.center(row, column)
+    x = (center.x + intermediate_center.x) // 2
+    y = (center.y + intermediate_center.y) // 2
+    # The first drag has no badge to identify the camera layout. Keep the
+    # release and its retries inside the same cell across plausible layouts.
+    grids = (grid, intermediate) if count else (grid, intermediate, CampaignBoardGrid(True))
+    for options in (grids, (grid, intermediate)):
+        cells = [
+            (option.center(row, column), option.center(2, 2), option.center(1, 1))
+            for option in options
+        ]
+        left = max(cell.x - (second.x - first.x) // 2 for cell, second, first in cells) + 3
+        right = min(cell.x + (second.x - first.x) // 2 for cell, second, first in cells) - 3
+        top = max(cell.y - (second.y - first.y) // 2 for cell, second, first in cells) + 3
+        bottom = min(cell.y + (second.y - first.y) // 2 for cell, second, first in cells) - 3
+        if left <= right and top <= bottom:
+            if not top <= y <= bottom:
+                y = (top + bottom) // 2
+            return Point(
+                min(max(x, left), right),
+                min(max(y + (0, -16, 16)[attempt], top), bottom),
+            )
+    return intermediate_center
 
 
 def deploy_formation_direct(
@@ -640,28 +691,12 @@ def deploy_formation_direct(
                 card_frame = current
                 accepted = False
                 identity_verified = False
+                redirected = False
                 for drag_number in range(3):
                     before = current
                     grid = campaign_board_grid(before.image) if count else CampaignBoardGrid(False)
-                    if count and not grid.compact and not grid.intermediate:
-                        grid = CampaignBoardGrid(False, True)
-                    destination = grid.center(placement.row, placement.column)
-                    if not count or grid.compact:
-                        # The empty board has no badges, and early frames can lag a camera resize.
-                        intermediate = CampaignBoardGrid(False, True).center(
-                            placement.row, placement.column
-                        )
-                        destination = Point(
-                            (destination.x + intermediate.x) // 2,
-                            (destination.y + intermediate.y) // 2,
-                        )
-                    attempt_destination = (
-                        destination
-                        if drag_number == 0
-                        else Point(
-                            destination.x,
-                            destination.y - 16 if drag_number == 1 else destination.y + 16,
-                        )
+                    attempt_destination = _drag_destination(
+                        grid, placement.row, placement.column, count, drag_number
                     )
                     drag(point, attempt_destination, 900)
                     for _ in range(12):
@@ -738,11 +773,56 @@ def deploy_formation_direct(
                                 )
                                 if identity_verified or position_verified:
                                     break
+                        actual = (
+                            _checked_drag_identity(
+                                before.image, current.image, board, target_slot, point, card
+                            )
+                            if not identity_verified and count_reader.read(current.image) == count + 1
+                            else None
+                        )
+                        if actual is not None:
+                            actual_family = actual.family.casefold()
+                            actual_placement = wanted.get(actual_family)
+                            if actual_placement is not None:
+                                actual_slot = (actual_placement.row, actual_placement.column)
+                                if should_stop():
+                                    raise InterruptedError("Campaign deployment stopped")
+                                on_progress(
+                                    f"Đang chuyển {actual.name} sang ô {actual_slot[0]}-{actual_slot[1]}"
+                                )
+                                misplaced_frame = current
+                                grid = campaign_board_grid(current.image)
+                                controller.swipe(grid.center(*target_slot), grid.center(*actual_slot), 900)
+                                for _ in range(6):
+                                    if should_stop():
+                                        raise InterruptedError("Campaign deployment stopped")
+                                    time.sleep(ROSTER_STABILITY_INTERVAL_S)
+                                    refreshed = source.latest()
+                                    if refreshed is None:
+                                        continue
+                                    current = refreshed
+                                    if count_reader.read(current.image) != count + 1:
+                                        continue
+                                    _, verified = _confirmed_new_slot_evidence(
+                                        misplaced_frame.image, current.image, board, actual_slot, actual
+                                    )
+                                    if verified:
+                                        card, family, placement = actual, actual_family, actual_placement
+                                        redirected = True
+                                        identity_verified = True
+                                        break
+                                if redirected:
+                                    break
+                            wrong_identity = True
                         if wrong_identity:
                             raise DirectDeploymentError(
                                 f"Campaign drag placed wrong Tatari: {card.name}",
                                 current,
-                                {"expected_slot": list(target_slot), "expected_family": card.family},
+                                {
+                                    "expected_slot": list(target_slot),
+                                    "expected_family": card.family,
+                                    "observed_family": actual.family if actual else None,
+                                },
                             )
                         if observed_slot != target_slot and not position_verified:
                             observed_count = count_reader.read(current.image)
@@ -808,7 +888,7 @@ def deploy_formation_direct(
                 count += 1
                 deployed.append(card.name)
                 occupied_slots.add((placement.row, placement.column))
-                if card_cache is not None and cached is None and identity_verified:
+                if card_cache is not None and cached is None and identity_verified and not redirected:
                     card_cache.remember_available(card_frame.image, point, card)
                 if (
                     card.name.casefold() != placement.tatari.name.casefold()

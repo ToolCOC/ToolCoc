@@ -530,7 +530,7 @@ def test_direct_deploy_recalls_all_and_drags_matching_roster_card_into_target():
     assert actions[0] == ("tap", Point(505, 443))
     assert ("tap", Point(240, 835)) in actions
     assert any(
-        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(212, 370))
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(212, 385))
         for action in actions
     )
     assert count[0] == 1
@@ -1033,6 +1033,96 @@ def test_direct_deploy_caches_only_board_verified_identity(monkeypatch, identity
     assert not any("toàn bàn" in message for message in progress)
 
 
+def test_campaign_34_50_checked_card_is_the_humbleetle_alternate():
+    from gametool.features.campaign.deployment.deploy import (
+        _card_is_deployed,
+        _identify_roster_card,
+        _visible_cards,
+    )
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    fixture = Path(__file__).parent / "fixtures/campaign_34-50_zenscarab_as_rockfu.jpg"
+    image = cv2.imread(str(fixture))
+    assert runtime.count.read(image) == 4
+    point = _visible_cards(image)[2]
+    assert _card_is_deployed(image, point)
+    card = _identify_roster_card(image, point, runtime.board, "rock")
+    assert card is not None and card.name == "Zenscarab"
+    assert card.family == runtime.catalog.find_name("Humbleetle")[0].family
+
+
+def test_campaign_34_50_board_recognizes_zenscarab_in_rockfu_slot():
+    from gametool.features.campaign.deployment.direct import _checked_drag_identity
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    fixture = Path(__file__).parent / "fixtures/campaign_34-50_zenscarab_as_rockfu.jpg"
+    image = cv2.imread(str(fixture))
+    slot = runtime.board.identify_slot(image, 3, 3, "rock", require_badge=False)
+    assert slot.candidates[0].tatari.name == "Zenscarab"
+    rockfu = runtime.catalog.find_name("Rockfu")[0]
+    actual = _checked_drag_identity(image, image, runtime.board, (3, 3), Point(232, 645), rockfu)
+    assert actual is not None and actual.name == "Zenscarab"
+
+
+@pytest.mark.parametrize("move_confirmed", (True, False))
+def test_direct_deploy_redirects_mislabeled_card_and_keeps_original_family(
+    monkeypatch, move_confirmed
+):
+    from gametool.features.campaign.deployment import direct
+
+    frame, lookup, source, controller, board, reader, count, actions = _single_pandaroot_game()
+    alternate = next(t for t, *_ in board.templates if t.name == "Snapshade")
+    rows = [list(row) for row in lookup.formation.board]
+    rows[0][0] = alternate
+    lookup = replace(lookup, formation=replace(lookup.formation, board=tuple(map(tuple, rows))))
+    monkeypatch.setattr(direct, "_checked_drag_identity", lambda *_args: alternate)
+
+    def evidence(_before, _after, _board, target, _card):
+        if count[0] == 2:
+            return target, True
+        if target == (1, 1) and move_confirmed:
+            return target, True
+        return target, None
+
+    monkeypatch.setattr(direct, "_confirmed_new_slot_evidence", evidence)
+    if not move_confirmed:
+        with pytest.raises(direct.DirectDeploymentError, match="wrong Tatari"):
+            direct.deploy_formation_direct(frame, lookup, source, controller, board, reader)
+        assert count[0] == 1
+        return
+
+    # Simulate the original family being found on another card after the redirect.
+    identify = direct._identify_roster_card
+    pandaroot = rows[2][1]
+
+    def identify_remaining(image, point, board, element, cache=None):
+        if count[0] == 1 and point == Point(365, 645):
+            return pandaroot
+        return identify(image, point, board, element, cache)
+
+    monkeypatch.setattr(direct, "_identify_roster_card", identify_remaining)
+    outcome = direct.deploy_formation_direct(frame, lookup, source, controller, board, reader)
+    assert outcome.deployed == ("Snapshade", "Pandaroot")
+    assert [action[0] for action in actions if action[0] != "tap"] == ["drag", "swipe", "drag"]
+    assert count[0] == 2
+
+
+def test_empty_board_sonarbat_retries_stay_inside_row_three():
+    from gametool.features.campaign.deployment.direct import _drag_destination
+    from gametool.features.campaign.deployment.recall import CampaignBoardGrid
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    runtime = CampaignRuntime(Path(__file__).resolve().parents[1] / "assets")
+    image = cv2.imread(str(Path(__file__).parent / "fixtures/campaign_33-69_sonarbat_drag.jpg"))
+    assert runtime.count.read(image) == 0
+    points = [_drag_destination(CampaignBoardGrid(False), 3, 5, 0, i) for i in range(3)]
+    # Dashed grid in the drag preview. The old retry (383, 354) was above row 3.
+    assert all(352 < point.x < 406 and 361 < point.y < 415 for point in points)
+    assert len(set(points)) == 3
+
+
 def test_direct_deploy_uses_safe_row_four_target_on_empty_board():
     from gametool.features.campaign.deployment.direct import deploy_formation_direct
 
@@ -1045,7 +1135,7 @@ def test_direct_deploy_uses_safe_row_four_target_on_empty_board():
     deploy_formation_direct(frame, lookup, source, controller, board, reader)
 
     assert any(
-        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(326, 426))
+        action[0] == "drag" and action[1:3] == (Point(276, 645), Point(326, 437))
         for action in actions
     )
 
@@ -1151,7 +1241,7 @@ def test_direct_deploy_uses_safe_row_one_target_when_grid_looks_compact(monkeypa
 
     drags = [action for action in actions if action[0] == "drag"]
     assert len(drags) == 2
-    assert drags[1][2] == Point(170, 291)
+    assert drags[1][2] == Point(170, 293)
 
 
 def test_direct_deploy_raises_when_recall_all_does_not_clear_board():
@@ -1290,7 +1380,7 @@ def test_direct_deploy_retries_only_the_missed_drag():
     assert outcome.deployed == ("Pandaroot",)
     assert [action[2] for action in actions if action[0] == "drag"] == [
         Point(326, 483),
-        Point(326, 467),
+        Point(326, 476),
     ]
 
 
@@ -1391,9 +1481,9 @@ def test_direct_deploy_retries_right_edge_cell_below_center(monkeypatch):
     assert count[0] == 1
     assert outcome.deployed == ("Pandaroot",)
     assert [action[2] for action in actions if action[0] == "drag"] == [
-        Point(383, 370),
-        Point(383, 354),
-        Point(383, 386),
+        Point(379, 385),
+        Point(379, 384),
+        Point(379, 386),
     ]
 
 

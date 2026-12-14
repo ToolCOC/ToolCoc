@@ -348,6 +348,11 @@ def test_wgc_waits_through_missing_frames_until_window_updates(monkeypatch):
 
 
 def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
+    fallback_image = cv2.imread(
+        str(Path(__file__).parent / "fixtures/campaign_34-21_frostluna_after.jpg")
+    )
+    drags = []
+
     class Capture:
         def __init__(self, **kwargs):
             self.handlers = {}
@@ -367,7 +372,7 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
             self.started = True
 
         def latest(self):
-            return Frame(np.full((960, 540, 3), 42, np.uint8), 1.0, 1)
+            return Frame(fallback_image, 1.0, 1)
 
         def stop(self):
             self.stopped = True
@@ -383,16 +388,24 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
         sys.modules, "windows_capture", SimpleNamespace(WindowsCapture=lambda **kwargs: capture)
     )
     source = windows.WgcSource(Viewport(2, "", 0, 0, 540, 960), fallback=fallback)
+    controller = windows.WindowOrAdbInput(
+        source,
+        SimpleNamespace(drag=lambda *_: drags.append("window")),
+        SimpleNamespace(drag=lambda *_: drags.append("adb")),
+    )
     source.start()
 
     started_at = windows.time.monotonic()
     first = source.latest()
     elapsed = windows.time.monotonic() - started_at
-    assert first is not None and first.image[100, 100, 0] == 42
+    assert first is not None and first.image is fallback_image
     assert elapsed < 0.5
     assert source.last_backend == "adb"
     assert source.last_capture_reason == "wgc_timeout"
     assert fallback.started
+    assert source.window_valid
+    controller.drag(Point(55, 645), Point(376, 490), 900)
+    assert source.last_input_backend == "adb"
 
     capture.handlers["on_frame_arrived"](
         SimpleNamespace(frame_buffer=np.full((960, 540, 4), 17, np.uint8)), None
@@ -402,11 +415,13 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     assert second.index == 2
     assert source.last_backend == "wgc"
     assert source.last_capture_reason == "wgc_frame"
+    controller.drag(Point(55, 645), Point(376, 490), 900)
+    assert drags == ["adb", "window"]
     capture.handlers["on_frame_arrived"](
         SimpleNamespace(frame_buffer=np.zeros((1029, 598, 4), np.uint8)), None
     )
     third = source.latest()
-    assert third is not None and third.image[100, 100, 0] == 42
+    assert third is not None and third.image is fallback_image
     assert not source.window_valid
     assert source.last_capture_reason == "window_changed"
     assert source.latest().index == 4
@@ -843,7 +858,7 @@ def test_postmessage_drag_lifts_roster_card_before_moving_sideways(monkeypatch):
 
 
 def test_window_drag_uses_active_input_backend():
-    source = SimpleNamespace(window_valid=True, last_input_backend="window")
+    source = SimpleNamespace(last_backend="wgc", window_valid=True, last_input_backend="window")
     drags = []
 
     class Input:

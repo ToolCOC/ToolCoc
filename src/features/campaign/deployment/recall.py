@@ -571,6 +571,7 @@ class CampaignBoardDetector:
         self.templates: list[
             tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
         ] = []
+        self._large_slot_templates: list[tuple[TatariReference, np.ndarray, np.ndarray]] = []
         self._quick_roster_templates: dict[
             str, list[tuple[TatariReference, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]
         ] = {}
@@ -598,7 +599,7 @@ class CampaignBoardDetector:
             orange = np.count_nonzero(vivid & (hsv[:, :, 0] < 25))
             blue = np.count_nonzero(vivid & (hsv[:, :, 0] >= 80) & (hsv[:, :, 0] < 140))
             self.color_ratios[tatari.name.casefold()] = int(orange) / max(int(orange + blue), 1)
-            for scale in (0.21, 0.23, 0.25, 0.27, 0.29):
+            for scale in (0.21, 0.23, 0.25, 0.27, 0.29, 0.33, 0.35, 0.37):
                 size = (round(sprite.shape[1] * scale), round(sprite.shape[0] * scale))
                 resized = cv2.resize(sprite, size, interpolation=cv2.INTER_AREA)
                 mask = np.where(resized[:, :, 3] > 128, 255, 0).astype(np.uint8)
@@ -606,6 +607,9 @@ class CampaignBoardDetector:
                 if cv2.countNonZero(eroded_mask) < 100:
                     continue
                 color = resized[:, :, :3]
+                if scale > 0.29:
+                    self._large_slot_templates.append((tatari, color, eroded_mask))
+                    continue
                 gray = cv2.cvtColor(color, cv2.COLOR_BGR2GRAY)
                 coarse_size = (max(8, gray.shape[1] // 2), max(8, gray.shape[0] // 2))
                 coarse_gray = cv2.resize(gray, coarse_size, interpolation=cv2.INTER_AREA)
@@ -838,7 +842,8 @@ class CampaignBoardDetector:
         board = grid.board_rect
         board_image = board.crop(image)
         ranked: dict[str, DeployedTatari] = {}
-        for tatari, _, color, mask, _ in self.templates:
+        templates = [(tatari, color, mask) for tatari, _, color, mask, _ in self.templates]
+        for tatari, color, mask in templates + self._large_slot_templates:
             if tatari.element != element:
                 continue
             height, width = color.shape[:2]
