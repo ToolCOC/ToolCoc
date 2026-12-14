@@ -32,6 +32,8 @@ from gametool.desktop.windows import (
     locate_viewport,
 )
 from gametool.features.artifact_adventure.engine import ClickGate, GatedInput, RealClock
+from gametool.features.treasure_hunt.solver import Piece, solve
+from gametool.features.treasure_hunt.stages import STAGES
 from gametool.observability import start_usage_session, track_module_started
 from gametool.updater.startup import run_startup_gate
 from gametool.vision.templates import FrameNormalizer
@@ -170,6 +172,19 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=Path("config/artifact_adventure.yaml"))
     parser.add_argument("--assets", type=Path, default=Path("assets"))
     command = parser.add_subparsers(dest="command", required=True)
+    treasure = command.add_parser("treasure-hunt", help="Calculate Treasure Hunt probabilities")
+    treasure.add_argument("--stage", type=int, choices=range(1, len(STAGES) + 1), required=True)
+    treasure.add_argument("--set", dest="item_set", type=int, default=1)
+    treasure.add_argument("--cells", help="JSON array of cell states in row-major order")
+    treasure.add_argument(
+        "--fixed",
+        type=int,
+        nargs=4,
+        action="append",
+        default=[],
+        metavar=("ROW", "COL", "WIDTH", "HEIGHT"),
+        help="Known item placement (zero-based row and column). Repeat for each item.",
+    )
     for name in ("run", "capture"):
         sub = command.add_parser(name)
         sub.add_argument("--config", type=Path, default=argparse.SUPPRESS)
@@ -207,7 +222,38 @@ def main(argv: Sequence[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - block every terminal command until verified
             print(f"Không thể xác minh phiên bản hoặc cập nhật GameTool: {error}", file=sys.stderr)
             return 1
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command == "treasure-hunt":
+        stage = STAGES[args.stage - 1]
+        if not 1 <= args.item_set <= len(stage.sets):
+            parser.error(f"Stage {args.stage} has {len(stage.sets)} item sets")
+        try:
+            cells = json.loads(args.cells) if args.cells else ["unknown"] * stage.size**2
+            if not isinstance(cells, list) or not all(isinstance(cell, str) for cell in cells):
+                raise ValueError("--cells must be a JSON array of strings")
+            result = solve(
+                stage.size,
+                stage.sets[args.item_set - 1],
+                cells,
+                [Piece(*item) for item in args.fixed],
+            )
+        except ValueError as error:
+            parser.error(str(error))
+        print(
+            json.dumps(
+                {
+                    "stage": args.stage,
+                    "set": args.item_set,
+                    "size": stage.size,
+                    "cost": stage.cost,
+                    "total": result.total,
+                    "counts": result.counts,
+                    "probabilities": result.probabilities,
+                }
+            )
+        )
+        return 0
     if args.command == "run":
         start_usage_session(data_root(), "cli")
     last_frame: Frame | None = None
@@ -313,7 +359,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                         adb = AdbClient(args.adb, args.serial)
                     fallback = AdbFrameSource(adb)
                     source = WgcSource(viewport, locator=locator, fallback=fallback)
-                    controller = WindowOrAdbInput(source, window_controller, AdbInput(adb, fallback))
+                    controller = WindowOrAdbInput(
+                        source, window_controller, AdbInput(adb, fallback)
+                    )
             else:
                 source = DxcamSource(viewport, locator=locator)
                 controller = window_controller

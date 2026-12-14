@@ -7,6 +7,7 @@ from gametool.core import Point
 from gametool.features.rally.runner import RallyObservationChanged
 from gametool.features.rally.windows import RallyWindowInput
 from gametool.ui.app import GameToolWindow
+from gametool.ui.tabs import rally
 
 
 def test_san_vang_tab_has_visible_new_badge_and_start_stop(monkeypatch, tmp_path):
@@ -19,7 +20,9 @@ def test_san_vang_tab_has_visible_new_badge_and_start_stop(monkeypatch, tmp_path
     try:
         window = GameToolWindow(root)
         root.update_idletasks()
-        tab = window.notebook.tabs()[-1]
+        tab = next(
+            tab for tab in window.notebook.tabs() if window.notebook.tab(tab, "text") == "Săn vàng"
+        )
         assert window.notebook.tab(tab, "text") == "Săn vàng"
         badge = next(
             child for child in window.notebook.winfo_children()
@@ -43,9 +46,11 @@ def test_san_vang_tab_has_visible_new_badge_and_start_stop(monkeypatch, tmp_path
 
         monkeypatch.setattr("gametool.ui.app.sys", SimpleNamespace(platform="win32"))
         monkeypatch.setattr(window, "_start_checked_worker", lambda *_: None)
+        rally.handle_event(window, {"event": "rally_update", "message": "Đã bấm Tham gia", "joined": 2})
         window.start_rally()
         assert window.active_module == "rally"
         assert window.rally_stop_button.instate(["!disabled"])
+        assert window.rally_count_var.get() == "Đã bấm Tham gia: 2"
         window.stop()
         assert window.rally_control.stop_event.is_set()
     finally:

@@ -3,13 +3,19 @@ from types import SimpleNamespace
 from typing import cast
 
 import numpy as np
+import pytest
 from gametool.core import Frame, Point, Rect
-from gametool.features.rally.runner import RallyEvent, RallyObservationChanged, RallyRunner
+from gametool.features.rally.runner import (
+    RallyEvent,
+    RallyObservationChanged,
+    RallyProgress,
+    RallyRunner,
+)
 from gametool.features.rally.vision import RallyTarget, RallyVision
 
 
 class Harness:
-    def __init__(self):
+    def __init__(self, progress=None):
         self.now = 0.0
         self.index = 0
         self.scene = "map"
@@ -28,13 +34,16 @@ class Harness:
             screen=lambda _: self.scene,
             joins=lambda _frame, _scene: self.targets,
             result=lambda _frame, _scene, _target: self.outcome,
+            matching_join=lambda frame, scene, target: RallyVision.matching_join(
+                self.vision, frame, scene, target,
+            ),
             nav_point=lambda _frame, action: self.map_button if action == "open_chat" else Point(30, 900),
             confirm_point=lambda _: self.confirm,
             list_signature=lambda _: self.signature,
         )
         self.runner = RallyRunner(
             SimpleNamespace(), self, cast(RallyVision, self.vision),
-            stop=self.stop, emit=self.events.append, monotonic=lambda: self.now,
+            stop=self.stop, emit=self.events.append, monotonic=lambda: self.now, progress=progress,
         )
 
     def tap(self, point):
@@ -110,19 +119,21 @@ def test_join_uses_post_tap_frame_counts_once_and_returns_via_the_map():
     h.targets = (button,)
     h.frame(0, "chat")
     h.frame(0.1)
-    assert h.runner.joined == 0
+    assert h.runner.progress.joined == 0
     h.frame(0.3, "map")
     h.frame(0.4, "detail")
     h.frame(0.5)
-    assert h.events[-1].joined == 1
-    assert h.events[-1].last_join_at is not None
+    assert h.events[-1].joined == 0
+    assert h.events[-1].last_join_at is None
     h.outcome = "joined"
     h.frame(0.8, captured_at=0.4)
     assert h.runner.pending_join is not None
     h.frame(0.9)
+    assert h.runner.progress.joined == 0
+    h.frame(0.95)
     h.frame(1.0, "map")
     h.frame(1.1)
-    assert h.runner.joined == 1
+    assert h.runner.progress.joined == 1
     assert [p for _, p in h.taps] == [button.point, button.point, Point(30, 900), h.map_button]
 
 
@@ -139,7 +150,7 @@ def test_unconfirmed_join_does_not_retry_when_unchanged_chat_button_remains():
     h.frame(3.2)
     for at in range(4, 97):
         h.frame(at)
-    assert h.runner.joined == 1
+    assert h.runner.progress.joined == 0
     assert [p for _, p in h.taps].count(button.point) == 2
     assert sum(e.kind == "unconfirmed" for e in h.events) == 1
 
@@ -153,12 +164,93 @@ def test_rejected_join_tap_only_counts_after_successful_retry():
     h.frame(0.3, "detail")
     h.reject = True
     h.frame(0.4)
-    assert h.runner.joined == 0
-    assert h.runner.last_join_at is None
+    assert h.runner.progress.joined == 0
+    assert h.runner.progress.last_join_at is None
     h.reject = False
     h.frame(0.5)
-    assert h.events[-1].joined == 1
+    assert h.events[-1].joined == 0
     assert h.taps == [(0.1, button.point), (0.5, button.point)]
+    h.outcome = "joined"
+    h.frame(0.6)
+    h.frame(0.7)
+    assert h.events[-1].joined == 1
+
+
+def test_join_count_accumulates_across_workers_in_the_same_runtime():
+    progress = RallyProgress()
+    for prior_count in (0, 1):
+        h = Harness(progress)
+        h.targets = (target(300, 30),)
+        h.frame(0, "chat")
+        h.frame(0.1)
+        assert h.events[-1].joined == prior_count
+        assert h.events[-1].last_join_at == progress.last_join_at
+        h.frame(0.3, "detail")
+        h.frame(0.4)
+        h.outcome = "joined"
+        h.frame(0.5)
+        h.frame(0.6)
+        assert h.events[-1].joined == prior_count + 1
+        assert h.events[-1].last_join_at is not None
+    assert Harness().runner.progress.joined == 0
+
+
+@pytest.mark.parametrize(("screen", "retry_result"), [
+    ("detail", "joined"), ("detail", "unavailable"),
+])
+def test_visible_join_retries_after_one_second_without_counting_until_game_confirms(screen, retry_result):
+    h = Harness()
+    button = target(300, 30, (1, 4))
+    h.targets = (button,)
+    h.frame(0, "chat")
+    h.frame(0.1)
+    h.frame(0.3, screen)
+    h.frame(0.4)
+    h.outcome = "still_available"
+    h.frame(1.3)
+    h.frame(1.5, captured_at=1.35)
+    assert len(h.taps) == 2
+    assert h.runner.progress.joined == 0
+    h.frame(1.51)
+    assert h.taps == [(0.1, button.point), (0.4, button.point), (1.51, button.point)]
+    assert h.runner.pending_join is not None
+    assert h.runner.progress.joined == 0
+
+    h.outcome = retry_result
+    h.frame(1.6, captured_at=1.5)
+    assert h.runner.progress.joined == 0
+    h.frame(1.7)
+    assert h.runner.progress.joined == 0
+    h.frame(1.8)
+    assert h.runner.pending_join is None
+    assert [p for _, p in h.taps].count(button.point) == 3
+    assert h.runner.progress.joined == (1 if retry_result == "joined" else 0)
+
+
+@pytest.mark.parametrize("final_outcome", ["joined", "still_available", "unknown"])
+def test_join_never_bumps_count_or_exceeds_five_clicks_without_confirmation(final_outcome):
+    h = Harness()
+    button = target(300, 30, (1, 4))
+    h.targets = (button,)
+    h.frame(0, "chat")
+    h.frame(0.1)
+    h.frame(0.3, "list")
+    h.frame(0.4)
+    h.outcome = "still_available"
+    for moment in (2, 3, 4, 5):
+        h.frame(moment)
+    assert h.runner.progress.joined == 0
+    assert h.runner.pending_join is not None
+    assert [at for at, point in h.taps[1:] if point == button.point] == [0.4, 2, 3, 4, 5]
+
+    h.outcome = final_outcome
+    h.frame(6)
+    assert h.runner.progress.joined == 0
+    h.frame(8)
+    assert h.runner.pending_join is None
+    assert [p for _, p in h.taps].count(button.point) == 6  # Includes opening the chat card.
+    assert h.runner.progress.joined == (1 if final_outcome == "joined" else 0)
+    assert sum(event.kind == "join_failed" for event in h.events) == (final_outcome != "joined")
 
 
 def test_full_detail_does_not_reopen_unknown_chat_card_until_observed_slot_opens():

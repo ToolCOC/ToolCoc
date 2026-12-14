@@ -28,10 +28,11 @@ from gametool.features.campaign.runtime import CampaignRuntimeCache
 from gametool.features.campaign.selection import CampaignFormationSelection
 from gametool.features.fishing import session as fishing_session
 from gametool.features.rally import session as rally_session
+from gametool.features.rally.runner import RallyProgress
 from gametool.observability import finish_usage_session, start_usage_session
 from gametool.tatari_assets import TatariCatalog
 from gametool.ui import donate, event_pump, session, updates
-from gametool.ui.tabs import artifact_adventure, fishing, rally
+from gametool.ui.tabs import artifact_adventure, fishing, rally, treasure_hunt
 from gametool.ui.tabs.campaign import formation_editor
 from gametool.ui.tabs.campaign import tab as campaign
 from gametool.ui.widgets import (
@@ -147,6 +148,7 @@ class GameToolWindow:
         self.fishing_counts_var = tk.StringVar(value="Thành công: 0 · Thất bại: 0")
         self.fishing_bait_count_var = tk.StringVar(value="Mồi câu: chưa đọc")
         self.rally_control = DesktopControl(run_forever=True)
+        self.rally_progress = RallyProgress()
         self.active_module: Literal["artifact_adventure", "fishing", "campaign", "rally"] = (
             "artifact_adventure"
         )
@@ -198,6 +200,7 @@ class GameToolWindow:
         fishing_tab = ttk.Frame(self.notebook, padding=8)
         campaign_tab = ttk.Frame(self.notebook, padding=8)
         rally_tab = ttk.Frame(self.notebook, padding=8)
+        treasure_tab = ttk.Frame(self.notebook, padding=8)
         self.notebook.add(adventure_tab, text="Phiêu Lưu Cổ Vật")
         self.notebook.add(fishing_tab, text="Câu Cá")
         self.notebook.add(campaign_tab, text="Chiến dịch")
@@ -206,6 +209,8 @@ class GameToolWindow:
             rally_tab, text="Săn vàng", image=self._rally_badge_space, compound="right"
         )
         self._place_new_module_badge(rally_tab)
+        self.notebook.add(treasure_tab, text="Treasure Hunt")
+        treasure_hunt.build(treasure_tab)
         self.notebook.bind("<<NotebookTabChanged>>", lambda _: self._on_campaign_tab(), add="+")
         artifact_adventure.build(self, adventure_tab, settings)
         fishing.build(self, fishing_tab, fishing_settings)
@@ -525,7 +530,6 @@ class GameToolWindow:
             self.rally_status_var.set("Săn vàng cần Windows và LDPlayer.")
             return
         self.active_module = "rally"
-        self.rally_count_var.set("Đã bấm Tham gia: 0")
         self.rally_status_var.set("Đang tìm LDPlayer...")
         self.rally_control.stop_event.clear()
         self._set_start_buttons("disabled")
@@ -566,7 +570,9 @@ class GameToolWindow:
         )
 
     def run_rally_worker(self) -> None:
-        rally_session.run_session_worker(self.rally_control, self.messages.put)
+        rally_session.run_session_worker(
+            self.rally_control, self.messages.put, progress=self.rally_progress,
+        )
 
     def run_fishing_worker(self) -> None:
         fishing_session.run_session_worker(self.fishing_control, self.messages.put)

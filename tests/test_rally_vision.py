@@ -34,6 +34,7 @@ def test_green_full_button_is_read_from_the_correct_chat_card():
     assert len(targets) == 1
     assert targets[0].slots == (4, 4)
     assert targets[0].full
+    assert vision.result(frame, "chat", targets[0]) == "unavailable"
     assert vision.slots.read(frame.image[730:795, 260:385]) == (1, 4)
     assert vision.confirm_point(frame) is None
 

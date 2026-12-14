@@ -242,15 +242,21 @@ class RallyVision:
         area = Rect(target.bounds.x - 40, target.bounds.y - 18, target.bounds.w + 80, 66)
         if not same_rally_anchor(target.anchor, self._anchor(frame.image, target.bounds, screen)):
             return "unknown"
+        candidate = self.matching_join(frame, screen, target)
+        if candidate is not None:
+            return "unavailable" if candidate.full else "still_available"
         label = area.crop(frame.image)
         if label.size and self.joined.match(label):
             return "joined"
-        for candidate in self.joins(frame, screen):
-            if abs(candidate.point.y - target.point.y) < 12 and same_rally_anchor(
-                candidate.anchor, target.anchor
-            ):
-                return "unavailable" if candidate.full else "still_available"
         return "unknown"
+
+    def matching_join(self, frame: Frame, screen: RallyScreen, target: RallyTarget) -> RallyTarget | None:
+        return next((
+            candidate for candidate in self.joins(frame, screen)
+            if abs(candidate.point.x - target.point.x) < 12
+            and abs(candidate.point.y - target.point.y) < 12
+            and same_rally_anchor(candidate.anchor, target.anchor)
+        ), None)
 
     def nav_point(self, frame: Frame, action: RallyNavigation) -> Point | None:
         if action == "open_chat" and not self.alliance.match(frame.image):

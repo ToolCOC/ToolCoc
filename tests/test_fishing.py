@@ -339,6 +339,7 @@ def test_fishing_tab_has_start_and_stop(tmp_path: Path, monkeypatch):
             "Câu Cá",
             "Chiến dịch",
             "Săn vàng",
+            "Treasure Hunt",
         ]
         assert window.fishing_start_button.cget("text") == "Start"
         assert window.fishing_stop_button.instate(["disabled"])

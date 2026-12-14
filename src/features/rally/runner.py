@@ -18,6 +18,7 @@ from gametool.features.rally.vision import (
 )
 
 JOIN_TIMEOUT_S = 2.5
+JOIN_RETRY_S = 1.0
 NAV_RETRY_S = 2.5
 OPEN_CHAT_RETRY_S = 3.0
 UNKNOWN_TIMEOUT_S = 15.0
@@ -31,9 +32,15 @@ class RallyObservationChanged(RuntimeError):
     """The input route no longer matches the observed frame."""
 
 
+@dataclass
+class RallyProgress:
+    joined: int = 0
+    last_join_at: datetime | None = None
+
+
 @dataclass(frozen=True)
 class RallyEvent:
-    kind: Literal["state", "joined", "skipped", "unconfirmed", "paused", "stopped"]
+    kind: Literal["state", "joined", "skipped", "unconfirmed", "join_failed", "paused", "stopped"]
     message: str
     joined: int
     last_join_at: datetime | None
@@ -53,6 +60,8 @@ class Join:
     screen: RallyScreen
     target: RallyTarget
     sent_at: float
+    attempts: int = 1
+    joined_observations: int = 0
 
 
 @dataclass
@@ -77,14 +86,14 @@ class RallyRunner:
         wall_time: Callable[[], datetime] = lambda: datetime.now().astimezone(),
         on_adb_retry: Callable[[AdbDeviceOffline, int], None] | None = None,
         on_frame: Callable[[Frame, float], None] | None = None,
+        progress: RallyProgress | None = None,
     ):
         self.source, self.controller, self.vision = source, controller, vision
         self.stop, self.emit = stop, emit
         self.on_adb_retry = on_adb_retry
         self.on_frame = on_frame
         self.monotonic, self.wall_time = monotonic, wall_time
-        self.joined = 0
-        self.last_join_at: datetime | None = None
+        self.progress = progress if progress is not None else RallyProgress()
         self.last_index = -1
         self.sent_at = float("-inf")
         self.last_known_at = monotonic()
@@ -108,9 +117,11 @@ class RallyRunner:
         self.list_done = False
         self.finished = False
 
-    def _emit(self, kind: Literal["state", "joined", "skipped", "unconfirmed", "paused", "stopped"],
-              message: str) -> None:
-        self.emit(RallyEvent(kind, message, self.joined, self.last_join_at))
+    def _emit(
+        self, kind: Literal["state", "joined", "skipped", "unconfirmed", "join_failed", "paused", "stopped"],
+        message: str,
+    ) -> None:
+        self.emit(RallyEvent(kind, message, self.progress.joined, self.progress.last_join_at))
 
     def _pause(self, message: str) -> None:
         self.finished = True
@@ -175,6 +186,9 @@ class RallyRunner:
                 self.observed, self.observations = "unknown", 0
                 if self.navigation:
                     self.navigation.sent_at = self.monotonic()
+                if self.pending_join:
+                    self.pending_join.sent_at = self.monotonic()
+                    self.pending_join.joined_observations = 0
             return False
         self.last_known_at = self.monotonic()
         if self.popup is None:
@@ -279,18 +293,37 @@ class RallyRunner:
             self.vision.result(frame, join.screen, join.target)
             if observed == join.screen and self.observations >= 2 else "unknown"
         )
-        if outcome not in ("joined", "unavailable") and self.monotonic() - join.sent_at < JOIN_TIMEOUT_S:
+        join.joined_observations = join.joined_observations + 1 if outcome == "joined" else 0
+        if outcome == "joined" and join.joined_observations < 2:
+            return True
+        elapsed = self.monotonic() - join.sent_at
+        if outcome == "still_available":
+            if frame.timestamp - join.sent_at < JOIN_RETRY_S:
+                return True
+            if join.attempts < 5:
+                candidate = self.vision.matching_join(frame, join.screen, join.target)
+                if candidate is not None and not candidate.full and self._tap(candidate.point):
+                    join.attempts += 1
+                    join.target = candidate
+                    join.sent_at = self.sent_at
+                    self._emit("state", f"Đang thử bấm Tham gia lần {join.attempts}/5")
+                    return True
+                if elapsed < JOIN_TIMEOUT_S:
+                    return True
+        elif outcome == "unknown" and elapsed < JOIN_TIMEOUT_S:
             return True
         self.pending_join = None
         if outcome == "joined":
-            self._emit("joined", "Đã tham gia Tổng Tấn Công")
+            self.progress.joined += 1
+            self.progress.last_join_at = self.wall_time()
+            self._emit("joined", "Game đã xác nhận lượt bấm Tham gia")
         elif outcome == "unavailable":
-            full = next((
-                candidate.slots for candidate in self.vision.joins(frame, join.screen)
-                if candidate.full and same_rally_anchor(candidate.anchor, join.target.anchor)
-            ), None)
-            self._remember_failed_join(join, full)
+            candidate = self.vision.matching_join(frame, join.screen, join.target)
+            self._remember_failed_join(join, candidate.slots if candidate and candidate.full else None)
             self._emit("skipped", "Rally không còn chỗ")
+        elif join.attempts == 5:
+            self._remember_failed_join(join)
+            self._emit("join_failed", "Lỗi: Không xác nhận được lượt Tham gia sau 5 lần bấm")
         else:
             self._remember_failed_join(join)
             self._emit("unconfirmed", "Chưa xác nhận được lượt tham gia")
@@ -372,9 +405,7 @@ class RallyRunner:
                     self.pending_join = Join(screen, target, self.sent_at)
                     self.handled.append(target)
                     self.detail_processed = screen == "detail"
-                    self.joined += 1
-                    self.last_join_at = self.wall_time()
-                    self._emit("state", "Đã bấm Tham gia Tổng Tấn Công")
+                    self._emit("state", "Đang chờ game xác nhận lượt bấm Tham gia")
                 return
             if self.empty_since is None:
                 self.empty_since = now

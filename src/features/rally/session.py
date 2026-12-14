@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -24,21 +25,59 @@ from gametool.desktop.windows import (
     WgcSource,
     locate_viewport,
 )
-from gametool.features.rally.runner import RallyEvent, RallyRunner
+from gametool.features.rally.runner import RallyEvent, RallyProgress, RallyRunner
 from gametool.features.rally.vision import RallyVision
 from gametool.features.rally.windows import RallyWindowInput
 
 WGC_FRAME_WAIT_S = 0.5
 WGC_RESTART_AFTER_S = 2.0
+WINDOW_TAP_HOLD_S = 0.05
+SESSION_RETRY_DELAY_MS = 1000
 
 
-def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any]], None]) -> None:
+def run_session_worker(
+    control: DesktopControl, publish: Callable[[dict[str, Any]], None], *, progress: RallyProgress | None = None,
+) -> None:
     output = data_root() / "rally/output"
+    stop = control.stop_event
+    if progress is None:
+        progress = RallyProgress()
+    retries = 0
+    try:
+        while not stop.is_set():
+            joined_before = progress.joined
+            failure = _run_session(control, publish, output, progress)
+            if failure is None or stop.is_set():
+                break
+            if progress.joined > joined_before:
+                retries = 0
+            if retries >= 2:
+                break
+            retries += 1
+            event = {
+                "event": "retry", "attempt": retries, "max": 2,
+                "delay_ms": SESSION_RETRY_DELAY_MS, "reason": failure,
+            }
+            publish_worker_event(publish, output, event)
+            if stop.wait(SESSION_RETRY_DELAY_MS / 1000):
+                publish({"event": "stopped"})
+                break
+    finally:
+        publish({"event": "worker_done"})
+
+
+def _run_session(
+    control: DesktopControl,
+    publish: Callable[[dict[str, Any]], None],
+    output: Path,
+    progress: RallyProgress,
+) -> str | None:
     stop = control.stop_event
     run_id = uuid4().hex
     trace = CaptureTrace(output, max_frames=3)
     source: WgcSource | None = None
     vision: RallyVision | None = None
+    pause_reason: str | None = None
 
     def log_context() -> dict[str, Any]:
         context: dict[str, Any] = {"at": datetime.now().astimezone().isoformat(), "run_id": run_id}
@@ -81,6 +120,7 @@ def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any
             return {"trace_error": str(error)}
 
     def emit(event: RallyEvent) -> None:
+        nonlocal pause_reason
         assert source is not None
         payload = {
             "event": "rally_update",
@@ -91,7 +131,11 @@ def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any
             "capture_backend": source.last_backend,
         }
         trace.add_event(payload)
-        evidence = failure_trace(event.message) if event.kind == "paused" else {}
+        evidence = {}
+        if event.kind == "paused":
+            pause_reason = event.message
+        if event.kind in ("paused", "join_failed"):
+            evidence = failure_trace(event.message)
         write_log_event(output, {**payload, **log_context(), **evidence})
         publish(payload)
 
@@ -112,7 +156,7 @@ def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any
         controller = RallyWindowInput(
             source,
             locator,
-            PostMessageInput(viewport, delay_s=0.01),
+            PostMessageInput(viewport, delay_s=WINDOW_TAP_HOLD_S),
             AdbInput(adb, fallback),
             stop,
         )
@@ -122,7 +166,7 @@ def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any
             source.start()
             RallyRunner(
                 source, controller, vision, stop=stop, emit=emit,
-                on_adb_retry=adb_retry, on_frame=record_frame,
+                on_adb_retry=adb_retry, on_frame=record_frame, progress=progress,
             ).run()
         finally:
             source.stop()
@@ -135,5 +179,5 @@ def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any
             lambda event: publish(payload if event.get("run_id") == run_id else event),
             output, {**payload, **details}, error,
         )
-    finally:
-        publish({"event": "worker_done"})
+        return str(error)
+    return pause_reason

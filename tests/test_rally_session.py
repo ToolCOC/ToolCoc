@@ -61,7 +61,12 @@ def test_worker_replays_rally_popup_after_wgc_timeout_and_adb_offline(monkeypatc
     monkeypatch.setattr(rally_runner, "ADB_RETRY_DELAY_S", 0)
     monkeypatch.setattr("gametool.observability.report_failure", lambda *_: None)
 
-    session.run_session_worker(SimpleNamespace(stop_event=stop), published.append)
+    def publish(event):
+        published.append(event)
+        if not adb_recovers and event["event"] == "error":
+            stop.set()
+
+    session.run_session_worker(SimpleNamespace(stop_event=stop), publish)
 
     events_path = tmp_path / "rally/output/events.jsonl"
     events = [json.loads(line) for line in events_path.read_text().splitlines()]
@@ -95,3 +100,39 @@ def test_worker_replays_rally_popup_after_wgc_timeout_and_adb_offline(monkeypatc
         assert frames[-1]["confirm_point"] == [269, 802]
         assert frames[-1]["backend"] == "adb"
         assert all((trace_dir / frame["image"]).is_file() for frame in frames)
+
+
+@pytest.mark.parametrize("stop_on_retry", [True, False])
+def test_worker_restarts_failed_sessions_with_shared_progress(monkeypatch, tmp_path, stop_on_retry):
+    stop = Event()
+    progress = rally_runner.RallyProgress()
+    attempts = []
+    published = []
+
+    def run_attempt(control, publish, output, attempt_progress):
+        assert attempt_progress is progress
+        attempts.append(progress.joined)
+        if len(attempts) == 2:
+            progress.joined += 1
+        return "Capture unavailable"
+
+    def publish(event):
+        published.append(event)
+        if stop_on_retry and event["event"] == "retry":
+            stop.set()
+
+    monkeypatch.setattr(session, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(session, "_run_session", run_attempt)
+    monkeypatch.setattr(session, "SESSION_RETRY_DELAY_MS", 0)
+    session.run_session_worker(SimpleNamespace(stop_event=stop), publish, progress=progress)
+
+    retries = [event["attempt"] for event in published if event["event"] == "retry"]
+    if stop_on_retry:
+        assert attempts == [0]
+        assert retries == [1]
+        assert published[-2] == {"event": "stopped"}
+    else:
+        assert attempts == [0, 0, 1, 1]
+        assert retries == [1, 1, 2]
+    assert [event["event"] for event in published].count("worker_done") == 1
+    assert published[-1] == {"event": "worker_done"}
