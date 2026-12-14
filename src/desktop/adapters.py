@@ -14,6 +14,12 @@ from gametool.core import Frame, Point, Rect
 from gametool.vision.templates import FrameNormalizer
 
 
+class AdbDeviceOffline(RuntimeError):
+    def __init__(self, message: str, operation: str):
+        super().__init__(message)
+        self.operation = operation
+
+
 class AdbClient:
     def __init__(self, executable: str | None = None, serial: str | None = None):
         bundled = Path(sys.executable).resolve().parent / "adb.exe"
@@ -35,9 +41,11 @@ class AdbClient:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if result.returncode:
-            raise RuntimeError(
-                result.stderr.decode(errors="replace").strip() or "adb command failed"
-            )
+            message = result.stderr.decode(errors="replace").strip() or "adb command failed"
+            if message.removeprefix("adb: ").removeprefix("error: ") == "device offline":
+                operation = args[2] if args[:2] == ["shell", "input"] and len(args) > 2 else args[0]
+                raise AdbDeviceOffline(message, operation)
+            raise RuntimeError(message)
         return result.stdout
 
     def device_state(self) -> str:

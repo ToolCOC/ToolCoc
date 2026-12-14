@@ -8,6 +8,7 @@ from threading import Event
 from typing import Literal
 
 from gametool.core import Frame, FrameSource, InputController, Point
+from gametool.desktop.adapters import AdbDeviceOffline
 from gametool.features.rally.vision import (
     RallyNavigation,
     RallyScreen,
@@ -23,6 +24,7 @@ UNKNOWN_TIMEOUT_S = 15.0
 CHAT_REVISIT_S = 90.0
 LIST_LOAD_S = 1.5
 SCROLL_SETTLE_S = 0.25
+ADB_RETRY_DELAY_S = 0.5
 
 
 class RallyObservationChanged(RuntimeError):
@@ -73,9 +75,13 @@ class RallyRunner:
         emit: Callable[[RallyEvent], None],
         monotonic: Callable[[], float] = time.monotonic,
         wall_time: Callable[[], datetime] = lambda: datetime.now().astimezone(),
+        on_adb_retry: Callable[[AdbDeviceOffline, int], None] | None = None,
+        on_frame: Callable[[Frame, float], None] | None = None,
     ):
         self.source, self.controller, self.vision = source, controller, vision
         self.stop, self.emit = stop, emit
+        self.on_adb_retry = on_adb_retry
+        self.on_frame = on_frame
         self.monotonic, self.wall_time = monotonic, wall_time
         self.joined = 0
         self.last_join_at: datetime | None = None
@@ -111,10 +117,25 @@ class RallyRunner:
         self._emit("paused", message)
 
     def run(self) -> None:
+        offline_attempts = 0
         while not self.stop.is_set() and not self.finished:
-            frame = self.source.latest()
-            previous_index = self.last_index
-            self.step(frame)
+            try:
+                capture_started_at = self.monotonic()
+                frame = self.source.latest()
+                previous_index = self.last_index
+                if self.on_frame is not None and frame is not None and frame.index > previous_index:
+                    self.on_frame(frame, (self.monotonic() - capture_started_at) * 1000)
+                self.step(frame)
+            except AdbDeviceOffline as error:
+                if offline_attempts >= 3:
+                    raise
+                offline_attempts += 1
+                if self.on_adb_retry is not None:
+                    self.on_adb_retry(error, offline_attempts)
+                self.stop.wait(ADB_RETRY_DELAY_S)
+                continue
+            if self.last_index != previous_index:
+                offline_attempts = 0
             if frame is None or self.last_index == previous_index:
                 self.stop.wait(0.02)
         if self.stop.is_set():

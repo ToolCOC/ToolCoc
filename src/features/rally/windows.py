@@ -18,9 +18,11 @@ class RallyWindowInput:
         if self.stop.is_set():
             raise RallyObservationChanged("Worker stopped")
         if self.source.last_backend == "adb":
+            self.source.last_input_backend = "adb"
             return self.adb
         if not self.source.window_valid or self.source.closed or self.locator() != self.source.viewport:
             raise RallyObservationChanged("Emulator viewport changed")
+        self.source.last_input_backend = "window"
         return self.window
 
     def tap(self, point: Point) -> None:

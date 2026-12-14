@@ -302,16 +302,22 @@ class WgcSource:
         viewport: Viewport,
         locator: Callable[[], Viewport] | None = None,
         fallback: FrameSource | None = None,
+        *,
+        frame_wait_s: float | None = None,
+        restart_after_s: float | None = None,
     ) -> None:
         self.viewport = viewport
         self.locator = locator
         self.fallback = fallback
+        self.frame_wait_s = frame_wait_s
+        self.restart_after_s = restart_after_s
         self.fallback_running = False
         self.window_valid = True
         self.last_backend: Literal["wgc", "adb"] = "wgc"
         self.last_capture_reason: (
-            Literal["wgc_frame", "wgc_timeout", "window_mismatch", "window_changed"] | None
+            Literal["wgc_frame", "wgc_timeout", "wgc_restart", "window_mismatch", "window_changed"] | None
         ) = None
+        self.capture_change_observer: Callable[[], None] | None = None
         self.last_input_backend: Literal["window", "adb"] = "window"
         self.normalizer = FrameNormalizer()
         self.raw_width = viewport.w
@@ -336,6 +342,7 @@ class WgcSource:
             or _same_window_client(self.viewport, self.locator())
         )
         capture: Any | None = None
+        startup_error: Exception | None = None
         if self.window_valid:
             try:
                 from windows_capture import WindowsCapture  # type: ignore[import-not-found]
@@ -345,13 +352,14 @@ class WgcSource:
                     window_hwnd=geometry.hwnd,
                     cursor_capture=False,
                 )
-            except Exception:
+            except Exception as error:
                 if self.fallback is None:
                     raise
+                startup_error = error
                 self.window_valid = False
         with self.condition:
             self.pending = None
-            self.error = None
+            self.error = startup_error
             self.closed = False
             self.running = True
             self.last_backend = "wgc"
@@ -391,12 +399,13 @@ class WgcSource:
         try:
             self.capture = capture
             self.capture_control = capture.start_free_threaded()
-        except Exception:
+        except Exception as error:
             self.capture = None
             if self.fallback is None:
                 self.running = False
                 raise
             self.window_valid = False
+            self.error = error
             self.last_viewport_check_at = time.monotonic()
 
     def latest(self) -> Frame | None:
@@ -425,7 +434,10 @@ class WgcSource:
                 self.window_valid = False
                 return self._fallback_latest("window_changed")
             self.last_viewport_check_at = now
-        deadline = now + (0.03 if self.fallback_running else 0.15)
+        frame_wait_s = self.frame_wait_s
+        if frame_wait_s is None:
+            frame_wait_s = 0.03 if self.fallback_running else 0.15
+        deadline = now + frame_wait_s
         with self.condition:
             while self.pending is None and self.error is None and not self.closed:
                 remaining = deadline - time.monotonic()
@@ -444,19 +456,34 @@ class WgcSource:
             self.window_valid = False
             return self._fallback_latest("window_changed")
         if captured is None:
-            if self.fallback is None and time.monotonic() - self.last_frame_at >= WGC_FRAME_STALL_TIMEOUT_S:
+            frame_age_s = time.monotonic() - self.last_frame_at
+            if self.restart_after_s is not None and frame_age_s >= self.restart_after_s:
+                self.last_capture_reason = "wgc_restart"
+                if self.capture_change_observer is not None:
+                    self.capture_change_observer()
+                self.stop()
+                self.start()
+                self.last_capture_reason = "wgc_restart"
+                return None
+            if self.fallback is None and frame_age_s >= WGC_FRAME_STALL_TIMEOUT_S:
                 raise RuntimeError("LDPlayer window capture stopped producing frames")
             return self._fallback_latest("wgc_timeout")
         image, timestamp = captured
         self.index += 1
         self.last_backend = "wgc"
+        changed = self.last_capture_reason not in (None, "wgc_frame")
         self.last_capture_reason = "wgc_frame"
+        if changed and self.capture_change_observer is not None:
+            self.capture_change_observer()
         return Frame(self.normalizer.normalize(image), timestamp, self.index)
 
     def _fallback_latest(
         self, reason: Literal["wgc_timeout", "window_mismatch", "window_changed"]
     ) -> Frame | None:
+        changed = self.last_capture_reason != reason
         self.last_capture_reason = reason
+        if changed and self.capture_change_observer is not None:
+            self.capture_change_observer()
         fallback = self.fallback
         if fallback is None:
             return None

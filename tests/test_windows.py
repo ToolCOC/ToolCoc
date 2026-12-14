@@ -1,6 +1,7 @@
 import ctypes
 import sys
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
 
 import cv2
@@ -427,6 +428,49 @@ def test_wgc_uses_adb_frames_while_window_capture_is_idle(monkeypatch):
     assert source.latest().index == 4
     source.stop()
     assert fallback.stopped
+
+
+def test_wgc_keeps_longer_frame_wait_when_adb_fallback_is_running(monkeypatch):
+    source = windows.WgcSource(Viewport(2, "", 0, 0, 540, 960), frame_wait_s=0.5)
+    source.running = source.fallback_running = True
+    source.last_backend = "adb"
+    source.last_capture_reason = "wgc_timeout"
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+    waits = []
+    reasons = []
+    source.capture_change_observer = lambda: reasons.append(source.last_capture_reason)
+
+    def deliver_frame(timeout):
+        waits.append(timeout)
+        source.pending = image, monotonic()
+
+    monkeypatch.setattr(source.condition, "wait", deliver_frame)
+    assert source.latest() is not None
+    assert len(waits) == 1 and 0.15 < waits[0] <= 0.5
+    assert source.last_backend == "wgc"
+    assert reasons == ["wgc_frame"]
+
+
+def test_wgc_restarts_stalled_capture_before_returning_another_fallback_frame(monkeypatch):
+    source = windows.WgcSource(
+        Viewport(2, "", 0, 0, 540, 960), frame_wait_s=0, restart_after_s=2,
+    )
+    source.running = True
+    source.last_frame_at = monotonic() - 3
+    image = np.zeros((960, 540, 3), dtype=np.uint8)
+    reasons = []
+    source.capture_change_observer = lambda: reasons.append(source.last_capture_reason)
+
+    def restart():
+        assert not source.running
+        source.running = True
+        source.pending = image, monotonic()
+
+    monkeypatch.setattr(source, "start", restart)
+    assert source.latest() is None
+    assert reasons == ["wgc_restart"]
+    assert source.latest() is not None
+    assert reasons == ["wgc_restart", "wgc_frame"]
 
 
 def test_wgc_continues_fishing_with_adb_when_client_size_becomes_zero(monkeypatch):
