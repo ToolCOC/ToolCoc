@@ -318,7 +318,7 @@ def _identify_roster_card(
                 len(same_family) == 1 or same_family[0][0] - same_family[1][0] >= 4
             ):
                 return same_family[0][1]
-    if confident_color:
+    if confident_color or (best[0] >= 0.45 and best[0] - second[0] >= 0.07):
         return best[1]
     # Equipment and star effects can cover the face. Compare the unobstructed
     # lower part of every sprite before giving up on the card.

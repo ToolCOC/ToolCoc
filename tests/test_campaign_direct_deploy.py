@@ -28,6 +28,30 @@ def test_stage_17_29_recognizes_visible_cobbledon_in_rock_roster():
     assert (card.name, card.tier) == ("Cobbledon", 2)
 
 
+def test_stage_29_5_confirms_zapup_as_zapooch_family_with_card_cache(tmp_path):
+    from gametool.campaign_card_cache import CampaignCardCache
+    from gametool.campaign_direct_deploy import _confirmed_roster_card
+    from gametool.campaign_runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(
+        str(root / "tests/fixtures/campaign_29-5_lightning_roster_after_scroll.jpg")
+    )
+    after = cv2.imread(
+        str(root / "tests/fixtures/campaign_29-5_lightning_roster_after_scroll_stable.jpg")
+    )
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    cache = CampaignCardCache(tmp_path, "stage-29-5", root / "assets")
+
+    card = _confirmed_roster_card(
+        before, after, Point(454, 745), runtime.board, "lightning", cache
+    )
+
+    assert card is not None
+    assert (card.family, card.tier) == (runtime.catalog.find_name("Zapooch")[0].family, 1)
+
+
 def test_stage_19_24_rejects_wrong_family_after_drag():
     from gametool.campaign_direct_deploy import _confirmed_new_slot
     from gametool.campaign_runtime import CampaignRuntime

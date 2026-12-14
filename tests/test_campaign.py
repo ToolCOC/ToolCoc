@@ -822,6 +822,28 @@ def test_campaign_roster_card_centers_follow_horizontal_scroll():
     assert [point.x for point in _visible_cards(shifted)[:5]] == [97, 186, 275, 364, 453]
 
 
+def test_campaign_roster_recognizes_zapup_after_scroll_on_stage_29_5():
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(
+        str(root / "tests/fixtures/campaign_29-5_lightning_roster_before_scroll.jpg")
+    )
+    after = cv2.imread(
+        str(root / "tests/fixtures/campaign_29-5_lightning_roster_after_scroll.jpg")
+    )
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    board = runtime.board
+
+    assert Point(454, 745) not in _visible_cards(before)
+    assert Point(454, 745) in _visible_cards(after)
+    card = _identify_roster_card(after, Point(454, 745), board, "lightning")
+    other = _identify_roster_card(after, Point(454, 645), board, "lightning")
+
+    requested = runtime.catalog.find_name("Zapooch")[0]
+    assert card is not None and (card.family, card.tier) == (requested.family, 1)
+    assert other is not None and other.family == "Wobbler"
+
+
 def test_campaign_scrolled_roster_finds_armorjaw_family_under_level_labels():
     root = Path(__file__).resolve().parents[1]
     image = cv2.imread(str(root / "tests/fixtures/campaign_32-55_water_scrolled_armorjaw.jpg"))
