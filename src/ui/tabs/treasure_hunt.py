@@ -43,7 +43,9 @@ def build(tab: ttk.Frame) -> None:
     for index, color in enumerate(("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")):
         scale.create_rectangle(index * 18, 0, (index + 1) * 18, 10, fill=color, outline="")
     scale.pack(side="left", padx=6)
-    ttk.Label(legend, text="Cao    ·    ⛏ Nên đào    ·    ◆ Đã thấy vật phẩm    ·    × Ô trống").pack(
+    ttk.Label(
+        legend, text="Cao    ·    ⛏ Nên đào    ·    ◆ Đã thấy vật phẩm    ·    × Ô trống"
+    ).pack(
         side="left",
     )
 
@@ -57,7 +59,7 @@ def build(tab: ttk.Frame) -> None:
     cells: tuple[str, ...] | None = None
     displayed: Result | None = None
     rendered_size = 0
-    rendered_cells: dict[int, tuple[str, float | None, bool, int, bytes | None]] = {}
+    rendered_cells: dict[int, tuple[str, float | None, bool, bool, int, bytes | None]] = {}
     tile_images: dict[int, tk.PhotoImage] = {}
     inventory_images: list[tk.PhotoImage] = []
     poll_id: str | None = None
@@ -123,7 +125,12 @@ def build(tab: ttk.Frame) -> None:
             palette = ("#f5ede0", "#d4efd4", "#a4d5aa", "#5eac81", "#28664f")
             level = min(4, int(probability / (best or 1) * 4)) if probability is not None else 0
             patch = patches.get(index)
-            key = (state, probability, recommended, level, patch)
+            confirmed = (
+                probability == 1
+                and observation is not None
+                and any(neighbor == index for _, neighbor in observation.joined)
+            )
+            key = (state, probability, recommended, confirmed, level, patch)
             if rendered_cells.get(index) == key:
                 continue
             rendered_cells[index] = key
@@ -255,7 +262,9 @@ def build(tab: ttk.Frame) -> None:
                         outline="",
                         tags=(tag,),
                     )
-            if probability >= 0.995:
+            if confirmed:
+                label = "100%"
+            elif probability >= 0.995:
                 # A modeled placement can be forced even when an observation is wrong.
                 label = "Cao"
             else:
@@ -413,7 +422,14 @@ def build(tab: ttk.Frame) -> None:
             elif not shapes:
                 status.configure(text="Đã tìm hết vật phẩm · Đang chờ màn tiếp theo…")
             else:
-                job = executor.submit(solve, stage.size, shapes, cells, cancel=cancel)
+                job = executor.submit(
+                    solve,
+                    stage.size,
+                    shapes,
+                    cells,
+                    cancel=cancel,
+                    joined=latest.joined,
+                )
                 status.configure(text="Đang tính tỷ lệ mới…")
         if job is not None and job.done():
             try:

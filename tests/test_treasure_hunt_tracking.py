@@ -9,7 +9,12 @@ import numpy as np
 import pytest
 from gametool.core import Frame
 from gametool.features.treasure_hunt.solver import solve
-from gametool.features.treasure_hunt.vision import BoardTracker, read_board, stage_reader
+from gametool.features.treasure_hunt.vision import (
+    BoardTracker,
+    _joined_cells,
+    read_board,
+    stage_reader,
+)
 from gametool.ui.tabs import treasure_hunt
 
 
@@ -58,7 +63,8 @@ def test_transient_observation_does_not_replace_confirmed_board():
 
 
 def recorded_frame(number):
-    path = Path(__file__).parent / "fixtures" / "treasure_hunt" / f"photo_{number}.jpg"
+    name = f"photo_{number}.jpg" if isinstance(number, int) else f"{number}.jpg"
+    path = Path(__file__).parent / "fixtures" / "treasure_hunt" / name
     return cv2.imread(str(path))
 
 
@@ -87,6 +93,47 @@ def test_recorded_stage_inventory_and_probabilities(number, stage, remaining, hi
     ]
     assert any(0 < chance < 1 for chance in unopened)
     assert 1.0 not in unopened
+
+
+def test_partial_item_continues_to_the_right_in_stage_four():
+    image = recorded_frame("stage_4_partial")
+    size = (540, round(image.shape[0] * 540 / image.shape[1]))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert observed.stage == 4
+    assert observed.remaining == ((1, 3, 1), (1, 2, 2))
+    assert observed.joined == ((34, 35),)
+    assert observed.cells[34:36] == ("hit", "unknown")
+    result = solve(6, observed.remaining, observed.cells, joined=observed.joined)
+    assert result.total == 417
+    assert result.probabilities[35] == 1.0
+    assert result.probabilities[28] < 1.0
+
+
+@pytest.mark.parametrize(
+    ("rotations", "neighbor"),
+    [(0, 13), (1, 7), (2, 11), (3, 17)],
+)
+def test_direction_follows_connected_shape_and_ignores_detached_glints(rotations, neighbor):
+    # A separate white shape near another edge must not create a connection.
+    tile = np.zeros((50, 50, 3), dtype=np.uint8)
+    tile[13:37, 18:47, 2] = 220
+    tile[2:24, 3:10, 2] = 220
+    hsv = np.zeros((250, 250, 3), dtype=np.uint8)
+    hsv[100:150, 100:150] = np.rot90(tile, rotations)
+    cells = ["unknown"] * 25
+    cells[12] = "hit"
+    assert _joined_cells(hsv, cells, 5, 25, 25, 50, 50) == ((12, neighbor),)
+
+
+def test_joined_cells_must_belong_to_the_same_piece():
+    cells = ["empty"] * 25
+    for index in (0, 1, 5, 6):
+        cells[index] = "unknown"
+    cells[0] = "hit"
+    assert solve(5, ((1, 2, 2),), cells).total == 2
+    assert solve(5, ((1, 2, 2),), cells, joined=((0, 1),)).total == 1
 
 
 def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
@@ -163,6 +210,12 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
         frames.put(recorded_frame(7))
         wait_until(lambda: stage_picker.get() == "3" and bool(board.find_withtag("recommended")))
         assert "100%" not in texts()
+        frames.put(recorded_frame("stage_4_partial"))
+        wait_until(lambda: stage_picker.get() == "4" and "100%" in texts())
+        assert any(
+            board.type(item) == "text" and board.itemcget(item, "text") == "100%"
+            for item in board.find_withtag("cell-35")
+        )
         toggle.invoke()
         wait_until(lambda: source.stopped)
         assert "%" not in "".join(texts())

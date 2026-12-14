@@ -51,6 +51,7 @@ def solve(
     fixed: Sequence[Piece] = (),
     *,
     cancel: Event | None = None,
+    joined: Sequence[tuple[int, int]] = (),
 ) -> Result:
     if size not in (5, 6, 7) or len(cells) != size * size:
         raise ValueError("Expected a 5×5, 6×6, or 7×7 board")
@@ -82,6 +83,23 @@ def solve(
     def blocked_for(key: str) -> int:
         return empty | sum(mask for name, mask in typed_hits.items() if name != key)
 
+    joins = []
+    for a, b in joined:
+        if not (0 <= a < len(cells) and 0 <= b < len(cells)):
+            raise ValueError("Joined cells are outside the board")
+        ar, ac = divmod(a, size)
+        br, bc = divmod(b, size)
+        if abs(ar - br) + abs(ac - bc) != 1:
+            raise ValueError("Joined cells must be adjacent")
+        pair = (1 << a) | (1 << b)
+        if pair & empty:
+            return conflict
+        hits |= pair
+        joins.append(pair)
+
+    def splits_reveal(mask: int) -> bool:
+        return any(mask & pair not in (0, pair) for pair in joins)
+
     occupied = 0
     for piece in fixed:
         w, h = sorted((piece.width, piece.height))
@@ -94,7 +112,7 @@ def solve(
         ):
             return conflict
         mask = _mask(size, piece)
-        if mask & (occupied | blocked_for(f"{w}x{h}")):
+        if mask & (occupied | blocked_for(f"{w}x{h}")) or splits_reveal(mask):
             return conflict
         occupied |= mask
         remaining[w, h] -= 1
@@ -106,7 +124,11 @@ def solve(
         if not count:
             continue
         blocked = occupied | blocked_for(f"{w}x{h}")
-        placements = [mask for mask in _placements(size, w, h) if not mask & blocked]
+        placements = [
+            mask
+            for mask in _placements(size, w, h)
+            if not mask & blocked and (not joins or not splits_reveal(mask))
+        ]
         if len(placements) < count:
             return conflict
         slots.extend([len(groups)] * count)

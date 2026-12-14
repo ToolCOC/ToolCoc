@@ -34,6 +34,8 @@ def merge_reveals(
         return current
     patches = dict(previous.patches)
     patches.update(current.patches)
+    joined = {a: b for a, b in previous.joined if current.cells[b] != "empty"}
+    joined.update(current.joined)
     return replace(
         current,
         item_set=current.item_set if current.item_set is not None else previous.item_set,
@@ -42,6 +44,7 @@ def merge_reveals(
             "hit" if old == "hit" else new for old, new in zip(previous.cells, current.cells)
         ),
         patches=tuple(patches.items()),
+        joined=tuple(sorted(joined.items())),
     )
 
 

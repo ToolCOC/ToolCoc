@@ -41,6 +41,7 @@ class BoardObservation:
     remaining: tuple[Shape, ...] | None = None
     patches: tuple[tuple[int, bytes], ...] = field(default=(), compare=False, repr=False)
     icons: tuple[bytes, ...] = field(default=(), compare=False, repr=False)
+    joined: tuple[tuple[int, int], ...] = ()
 
 
 def stage_reader(assets: Path) -> GlyphNumberReader | None:
@@ -147,6 +148,61 @@ def _ppm(rgb: np.ndarray) -> bytes:
     return f"P6\n{width} {height}\n255\n".encode("ascii") + rgb.tobytes()
 
 
+def _joined_cells(
+    hsv: np.ndarray,
+    cells: list[str],
+    size: int,
+    left: float,
+    top: float,
+    step_x: float,
+    step_y: float,
+) -> tuple[tuple[int, int], ...]:
+    joins = []
+    for index, state in enumerate(cells):
+        if state != "hit":
+            continue
+        row, col = divmod(index, size)
+        x, y = left + col * step_x, top + row * step_y
+        x0, y0 = round(x - step_x * 0.43), round(y - step_y * 0.43)
+        opened = hsv[y0 : round(y + step_y * 0.43), x0 : round(x + step_x * 0.43)]
+        bright = (opened[:, :, 2] > 150).astype(np.uint8)
+        connected = cv2.morphologyEx(bright, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(connected)
+        if count < 2:
+            continue
+        component = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+        center_x, center_y = round(x) - x0, round(y) - y0
+        center = labels[
+            center_y - round(step_y * 0.16) : center_y + round(step_y * 0.16),
+            center_x - round(step_x * 0.16) : center_x + round(step_x * 0.16),
+        ]
+        if np.mean(center == component) < 0.25:
+            continue
+        candidates = []
+        for dr, dc in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+            if not (0 <= row + dr < size and 0 <= col + dc < size):
+                continue
+            neighbor = (row + dr) * size + col + dc
+            if cells[neighbor] != "unknown":
+                continue
+            # Look inside the opened tile. Sampling across the seam would
+            # confuse the blue cover of the unopened neighbor with the item.
+            fractions = []
+            for offset in (0.34, 0.39):
+                cx, cy = x + dc * offset * step_x, y + dr * offset * step_y
+                dx, dy = step_x * (0.035 if dc else 0.26), step_y * (0.035 if dr else 0.26)
+                strip = labels[
+                    round(cy - dy) - y0 : round(cy + dy) - y0,
+                    round(cx - dx) - x0 : round(cx + dx) - x0,
+                ]
+                fractions.append(float(np.mean(strip == component)))
+            if min(fractions) >= 0.65:
+                candidates.append(neighbor)
+        if len(candidates) == 1:
+            joins.append((index, candidates[0]))
+    return tuple(joins)
+
+
 @dataclass
 class BoardTracker(StableBoard[tuple[str, ...]]):
     def __init__(self, size: int):
@@ -249,5 +305,14 @@ def read_board(
                 if stage is not None and panel_top >= 0
                 else (None, None, ())
             )
-            return BoardObservation(tuple(cells), stage, item_set, remaining, tuple(patches), icons)
+            joined = _joined_cells(hsv, cells, size, left_x, top_y, step_x, step_y)
+            return BoardObservation(
+                tuple(cells),
+                stage,
+                item_set,
+                remaining,
+                tuple(patches),
+                icons,
+                joined,
+            )
     return None
