@@ -132,13 +132,25 @@ def _inventory(
         patch = cv2.cvtColor(panel[y : y + h, x : x + w], cv2.COLOR_HSV2RGB)
         icon_width = int(np.clip(round(24 * w / h), 1, 72))
         icons.append(_ppm(cv2.resize(patch, (icon_width, 24), interpolation=cv2.INTER_AREA)))
+    candidates = []
     for index, items in enumerate(sets):
-        if Counter({(w, h): count for w, h, count in items}) == shapes:
+        expected = Counter({(w, h): count for w, h, count in items})
+        if expected == shapes:
             return (
                 index,
                 tuple((w, h, remaining[w, h]) for w, h, _ in items if remaining[w, h]),
                 tuple(icons),
             )
+        if expected.total() == shapes.total() and remaining <= expected:
+            candidates.append(index)
+    # Collected items can change appearance. Their dimensions are useful for
+    # naming the original set, but only the dark slots constrain the board.
+    if candidates:
+        return (
+            candidates[0] if len(candidates) == 1 else None,
+            tuple((w, h, remaining[w, h]) for w, h, _ in sets[candidates[0]] if remaining[w, h]),
+            tuple(icons),
+        )
     if len(sets) == 1 and sum(shapes.values()) == sum(count for _, _, count in sets[0]):
         if shapes == remaining:
             return 0, sets[0], tuple(icons)
@@ -226,7 +238,8 @@ def read_board(
     hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
     soil = cv2.inRange(hsv, (150, 35, 55), (179, 145, 150))
     cover = cv2.inRange(hsv, (80, 45, 110), (135, 255, 255))
-    _, _, components, _ = cv2.connectedComponentsWithStats(soil)
+    tray = cv2.morphologyEx(soil, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    _, _, components, _ = cv2.connectedComponentsWithStats(tray)
     for left, top, width, height, area in sorted(components[1:], key=lambda row: -row[4]):
         if width < image.shape[1] * 0.35 or not 0.92 <= width / height <= 1.08:
             continue

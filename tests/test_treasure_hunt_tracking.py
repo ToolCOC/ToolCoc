@@ -123,6 +123,31 @@ def test_stage_four_reads_inventory_after_the_tv_was_collected():
     assert solve(6, observed.remaining, observed.cells).total == 398
 
 
+@pytest.mark.parametrize("width", (460, 500, 540))
+def test_stage_four_last_console_is_read_from_a_resized_game_viewport(width):
+    image = recorded_frame("stage_4_last_console")[40:1027, 2:557]
+    size = (width, round(image.shape[0] * width / image.shape[1]))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert (observed.stage, observed.item_set, observed.remaining) == (4, 0, ((1, 2, 1),))
+    assert solve(6, observed.remaining, observed.cells).total == 18
+
+
+def test_unrecognized_collected_icon_does_not_block_the_last_console():
+    image = recorded_frame("stage_4_last_console")
+    # Change the dimensions of the already collected TV without touching any
+    # of the other slots. This should not change what remains under the board.
+    image[230:289, 243:316] = image[216, 243]
+    image[240:279, 258:301] = (25, 90, 230)
+    frame = cv2.resize(image, (540, 929), interpolation=cv2.INTER_AREA)
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert observed.remaining == ((1, 2, 1),)
+    assert len(observed.icons) == 4
+    assert solve(6, observed.remaining, observed.cells).total == 18
+
+
 @pytest.mark.parametrize(
     ("rotations", "neighbor"),
     [(0, 13), (1, 7), (2, 11), (3, 17)],

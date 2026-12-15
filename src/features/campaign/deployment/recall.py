@@ -63,6 +63,13 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
     hsv = cv2.cvtColor(image[215:530, 115:420], cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, (35, 80, 140), (90, 255, 255))
     _, _, components, centers = cv2.connectedComponentsWithStats(mask)
+    # Red badges wrap around the HSV hue range. Use their positions as grid
+    # evidence, while keeping the size-only fallback restricted to green.
+    red = cv2.bitwise_or(
+        cv2.inRange(hsv, (0, 80, 140), (12, 255, 255)),
+        cv2.inRange(hsv, (165, 80, 140), (179, 255, 255)),
+    )
+    _, _, red_components, red_centers = cv2.connectedComponentsWithStats(red)
     small = sum(
         55 <= area <= 80 and 11 <= width <= 13 and 11 <= height <= 13
         for _, _, width, height, area in components[1:]
@@ -71,29 +78,35 @@ def campaign_board_grid(image: np.ndarray) -> CampaignBoardGrid:
         80 <= area <= 130 and 14 <= width <= 18 and 13 <= height <= 18
         for _, _, width, height, area in components[1:]
     )
-    badge_centers = [
-        (center[0] + 115, center[1] + 215)
-        for (_, _, width, height, area), center in zip(components[1:], centers[1:])
+    badges = [
+        (x + 115, y + 215, width, height, area)
+        for (_, _, width, height, area), (x, y) in zip(components[1:], centers[1:])
         if 55 <= area <= 130 and 11 <= width <= 18 and 11 <= height <= 18
     ]
+    for (_, _, width, height, area), (x, y) in zip(red_components[1:], red_centers[1:]):
+        if not (55 <= area <= 130 and 11 <= width <= 18 and 11 <= height <= 18):
+            continue
+        cx, cy = round(x) + 115, round(y) + 215
+        center = image[cy - 4 : cy + 5, cx - 4 : cx + 5]
+        # The white element symbol distinguishes a badge from red sprite pixels.
+        if np.count_nonzero(np.min(center, axis=2) > 190) >= 15:
+            badges.append((x + 115, y + 215, width, height, area))
     intermediate_badges = sum(
         any(
             abs(x - (145 + 54 * column)) <= 3 and abs(y - (256 + 55 * row)) <= 3
             for row in range(5) for column in range(5)
         )
-        for x, y in badge_centers
+        for x, y, _, _, _ in badges
     )
     if intermediate_badges >= 1:
         return CampaignBoardGrid(False, True)
     compact_badges = sum(
         any(
-            abs(x + 115 - (165 + 45 * column)) <= 3
-            and abs(y + 215 - (300 + 46 * row)) <= 3
+            abs(x - (165 + 45 * column)) <= 3
+            and abs(y - (300 + 46 * row)) <= 3
             for row in range(5) for column in range(5)
         )
-        for (_, _, width, height, area), (x, y) in zip(
-            components[1:], centers[1:]
-        )
+        for x, y, width, height, area in badges
         if 55 <= area <= 80 and 11 <= width <= 13 and 11 <= height <= 13
     )
     if compact_badges >= 1:

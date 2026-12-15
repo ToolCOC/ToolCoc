@@ -12,6 +12,59 @@ from gametool.features.campaign.formations import (
 )
 
 
+def test_direct_deploy_collapses_expanded_roster_before_using_board_controls():
+    from gametool.features.campaign.deployment.direct import _wait_for_deployment_layout
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    expanded = Frame(
+        cv2.imread(str(root / "tests/fixtures/campaign_32-31_expanded_roster.jpg")), 0.0, 1
+    )
+    collapsed = Frame(
+        cv2.imread(str(root / "tests/fixtures/campaign_32-31_droppit_after.jpg")), 1.0, 2
+    )
+    runtime = CampaignRuntime(root / "assets")
+    taps = []
+
+    class Source:
+        def latest(self):
+            return collapsed if taps else expanded
+
+    class Controller:
+        def tap(self, point):
+            taps.append(point)
+
+    assert runtime.count.read(expanded.image) is None
+    assert _wait_for_deployment_layout(
+        expanded, Source(), Controller(), runtime.count, lambda: False
+    ) is collapsed
+    assert taps == [Point(495, 773)]
+
+
+def test_direct_deploy_confirms_droppit_on_intermediate_board_with_red_badges():
+    from gametool.features.campaign.deployment.direct import (
+        _confirmed_drag_position,
+        _drag_destination,
+    )
+    from gametool.features.campaign.deployment.recall import CampaignBoardGrid, campaign_board_grid
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_32-55_droppit_before.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_32-55_droppit_after.jpg"))
+    runtime = CampaignRuntime(root / "assets")
+
+    assert runtime.count.read(before) == 1
+    assert runtime.count.read(after) == 2
+    grid = campaign_board_grid(before)
+    assert grid == campaign_board_grid(after) == CampaignBoardGrid(False, True)
+    assert _drag_destination(grid, 4, 3, 1, 0) == Point(268, 435)
+    assert _confirmed_drag_position(before, after, (4, 3), {(4, 4)}, Point(54, 745), 2, runtime.count)
+    assert not _confirmed_drag_position(
+        before, after, (5, 3), {(4, 4)}, Point(54, 745), 2, runtime.count
+    )
+
+
 def test_stage_17_29_recognizes_visible_cobbledon_in_rock_roster():
     from gametool.features.campaign.deployment.deploy import _identify_roster_card
     from gametool.features.campaign.runtime import CampaignRuntime

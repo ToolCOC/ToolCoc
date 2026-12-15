@@ -509,6 +509,35 @@ def _drag_destination(
     return intermediate_center
 
 
+def _wait_for_deployment_layout(
+    frame: Frame,
+    source: FrameSource,
+    controller: InputController,
+    count_reader: CampaignDeploymentCountReader,
+    should_stop: Callable[[], bool],
+) -> Frame:
+    """Wait for the collapsed roster layout used by the deployment controls."""
+    current = source.latest() or frame
+    deadline = time.monotonic() + 3
+    collapse_requested = False
+    while True:
+        if should_stop():
+            raise InterruptedError("Campaign deployment stopped")
+        if count_reader.read(current.image) is not None:
+            return current
+        if time.monotonic() >= deadline:
+            raise DirectDeploymentError("Campaign deployment count is unreadable", current, {})
+        if (
+            not collapse_requested
+            and current.image.shape[:2] == (960, 540)
+            and count_reader.read(current.image[492:521, 190:245]) is not None
+        ):
+            controller.tap(Point(495, 773))
+            collapse_requested = True
+        time.sleep(0.05)
+        current = source.latest() or current
+
+
 def deploy_formation_direct(
     frame: Frame,
     lookup: FormationLookup,
@@ -534,8 +563,7 @@ def deploy_formation_direct(
         raise TypeError("Direct drag input is unavailable")
     if should_stop():
         raise InterruptedError("Campaign deployment stopped")
-    if count_reader.read(frame.image) is None:
-        raise RuntimeError("Campaign deployment count is unreadable")
+    frame = _wait_for_deployment_layout(frame, source, controller, count_reader, should_stop)
 
     on_progress("Đang thu hồi toàn bộ Tatari")
     for attempt in range(2):

@@ -402,10 +402,12 @@ def _new_slot(
     strong: list[tuple[int, int]] = []
     faint: list[tuple[int, int]] = []
     noisy: list[tuple[int, int]] = []
+    before_grid = campaign_board_grid(before)
+    after_grid = campaign_board_grid(after)
     for row in range(1, 6):
         for column in range(1, 6):
-            before_center = campaign_board_grid(before).center(row, column)
-            after_center = campaign_board_grid(after).center(row, column)
+            before_center = before_grid.center(row, column)
+            after_center = after_grid.center(row, column)
             before_pixels = board._badge_pixels(before, before_center)
             after_pixels = board._badge_pixels(after, after_center)
             if before_pixels < 50 <= after_pixels:
