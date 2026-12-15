@@ -116,7 +116,11 @@ def _inventory(
         ):
             continue
         short, long = sorted((w, h))
-        if short / tray_width >= 0.085 and long / short < 1.52:
+        # A recovered TV has a broad silhouette, even though its bounding
+        # rectangle is nearly as square as the magazine's.
+        if short / tray_width >= 0.125 and long / tray_width >= 0.155 and long / short < 1.52:
+            shape = (2, 3)
+        elif short / tray_width >= 0.085 and long / short < 1.52:
             shape = (2, 2)
         elif long / tray_width < 0.111:
             shape = (1, 2)

@@ -1387,10 +1387,14 @@ def test_shared_button_opens_selected_modules_log_directory(tmp_path: Path, monk
     root.withdraw()
     try:
         window = GameToolWindow(root)
-        for index, directory in enumerate(
-            ("output", "fishing/output", "campaign/output")
+        tabs = window.notebook.tabs()
+        window.notebook.insert(0, tabs[-1])
+        for tab, directory in zip(
+            tabs,
+            ("output", "fishing/output", "campaign/output", "rally/output", "treasure_hunt/output"),
+            strict=True,
         ):
-            window.notebook.select(window.notebook.tabs()[index])
+            window.notebook.select(tab)
             window.open_logs_button.invoke()
             assert (tmp_path / directory).is_dir()
             assert opened[-1][-1] == str(tmp_path / directory)

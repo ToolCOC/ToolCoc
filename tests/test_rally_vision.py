@@ -26,6 +26,14 @@ def test_map_requires_alliance_label_and_targets_the_chat_button():
     assert vision.nav_point(frame, "open_chat") is None
 
 
+def test_sand_maze_map_is_recognized_and_can_open_chat():
+    vision = RallyVision(ROOT / "assets")
+    frame = captured("sand_maze_map")
+    assert vision.screen(frame) == "map"
+    button = vision.nav_point(frame, "open_chat")
+    assert button is not None and 475 <= button.x <= 525 and 731 <= button.y <= 768
+
+
 def test_green_full_button_is_read_from_the_correct_chat_card():
     vision = RallyVision(ROOT / "assets")
     frame = captured("chat_full")

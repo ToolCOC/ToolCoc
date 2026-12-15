@@ -201,6 +201,13 @@ class GameToolWindow:
         campaign_tab = ttk.Frame(self.notebook, padding=8)
         rally_tab = ttk.Frame(self.notebook, padding=8)
         treasure_tab = ttk.Frame(self.notebook, padding=8)
+        self._log_directories = {
+            str(adventure_tab): "output",
+            str(fishing_tab): "fishing/output",
+            str(campaign_tab): "campaign/output",
+            str(rally_tab): "rally/output",
+            str(treasure_tab): "treasure_hunt/output",
+        }
         self.notebook.add(adventure_tab, text="Phiêu Lưu Cổ Vật")
         self.notebook.add(fishing_tab, text="Câu Cá")
         self.notebook.add(campaign_tab, text="Chiến dịch")
@@ -384,16 +391,11 @@ class GameToolWindow:
 
     def open_log_directory(self) -> None:
         try:
-            selected = self.notebook.index(self.notebook.select())  # type: ignore[no-untyped-call]
-            output = (
-                data_root()
-                / (
-                    "output",
-                    "fishing/output",
-                    "campaign/output",
-                    "rally/output",
-                )[selected]
-            )
+            selected = self.notebook.select()  # type: ignore[no-untyped-call]
+            directory = self._log_directories.get(selected)
+            if directory is None:
+                return
+            output = data_root() / directory
             output.mkdir(parents=True, exist_ok=True)
             command = (
                 "explorer"
@@ -403,7 +405,7 @@ class GameToolWindow:
                 else "xdg-open"
             )
             subprocess.Popen([command, str(output)])
-        except (OSError, IndexError, tk.TclError) as error:
+        except (OSError, tk.TclError) as error:
             messagebox.showerror("Không mở được thư mục log", str(error), parent=self.root)
 
     def apply(self) -> bool:

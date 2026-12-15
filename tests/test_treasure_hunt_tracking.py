@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 from gametool.core import Frame
+from gametool.desktop.windows import WindowGeometryError
 from gametool.features.treasure_hunt.solver import solve
 from gametool.features.treasure_hunt.vision import (
     BoardTracker,
@@ -111,6 +112,17 @@ def test_partial_item_continues_to_the_right_in_stage_four():
     assert result.probabilities[28] < 1.0
 
 
+def test_stage_four_reads_inventory_after_the_tv_was_collected():
+    image = recorded_frame("stage_4_recovered_tv")
+    frame = cv2.resize(image, (540, 929), interpolation=cv2.INTER_AREA)
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert (observed.stage, observed.item_set) == (4, 0)
+    assert observed.remaining == ((1, 3, 1), (1, 2, 1))
+    assert observed.cells.count("empty") == 11
+    assert solve(6, observed.remaining, observed.cells).total == 398
+
+
 @pytest.mark.parametrize(
     ("rotations", "neighbor"),
     [(0, 13), (1, 7), (2, 11), (3, 17)],
@@ -146,13 +158,18 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
 
     class Source:
         stopped = False
+        starts = 0
 
         def start(self):
-            pass
+            self.starts += 1
+            self.stopped = False
 
         def latest(self):
             try:
-                return Frame(frames.get(timeout=0.03), monotonic(), 1)
+                image = frames.get(timeout=0.03)
+                if image is None:
+                    raise WindowGeometryError("viewport changed")
+                return Frame(image, monotonic(), 1)
             except Empty:
                 return None
 
@@ -216,6 +233,18 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
             board.type(item) == "text" and board.itemcget(item, "text") == "100%"
             for item in board.find_withtag("cell-35")
         )
+        frames.put(None)
+        wait_until(lambda: source.starts == 2)
+        frames.put(recorded_frame("stage_4_recovered_tv"))
+        wait_until(
+            lambda: (
+                stage_picker.get() == "4"
+                and texts().count("×") == 11
+                and "%" in "".join(texts())
+                and "100%" not in texts()
+            )
+        )
+        assert toggle.cget("text") == "Dừng"
         toggle.invoke()
         wait_until(lambda: source.stopped)
         assert "%" not in "".join(texts())

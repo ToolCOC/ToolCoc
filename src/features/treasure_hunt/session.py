@@ -7,7 +7,7 @@ import cv2
 from gametool.core import FrameSource
 from gametool.desktop.session import find_ldplayer_windows, resource_root
 from gametool.desktop.window_binding import PinnedViewport
-from gametool.desktop.windows import WgcSource, locate_viewport
+from gametool.desktop.windows import WgcSource, WindowGeometryError, locate_viewport
 from gametool.features.treasure_hunt.vision import (
     BoardObservation,
     StableBoard,
@@ -66,18 +66,45 @@ def track(
     size: int,
     stop: Event,
     publish: Callable[[BoardObservation | None], None],
+    *,
+    reopen: Callable[[], FrameSource] | None = None,
 ) -> None:
     tracker = StableBoard[BoardObservation]()
     digits = stage_reader(resource_root() / "assets")
     seen: BoardObservation | None = None
+    recovery_deadline: float | None = None
     try:
         source.start()
         while not stop.is_set():
-            frame = source.latest()
+            try:
+                frame = source.latest()
+            except WindowGeometryError:
+                if reopen is None:
+                    raise
+                now = monotonic()
+                if recovery_deadline is None:
+                    recovery_deadline = now + 8
+                elif now >= recovery_deadline:
+                    raise
+                source.stop()
+                tracker = StableBoard[BoardObservation]()
+                publish(None)
+                while not stop.wait(0.25):
+                    try:
+                        source = reopen()
+                        source.start()
+                    except (ValueError, WindowGeometryError, OSError):
+                        source.stop()
+                        if monotonic() >= recovery_deadline:
+                            raise
+                    else:
+                        break
+                continue
             now = monotonic()
             if frame is None:
                 changed = tracker.tick(now)
             else:
+                recovery_deadline = None
                 image = frame.image
                 if image.shape[1] > 540:
                     image = cv2.resize(

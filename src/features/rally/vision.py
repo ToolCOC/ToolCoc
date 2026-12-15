@@ -113,7 +113,7 @@ class RallyVision:
         rally = asset_dir / "rally"
         scales = (0.55, 0.60, 0.65)
         self.alliance = TemplateMatcher.from_file(
-            rally / "map_alliance_label.png", (0.90, 0.96, 1.0), 0.80, roi=Rect(415, 790, 125, 116)
+            rally / "map_alliance_label.png", (0.90, 0.96, 0.97, 1.0), 0.80, roi=Rect(415, 790, 125, 116)
         )
         self.open_chat = TemplateMatcher.from_file(
             common / "btn_open_chat.png", scales, 0.78, roi=Rect(445, 690, 95, 120)

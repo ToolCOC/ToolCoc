@@ -474,7 +474,7 @@ def build(tab: ttk.Frame) -> None:
 
         def capture_board() -> None:
             try:
-                track(open_source(), stage.size, stop, events.put)
+                track(open_source(), stage.size, stop, events.put, reopen=open_source)
             except Exception as error:  # noqa: BLE001 - report capture failures in the tab
                 events.put(f"Lỗi theo dõi: {error}")
 

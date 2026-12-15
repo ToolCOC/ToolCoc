@@ -136,7 +136,7 @@ def _same_window_client(expected: Viewport, current: Viewport) -> bool:
 def _verify_viewport(expected: Viewport, locator: Callable[[], Viewport]) -> None:
     current = locator()
     if not _same_viewport(expected, current):
-        raise RuntimeError(
+        raise WindowGeometryError(
             "Emulator viewport changed during capture: "
             f"expected hwnd={expected.hwnd} region={expected.region}, "
             f"got hwnd={current.hwnd} region={current.region}"
@@ -446,6 +446,8 @@ class WgcSource:
                 self.condition.wait(remaining)
             if self.error is not None:
                 if self.fallback is None:
+                    if isinstance(self.error, WindowGeometryError):
+                        raise self.error
                     raise RuntimeError(str(self.error)) from self.error
                 self.window_valid = False
             if self.closed and self.fallback is None:
