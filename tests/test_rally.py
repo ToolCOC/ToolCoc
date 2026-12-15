@@ -228,7 +228,7 @@ def test_visible_join_retries_after_one_second_without_counting_until_game_confi
 
 
 @pytest.mark.parametrize("final_outcome", ["joined", "still_available", "unknown"])
-def test_join_never_bumps_count_or_exceeds_five_clicks_without_confirmation(final_outcome):
+def test_join_never_bumps_count_or_exceeds_five_retries_without_confirmation(final_outcome):
     h = Harness()
     button = target(300, 30, (1, 4))
     h.targets = (button,)
@@ -237,18 +237,20 @@ def test_join_never_bumps_count_or_exceeds_five_clicks_without_confirmation(fina
     h.frame(0.3, "list")
     h.frame(0.4)
     h.outcome = "still_available"
-    for moment in (2, 3, 4, 5):
+    for moment in (2, 3, 4, 5, 6):
         h.frame(moment)
     assert h.runner.progress.joined == 0
     assert h.runner.pending_join is not None
-    assert [at for at, point in h.taps[1:] if point == button.point] == [0.4, 2, 3, 4, 5]
+    assert [at for at, point in h.taps[1:] if point == button.point] == [0.4, 2, 3, 4, 5, 6]
 
     h.outcome = final_outcome
-    h.frame(6)
+    h.frame(7)
     assert h.runner.progress.joined == 0
-    h.frame(8)
+    assert h.runner.pending_join is not None
+    assert len(h.taps) == 7
+    h.frame(9)
     assert h.runner.pending_join is None
-    assert [p for _, p in h.taps].count(button.point) == 6  # Includes opening the chat card.
+    assert [p for _, p in h.taps].count(button.point) == 7  # Includes opening the chat card.
     assert h.runner.progress.joined == (1 if final_outcome == "joined" else 0)
     assert sum(event.kind == "join_failed" for event in h.events) == (final_outcome != "joined")
 

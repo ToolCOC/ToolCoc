@@ -20,6 +20,7 @@ class Piece:
 class Result:
     total: int
     counts: tuple[int, ...]
+    revealed: int = 0
 
     @property
     def probabilities(self) -> tuple[float, ...]:
@@ -100,6 +101,20 @@ def solve(
     def splits_reveal(mask: int) -> bool:
         return any(mask & pair not in (0, pair) for pair in joins)
 
+    reveal_bounds: dict[int, int] = {}
+
+    def record_reveal(mask: int) -> None:
+        for pair in joins:
+            if mask & pair == pair:
+                reveal_bounds[pair] = reveal_bounds.get(pair, mask) & mask
+
+    def result(total: int, counts: tuple[int, ...]) -> Result:
+        revealed = 0
+        if total:
+            for mask in reveal_bounds.values():
+                revealed |= mask
+        return Result(total, counts, revealed)
+
     occupied = 0
     for piece in fixed:
         w, h = sorted((piece.width, piece.height))
@@ -115,6 +130,8 @@ def solve(
         if mask & (occupied | blocked_for(f"{w}x{h}")) or splits_reveal(mask):
             return conflict
         occupied |= mask
+        if joins:
+            record_reveal(mask)
         remaining[w, h] -= 1
 
     groups: list[list[int]] = []
@@ -136,7 +153,7 @@ def solve(
         groups.append(placements)
     if not slots:
         total = int(hits & occupied == hits)
-        return Result(total, tuple(total * ((occupied >> i) & 1) for i in range(len(cells))))
+        return result(total, tuple(total * ((occupied >> i) & 1) for i in range(len(cells))))
 
     suffix_area = [sum(areas[i:]) for i in range(len(areas))]
     tallies = [[0] * len(group) for group in groups]
@@ -195,8 +212,10 @@ def solve(
     counts = [total * ((occupied >> i) & 1) for i in range(len(cells))]
     for group, tally in zip(groups, tallies):
         for mask, count in zip(group, tally):
+            if joins and count:
+                record_reveal(mask)
             while mask:
                 bit = mask & -mask
                 counts[bit.bit_length() - 1] += count
                 mask ^= bit
-    return Result(total, tuple(counts))
+    return result(total, tuple(counts))

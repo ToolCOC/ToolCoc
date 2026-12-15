@@ -47,7 +47,7 @@ def test_green_full_button_is_read_from_the_correct_chat_card():
     assert vision.confirm_point(frame) is None
 
 
-def test_already_joined_label_is_detected_after_reference_frame_is_normalized():
+def test_disappearance_is_confirmed_only_for_the_same_chat_card():
     vision = RallyVision(ROOT / "assets")
     frame = captured("chat_full")
     joined_bounds = Rect(279, 553, 94, 26)
@@ -55,6 +55,23 @@ def test_already_joined_label_is_detected_after_reference_frame_is_normalized():
     assert vision.result(frame, "chat", RallyTarget(joined_bounds, visible_anchor)) == "joined"
     another_card = vision.joins(frame, "chat")[0]
     assert vision.result(frame, "chat", RallyTarget(joined_bounds, another_card.anchor)) == "unknown"
+
+
+def test_detail_confirms_green_join_disappearance_regardless_of_replacement_label():
+    vision = RallyVision(ROOT / "assets")
+    frame = captured("detail_pending_approval")
+    assert vision.screen(frame) == "detail"
+    prior = RallyTarget(Rect(242, 875, 90, 34), b"prior detail")
+    assert vision.result(frame, "detail", prior) == "joined"
+
+    button = cv2.imread(str(ROOT / "assets/common/btn_join.png"))
+    button = cv2.resize(button, None, fx=0.6, fy=0.6)
+    height, width = button.shape[:2]
+    frame.image[870 : 870 + height, 100 : 100 + width] = button
+    assert vision.result(frame, "detail", prior) == "still_available"
+
+    frame.image[857:937, 84:534] = 0
+    assert vision.result(frame, "detail", prior) == "joined"
 
 
 @pytest.mark.parametrize(

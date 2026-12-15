@@ -188,6 +188,34 @@ def test_joined_cells_must_belong_to_the_same_piece():
     assert solve(5, ((1, 2, 2),), cells, joined=((0, 1),)).total == 1
 
 
+@pytest.mark.parametrize("width", (460, 500, 540))
+def test_stage_four_keeps_tracking_when_a_tv_fills_multiple_opened_tiles(width):
+    image = recorded_frame("stage_4_exposed_tv")[40:1027, 2:557]
+    frame = cv2.resize(
+        image,
+        (width, round(image.shape[0] * width / image.shape[1])),
+        interpolation=cv2.INTER_AREA,
+    )
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert observed.stage == 4
+    assert observed.remaining == ((1, 3, 1), (1, 2, 2), (2, 3, 1))
+    assert {index for index, _ in observed.patches} == {14, 15, 21}
+    assert {(14, 15), (15, 21)} <= set(observed.joined)
+    result = solve(6, observed.remaining, observed.cells, joined=observed.joined)
+    assert result.total == 16026
+    assert {i for i in range(36) if result.revealed & (1 << i)} == {14, 15, 16, 20, 21, 22}
+
+
+def test_adjacent_opened_items_with_a_gap_are_not_joined():
+    hsv = np.zeros((250, 250, 3), dtype=np.uint8)
+    hsv[112:138, 110:145, 2] = 220
+    hsv[112:138, 155:190, 2] = 220
+    cells = ["unknown"] * 25
+    cells[12] = cells[13] = "hit"
+    assert _joined_cells(hsv, cells, 5, 25, 25, 50, 50) == ()
+
+
 def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
     try:
         root = tk.Tk()
@@ -285,6 +313,12 @@ def test_start_tracks_frames_and_refreshes_grid(monkeypatch):
             )
         )
         assert toggle.cget("text") == "Dừng"
+        frames.put(recorded_frame("stage_4_exposed_tv"))
+        wait_until(lambda: texts().count("100%") == 3)
+        for index in (14, 15, 21):
+            assert any(
+                board.type(item) == "image" for item in board.find_withtag(f"cell-{index}")
+            )
         toggle.invoke()
         wait_until(lambda: source.stopped)
         assert "%" not in "".join(texts())

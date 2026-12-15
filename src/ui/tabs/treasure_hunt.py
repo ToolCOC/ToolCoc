@@ -126,9 +126,7 @@ def build(tab: ttk.Frame) -> None:
             level = min(4, int(probability / (best or 1) * 4)) if probability is not None else 0
             patch = patches.get(index)
             confirmed = (
-                probability == 1
-                and observation is not None
-                and any(neighbor == index for _, neighbor in observation.joined)
+                probability == 1 and result is not None and bool(result.revealed & (1 << index))
             )
             key = (state, probability, recommended, confirmed, level, patch)
             if rendered_cells.get(index) == key:

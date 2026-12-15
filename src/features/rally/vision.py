@@ -138,9 +138,6 @@ class RallyVision:
             common / "btn_confirm.png", (0.48, 0.55, 0.60, 0.66, 0.73), 0.80
         )
         self.slots = RallySlotReader(rally)
-        self.joined = TemplateMatcher.from_file(
-            rally / "already_joined_label.png", (0.78, 0.87, 0.95, 0.97, 1.0, 1.10, 1.24), 0.84
-        )
 
     def chat_ready(self, frame: Frame) -> bool:
         return self.send.match(frame.image) is not None
@@ -239,20 +236,25 @@ class RallyVision:
         return tuple(targets)
 
     def result(self, frame: Frame, screen: RallyScreen, target: RallyTarget) -> RallyOutcome:
-        area = Rect(target.bounds.x - 40, target.bounds.y - 18, target.bounds.w + 80, 66)
-        if not same_rally_anchor(target.anchor, self._anchor(frame.image, target.bounds, screen)):
-            return "unknown"
-        candidate = self.matching_join(frame, screen, target)
+        if screen == "detail":
+            candidates = self.joins(frame, screen)
+            if len(candidates) > 1:
+                return "unknown"
+            candidate = candidates[0] if candidates else None
+        else:
+            if not same_rally_anchor(target.anchor, self._anchor(frame.image, target.bounds, screen)):
+                return "unknown"
+            candidate = self.matching_join(frame, screen, target)
         if candidate is not None:
             return "unavailable" if candidate.full else "still_available"
-        label = area.crop(frame.image)
-        if label.size and self.joined.match(label):
-            return "joined"
-        return "unknown"
+        return "joined"
 
     def matching_join(self, frame: Frame, screen: RallyScreen, target: RallyTarget) -> RallyTarget | None:
+        candidates = self.joins(frame, screen)
+        if screen == "detail":
+            return candidates[0] if len(candidates) == 1 else None
         return next((
-            candidate for candidate in self.joins(frame, screen)
+            candidate for candidate in candidates
             if abs(candidate.point.x - target.point.x) < 12
             and abs(candidate.point.y - target.point.y) < 12
             and same_rally_anchor(candidate.anchor, target.anchor)

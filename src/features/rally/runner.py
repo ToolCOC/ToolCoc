@@ -300,16 +300,16 @@ class RallyRunner:
         if outcome == "still_available":
             if frame.timestamp - join.sent_at < JOIN_RETRY_S:
                 return True
-            if join.attempts < 5:
+            if join.attempts <= 5:
                 candidate = self.vision.matching_join(frame, join.screen, join.target)
                 if candidate is not None and not candidate.full and self._tap(candidate.point):
                     join.attempts += 1
                     join.target = candidate
                     join.sent_at = self.sent_at
-                    self._emit("state", f"Đang thử bấm Tham gia lần {join.attempts}/5")
+                    self._emit("state", f"Đang thử lại nút Tham gia lần {join.attempts - 1}/5")
                     return True
-                if elapsed < JOIN_TIMEOUT_S:
-                    return True
+            if elapsed < JOIN_TIMEOUT_S:
+                return True
         elif outcome == "unknown" and elapsed < JOIN_TIMEOUT_S:
             return True
         self.pending_join = None
@@ -321,9 +321,9 @@ class RallyRunner:
             candidate = self.vision.matching_join(frame, join.screen, join.target)
             self._remember_failed_join(join, candidate.slots if candidate and candidate.full else None)
             self._emit("skipped", "Rally không còn chỗ")
-        elif join.attempts == 5:
+        elif join.attempts > 5:
             self._remember_failed_join(join)
-            self._emit("join_failed", "Lỗi: Không xác nhận được lượt Tham gia sau 5 lần bấm")
+            self._emit("join_failed", "Lỗi: Không xác nhận được lượt Tham gia sau 5 lần thử lại")
         else:
             self._remember_failed_join(join)
             self._emit("unconfirmed", "Chưa xác nhận được lượt tham gia")

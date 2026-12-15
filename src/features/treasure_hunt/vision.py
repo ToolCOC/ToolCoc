@@ -186,6 +186,21 @@ def _joined_cells(
             continue
         row, col = divmod(index, size)
         x, y = left + col * step_x, top + row * step_y
+        for dr, dc in ((0, 1), (1, 0)):
+            if row + dr >= size or col + dc >= size:
+                continue
+            neighbor = (row + dr) * size + col + dc
+            if cells[neighbor] != "hit":
+                continue
+            # A continuous strip of artwork across two opened edges
+            # identifies one item even before its outer bounds are visible.
+            cx, cy = x + dc * step_x / 2, y + dr * step_y / 2
+            dx, dy = step_x * (0.04 if dc else 0.32), step_y * (0.04 if dr else 0.32)
+            seam = hsv[round(cy - dy) : round(cy + dy), round(cx - dx) : round(cx + dx)]
+            soil = cv2.inRange(seam, (150, 35, 55), (179, 145, 150))
+            artwork = (seam[:, :, 2] > 110) & (soil == 0)
+            if np.mean(np.all(artwork, axis=1 if dc else 0)) >= 0.28:
+                joins.append((index, neighbor))
         x0, y0 = round(x - step_x * 0.43), round(y - step_y * 0.43)
         opened = hsv[y0 : round(y + step_y * 0.43), x0 : round(x + step_x * 0.43)]
         bright = (opened[:, :, 2] > 150).astype(np.uint8)
@@ -223,7 +238,7 @@ def _joined_cells(
                 candidates.append(neighbor)
         if len(candidates) == 1:
             joins.append((index, candidates[0]))
-    return tuple(joins)
+    return tuple(sorted(joins))
 
 
 @dataclass
@@ -290,7 +305,10 @@ def read_board(
                         round(y - step_y * 0.44) : round(y + step_y * 0.44),
                         round(x - step_x * 0.44) : round(x + step_x * 0.44),
                     ]
-                    if np.count_nonzero(soil[outer]) / soil[outer].size < 0.19:
+                    patch = hsv[outer]
+                    # A large exposed sprite can cover nearly the whole tile.
+                    # Its bright artwork is also evidence of an opened item.
+                    if np.mean(soil[outer] > 0) < 0.19 and np.mean(patch[:, :, 2] > 150) < 0.30:
                         break
                     cells.append("hit")
                     crop = cv2.resize(image[outer], (28, 28), interpolation=cv2.INTER_AREA)
