@@ -46,11 +46,18 @@ class BoardObservation:
 
 def stage_reader(assets: Path) -> GlyphNumberReader | None:
     templates = {}
-    for path in (assets / "campaign/stage_digits").glob("?.png"):
+    variants = []
+    for path in sorted((assets / "campaign/stage_digits").glob("*.png")):
+        label = path.stem.split("_", 1)[0]
+        if len(label) != 1 or label not in "0123456789":
+            continue
         image = cv2.imread(str(path))
         if image is not None:
-            templates[path.stem] = image
-    return GlyphNumberReader(templates, min_score=0.67) if templates else None
+            if path.stem == label:
+                templates[label] = image
+            else:
+                variants.append((label, image))
+    return GlyphNumberReader(templates, min_score=0.67, variants=variants) if templates else None
 
 
 def _stage_number(image: np.ndarray, digits: GlyphNumberReader) -> int | None:
@@ -116,9 +123,9 @@ def _inventory(
         ):
             continue
         short, long = sorted((w, h))
-        # A recovered TV has a broad silhouette, even though its bounding
-        # rectangle is nearly as square as the magazine's.
-        if short / tray_width >= 0.125 and long / tray_width >= 0.155 and long / short < 1.52:
+        # A 2×3 item can be narrower in silhouette than when recovered.
+        # Use the long axis to separate it from square magazines.
+        if short / tray_width >= 0.11 and long / tray_width >= 0.15 and long / short < 1.65:
             shape = (2, 3)
         elif short / tray_width >= 0.085 and long / short < 1.52:
             shape = (2, 2)

@@ -134,6 +134,21 @@ def test_stage_four_last_console_is_read_from_a_resized_game_viewport(width):
     assert solve(6, observed.remaining, observed.cells).total == 18
 
 
+@pytest.mark.parametrize("width", (460, 500, 540))
+def test_unopened_stage_six_reads_all_four_silhouettes(width):
+    image = recorded_frame("stage_6_unopened")[40:1027, 2:557]
+    size = (width, round(image.shape[0] * width / image.shape[1]))
+    frame = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    observed = read_board(frame, 5, stage_reader(Path(__file__).parents[1] / "assets"))
+    assert observed is not None
+    assert (observed.stage, observed.item_set) == (6, 0)
+    assert observed.cells == ("unknown",) * 36
+    assert observed.remaining == ((1, 3, 2), (2, 2, 1), (2, 3, 1))
+    result = solve(6, observed.remaining, observed.cells)
+    assert result.total == 133644
+    assert all(0 < chance < 1 for chance in result.probabilities)
+
+
 def test_unrecognized_collected_icon_does_not_block_the_last_console():
     image = recorded_frame("stage_4_last_console")
     # Change the dimensions of the already collected TV without touching any

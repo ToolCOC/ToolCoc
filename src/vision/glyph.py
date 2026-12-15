@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import Literal
 
 import cv2
@@ -19,14 +20,17 @@ class GlyphNumberReader:
         templates: dict[str, np.ndarray],
         min_score: float = 0.8,
         mode: Literal["white", "color"] = "white",
+        *,
+        variants: Sequence[tuple[str, np.ndarray]] = (),
     ):
         if not templates or not 0 <= min_score <= 1:
             raise ValueError("Glyph templates and valid score are required")
         self.min_score = min_score
         self.mode = mode
-        self.templates = {
-            label: self._normalize(self._binary(image)) for label, image in templates.items()
-        }
+        self.templates = [
+            (label, self._normalize(self._binary(image)))
+            for label, image in (*templates.items(), *variants)
+        ]
 
     def _binary(self, image: np.ndarray) -> np.ndarray:
         if image.ndim == 2:
@@ -61,7 +65,7 @@ class GlyphNumberReader:
                         label,
                         1.0 - float(np.abs(glyph.astype(float) - template.astype(float)).mean()),
                     )
-                    for label, template in self.templates.items()
+                    for label, template in self.templates
                 ),
                 key=lambda item: item[1],
             )
