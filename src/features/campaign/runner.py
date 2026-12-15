@@ -22,6 +22,7 @@ from gametool.desktop.session import (
     find_ldplayer_windows,
     publish_worker_event,
     resource_root,
+    select_ldplayer_window,
     write_log_event,
 )
 from gametool.desktop.window_binding import PinnedViewport
@@ -78,10 +79,8 @@ def run_campaign(
         fallback_source: AdbFrameSource | None = None
         fallback_input: AdbInput | None = None
         if fast_capture:
-            windows = find_ldplayer_windows()
-            if len(windows) != 1:
-                raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
-            viewport = locate_viewport(root_hwnd=windows[0].hwnd)
+            window = select_ldplayer_window(find_ldplayer_windows())
+            viewport = locate_viewport(root_hwnd=window.hwnd)
             fallback_source = AdbFrameSource(adb)
             fallback_input = AdbInput(adb, fallback_source)
             source = WgcSource(viewport, locator=PinnedViewport(viewport), fallback=fallback_source)

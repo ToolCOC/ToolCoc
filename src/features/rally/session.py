@@ -17,6 +17,7 @@ from gametool.desktop.session import (
     find_ldplayer_windows,
     publish_worker_event,
     resource_root,
+    select_ldplayer_window,
     write_log_event,
 )
 from gametool.desktop.window_binding import PinnedViewport
@@ -141,10 +142,8 @@ def _run_session(
 
     try:
         adb_path, serial, title = discover_ldplayer()
-        windows = find_ldplayer_windows()
-        if len(windows) != 1:
-            raise ValueError("Cần đúng một cửa sổ LDPlayer để chạy Săn vàng.")
-        viewport = locate_viewport(root_hwnd=windows[0].hwnd)
+        window = select_ldplayer_window(find_ldplayer_windows())
+        viewport = locate_viewport(root_hwnd=window.hwnd)
         locator = PinnedViewport(viewport)
         adb = AdbClient(str(adb_path), serial)
         fallback = AdbFrameSource(adb)

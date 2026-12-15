@@ -2,18 +2,22 @@ from __future__ import annotations
 
 import sys
 import tkinter as tk
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
 from tkinter import ttk
 
+from gametool.desktop.session import LdWindow, pin_ldplayer
 from gametool.features.treasure_hunt.session import open_source, track
 from gametool.features.treasure_hunt.solver import Result, solve
 from gametool.features.treasure_hunt.stages import STAGES
 from gametool.features.treasure_hunt.vision import BoardObservation
 
 
-def build(tab: ttk.Frame) -> None:
+def build(
+    tab: ttk.Frame, get_target: Callable[[], LdWindow | None] = lambda: None
+) -> Callable[[], bool]:
     controls = ttk.Frame(tab)
     controls.pack(fill="x")
     ttk.Label(controls, text="Màn").pack(side="left")
@@ -469,10 +473,12 @@ def build(tab: ttk.Frame) -> None:
         set_picker.configure(state="disabled")
         toggle.configure(text="Dừng")
         status.configure(text="Đang tìm bảng đào trên LDPlayer…")
+        selected = get_target()
 
         def capture_board() -> None:
             try:
-                track(open_source(), stage.size, stop, events.put, reopen=open_source)
+                with pin_ldplayer(selected):
+                    track(open_source(), stage.size, stop, events.put, reopen=open_source)
             except Exception as error:  # noqa: BLE001 - report capture failures in the tab
                 events.put(f"Lỗi theo dõi: {error}")
 
@@ -494,3 +500,8 @@ def build(tab: ttk.Frame) -> None:
     set_picker.bind("<<ComboboxSelected>>", show_set)
     tab.bind("<Destroy>", destroy, add="+")
     show_stage()
+
+    def is_tracking() -> bool:
+        return capture is not None and capture.is_alive()
+
+    return is_tracking

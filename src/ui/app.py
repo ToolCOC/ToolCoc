@@ -7,6 +7,7 @@ import sys
 import threading
 import tkinter as tk
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from tkinter import messagebox, ttk
 from tkinter.font import Font
@@ -15,8 +16,10 @@ from typing import Any, Literal, cast
 from gametool import __version__
 from gametool.desktop.session import (
     DesktopControl,
+    LdWindow,
     clear_output,
     data_root,
+    find_ldplayer_windows,
     load_settings,
     resource_root,
     save_settings,
@@ -154,6 +157,7 @@ class GameToolWindow:
         )
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
         self.worker: threading.Thread | None = None
+        self.ldplayer_target: LdWindow | None = None
         self._clear_after_stop = False
         self.update_state = JsonStateStore(data_root() / "state.json")
         self.assets_installer = AssetsInstaller(data_root() / "assets")
@@ -225,7 +229,9 @@ class GameToolWindow:
         for tab, title in ((rally_tab, "Săn vàng"), (treasure_tab, "Treasure Hunt")):
             self.notebook.add(tab, text=title, image=self._new_module_badge_space, compound="right")
             self._place_new_module_badge(tab)
-        treasure_hunt.build(treasure_tab)
+        self._treasure_tracking = treasure_hunt.build(treasure_tab, lambda: self.ldplayer_target)
+        if sys.platform == "win32":
+            self._build_ldplayer_menu()
         self.notebook.bind("<<NotebookTabChanged>>", lambda _: self._on_campaign_tab(), add="+")
         artifact_adventure.build(self, adventure_tab, settings)
         fishing.build(self, fishing_tab, fishing_settings)
@@ -525,6 +531,44 @@ class GameToolWindow:
                 error,
             )
             self.messages.put({"event": "campaign_runtime_error", "reason": str(error)})
+
+    def _build_ldplayer_menu(self) -> None:
+        menu_bar = tk.Menu(self.root)
+        menu = tk.Menu(menu_bar, tearoff=False)
+        choice = tk.StringVar(master=self.root)
+
+        def select(window: LdWindow | None) -> None:
+            self.ldplayer_target = window
+
+        def refresh() -> None:
+            menu.delete(0, "end")
+            selected = self.ldplayer_target
+            choice.set(f"{selected.hwnd}:{selected.pid}" if selected else "auto")
+            busy = (self.worker is not None and self.worker.is_alive()) or self._treasure_tracking()
+            state: Literal["disabled", "normal"] = "disabled" if busy else "normal"
+            menu.add_radiobutton(
+                label="Tự động khi chỉ mở một cửa sổ",
+                variable=choice,
+                value="auto",
+                state=state,
+                command=lambda: select(None),
+            )
+            menu.add_separator()
+            windows = find_ldplayer_windows()
+            for window in sorted(windows, key=lambda item: (item.title.casefold(), item.pid)):
+                menu.add_radiobutton(
+                    label=f"{window.title} (PID {window.pid})",
+                    variable=choice,
+                    value=f"{window.hwnd}:{window.pid}",
+                    state=state,
+                    command=partial(select, window),
+                )
+            if not windows:
+                menu.add_command(label="Không tìm thấy cửa sổ LDPlayer", state="disabled")
+
+        menu.configure(postcommand=refresh)
+        menu_bar.add_cascade(label="LDPlayer", menu=menu)
+        self.root.configure(menu=menu_bar)
 
     def start_rally(self) -> None:
         if getattr(self, "_update_blocked", False) or (self.worker and self.worker.is_alive()):

@@ -5,7 +5,11 @@ from time import monotonic
 
 import cv2
 from gametool.core import FrameSource
-from gametool.desktop.session import find_ldplayer_windows, resource_root
+from gametool.desktop.session import (
+    find_ldplayer_windows,
+    resource_root,
+    select_ldplayer_window,
+)
 from gametool.desktop.window_binding import PinnedViewport
 from gametool.desktop.windows import WgcSource, WindowGeometryError, locate_viewport
 from gametool.features.treasure_hunt.vision import (
@@ -54,10 +58,8 @@ def merge_reveals(
 
 
 def open_source() -> FrameSource:
-    windows = find_ldplayer_windows()
-    if len(windows) != 1:
-        raise ValueError("Cần mở đúng một cửa sổ LDPlayer.")
-    viewport = locate_viewport(root_hwnd=windows[0].hwnd)
+    window = select_ldplayer_window(find_ldplayer_windows())
+    viewport = locate_viewport(root_hwnd=window.hwnd)
     return WgcSource(
         viewport,
         locator=PinnedViewport(viewport),

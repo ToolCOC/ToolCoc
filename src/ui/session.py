@@ -7,7 +7,12 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from gametool.desktop.adapters import AdbClient
-from gametool.desktop.session import check_density, check_resolution, discover_ldplayer
+from gametool.desktop.session import (
+    check_density,
+    check_resolution,
+    discover_ldplayer,
+    pin_ldplayer,
+)
 from gametool.observability import track_module_started
 
 if TYPE_CHECKING:
@@ -73,6 +78,7 @@ def start_checked_worker(
     self: GameToolWindow, target: Callable[[], None], name: str, stop_event: threading.Event
 ) -> None:
     module = getattr(self, "active_module", None)
+    selected = getattr(self, "ldplayer_target", None)
 
     def run() -> None:
         try:
@@ -92,5 +98,9 @@ def start_checked_worker(
             track_module_started(module, scheduled=False)
         target()
 
-    self.worker = threading.Thread(target=run, name=name, daemon=True)
+    def run_on_target() -> None:
+        with pin_ldplayer(selected):
+            run()
+
+    self.worker = threading.Thread(target=run_on_target, name=name, daemon=True)
     self.worker.start()

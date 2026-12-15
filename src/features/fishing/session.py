@@ -17,6 +17,7 @@ from gametool.desktop.session import (
     resource_root,
     run_repeated_sessions,
     run_session,
+    select_ldplayer_window,
     wait_for_start,
 )
 from gametool.desktop.window_binding import PinnedViewport
@@ -52,10 +53,8 @@ def run_session_worker(control: DesktopControl, publish: Callable[[dict[str, Any
         source: AdbFrameSource | WgcSource
         controller: InputController
         if fast_capture:
-            windows = find_ldplayer_windows()
-            if len(windows) != 1:
-                raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
-            viewport = locate_viewport(root_hwnd=windows[0].hwnd)
+            window = select_ldplayer_window(find_ldplayer_windows())
+            viewport = locate_viewport(root_hwnd=window.hwnd)
             fallback = AdbFrameSource(adb)
             source = WgcSource(viewport, locator=PinnedViewport(viewport), fallback=fallback)
             controller = WindowOrAdbInput(

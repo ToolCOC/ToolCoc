@@ -1,10 +1,12 @@
 import json
+import subprocess
 from pathlib import Path
 from threading import Event
 
 import numpy as np
 import pytest
 from gametool.core import Frame, Match, Point, Rect
+from gametool.desktop import session
 from gametool.desktop.session import (
     DesktopControl,
     DesktopSettings,
@@ -20,10 +22,12 @@ from gametool.desktop.session import (
     load_settings,
     parse_adb_devices,
     parse_ldconsole_list2,
+    pin_ldplayer,
     run_repeated_sessions,
     run_session,
     save_settings,
     select_ldplayer_serial,
+    select_ldplayer_window,
     wait_for_start,
 )
 
@@ -91,6 +95,48 @@ def test_ldplayer_serial_refuses_unmapped_window():
 def test_ldplayer_serial_requires_running_window():
     with pytest.raises(ValueError, match="LDPlayer window"):
         select_ldplayer_serial([], ["emulator-5554"], [])
+
+
+def test_selected_ldplayer_uses_matching_adb_device_and_capture_window(tmp_path, monkeypatch):
+    executable = tmp_path / "dnplayer.exe"
+    (tmp_path / "ldconsole.exe").touch()
+    adb = tmp_path / "adb.exe"
+    first = LdWindow(111, "LDPlayer", 1234, executable)
+    second = LdWindow(222, "LDPlayer", 2345, executable)
+    windows = [first, second]
+    monkeypatch.setattr(session, "find_ldplayer_windows", lambda: windows)
+    monkeypatch.setattr(session, "find_adb", lambda: adb)
+
+    def run(args, **kwargs):
+        output = (
+            "0,LDPlayer,111,0,1,1234\n1,LDPlayer,222,0,1,2345\n"
+            if args[-1] == "list2"
+            else "emulator-5554\tdevice\nemulator-5556\tdevice\n"
+        )
+        return subprocess.CompletedProcess(args, 0, output, "")
+
+    monkeypatch.setattr(session.subprocess, "run", run)
+    with pin_ldplayer(second):
+        assert session.discover_ldplayer() == (adb, "emulator-5556", second.title)
+        assert select_ldplayer_window(list(reversed(windows))).hwnd == second.hwnd
+        windows.remove(second)
+        with pytest.raises(ValueError, match="đã chọn không còn mở"):
+            session.discover_ldplayer()
+    assert session.discover_ldplayer() == (adb, "emulator-5554", first.title)
+
+
+def test_automatic_ldplayer_stays_pinned_and_requires_a_choice_for_multiple_windows():
+    executable = Path("dnplayer.exe")
+    first = LdWindow(111, "LDPlayer", 1234, executable)
+    second = LdWindow(222, "LDPlayer", 2345, executable)
+    with pin_ldplayer(None):
+        with pytest.raises(ValueError, match="menu LDPlayer"):
+            select_ldplayer_window([first, second])
+        assert select_ldplayer_window([first]) == first
+        assert select_ldplayer_window([second, first]) == first
+        replacement = LdWindow(first.hwnd, first.title, second.pid, first.executable)
+        with pytest.raises(ValueError, match="đã chọn không còn mở"):
+            select_ldplayer_window([replacement])
 
 
 def test_browser_title_does_not_count_as_ldplayer_process():

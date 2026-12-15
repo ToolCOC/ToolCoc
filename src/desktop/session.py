@@ -8,7 +8,9 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast
@@ -26,6 +28,47 @@ class LdWindow:
     title: str
     pid: int
     executable: Path
+
+
+@dataclass
+class _LdPlayerRun:
+    window: LdWindow | None
+
+
+_ldplayer_run: ContextVar[_LdPlayerRun | None] = ContextVar("_ldplayer_run", default=None)
+
+
+@contextmanager
+def pin_ldplayer(window: LdWindow | None) -> Iterator[None]:
+    """Keep preflight, capture and input on one window for the lifetime of a run."""
+    token = _ldplayer_run.set(_LdPlayerRun(window))
+    try:
+        yield
+    finally:
+        _ldplayer_run.reset(token)
+
+
+def select_ldplayer_window(windows: list[LdWindow]) -> LdWindow:
+    run = _ldplayer_run.get()
+    if run is not None and (selected := run.window) is not None:
+        for window in windows:
+            if (window.hwnd, window.pid, window.executable) == (
+                selected.hwnd,
+                selected.pid,
+                selected.executable,
+            ):
+                return window
+        raise ValueError("Cửa sổ LDPlayer đã chọn không còn mở. Hãy chọn lại trong menu LDPlayer.")
+    if len(windows) != 1:
+        if run is not None:
+            if windows:
+                raise ValueError("Có nhiều cửa sổ LDPlayer. Hãy chọn một cửa sổ trong menu LDPlayer.")
+            raise ValueError("Không tìm thấy cửa sổ LDPlayer đang mở.")
+        raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
+    window = windows[0]
+    if run is not None:
+        run.window = window
+    return window
 
 
 @dataclass(frozen=True)
@@ -105,7 +148,9 @@ def select_ldplayer_serial(
     if len(windows) != 1:
         raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
     window = windows[0]
-    matches = [item for item in instances if item.hwnd == window.hwnd or item.pid == window.pid]
+    matches = [item for item in instances if item.hwnd == window.hwnd]
+    if not matches:
+        matches = [item for item in instances if item.pid == window.pid]
     if len(matches) != 1:
         raise ValueError("Could not identify the LDPlayer instance from ldconsole list2")
     index = matches[0].index
@@ -243,10 +288,7 @@ def find_adb() -> Path:
 
 
 def discover_ldplayer() -> tuple[Path, str, str]:
-    windows = find_ldplayer_windows()
-    if len(windows) != 1:
-        raise ValueError(f"Expected one running LDPlayer window, found {len(windows)}")
-    window = windows[0]
+    window = select_ldplayer_window(find_ldplayer_windows())
     console = next(
         (
             path
@@ -283,7 +325,7 @@ def discover_ldplayer() -> tuple[Path, str, str]:
     if devices.returncode:
         raise RuntimeError(devices.stderr.strip() or "adb devices failed")
     serial = select_ldplayer_serial(
-        windows, parse_adb_devices(devices.stdout), parse_ldconsole_list2(listed.stdout)
+        [window], parse_adb_devices(devices.stdout), parse_ldconsole_list2(listed.stdout)
     )
     return adb, serial, window.title
 
