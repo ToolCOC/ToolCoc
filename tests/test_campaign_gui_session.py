@@ -4,16 +4,114 @@ from queue import Queue
 from threading import Event
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 from gametool.core import Frame, Point
 from gametool.desktop.session import DesktopControl
 from gametool.features.campaign.deployment.direct import formation_signature
-from gametool.features.campaign.formations import resolve_campaign_positions
+from gametool.features.campaign.formations import FormationLookup, resolve_campaign_positions
 from gametool.features.campaign.retry import CampaignLossTracker
 from gametool.features.campaign.selection import CampaignFormationSelection
 from gametool.tatari_assets import TatariCatalog
 from gametool.ui.app import GameToolWindow
+
+
+@pytest.mark.parametrize(
+    ("count", "manual", "errors", "expected_battles"),
+    [
+        (15, False, (), 3),
+        (14, False, (), 0),
+        (None, False, (), 0),
+        (15, True, (), 0),
+        (15, False, ("Source unavailable",), 0),
+    ],
+)
+def test_campaign_uses_full_existing_lineup_when_recommendation_is_missing(
+    tmp_path, monkeypatch, count, manual, errors, expected_battles
+):
+    from gametool.features.campaign import runner
+    from gametool.features.campaign.deployment.recall import CampaignDeploymentCountReader
+    from gametool.features.campaign.vision import CampaignHomeDetector, CampaignStageReader
+
+    root = Path(__file__).resolve().parents[1]
+    assets = root / "assets"
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_7-6_full_lineup.jpg"))
+    assert image is not None
+    home = Frame(image, 0, 1)
+    defeat = Frame(np.zeros_like(image), 1, 2)
+    current = home
+    battles = 0
+    events = []
+    editor = CampaignFormationSelection()
+    editor.manual_enabled = manual
+    detector = CampaignHomeDetector(assets / "campaign/home_reference.png")
+    count_reader = CampaignDeploymentCountReader(assets)
+    assert count_reader.read(image) == 15
+
+    def start_battle(*args):
+        nonlocal battles, current
+        battles += 1
+        assert battles <= expected_battles
+        current = defeat
+        return SimpleNamespace(frame=defeat, started=True)
+
+    def retry(*args):
+        nonlocal current
+        current = home
+        return SimpleNamespace(stage="7-6", reason="retry")
+
+    runtime = SimpleNamespace(
+        home=detector,
+        stage=CampaignStageReader(assets),
+        formation=lambda stage: FormationLookup(None, None, errors),
+        count=SimpleNamespace(
+            read=lambda frame: count_reader.read(frame) if count == 15 else count
+        ),
+        retry_button=SimpleNamespace(detect=lambda frame: None),
+        game_home_battle=SimpleNamespace(detect=lambda frame: None),
+        save_diagnosis=lambda *args: tmp_path / "diagnosis.json",
+    )
+    source = SimpleNamespace(
+        start=lambda: None,
+        stop=lambda: None,
+        latest=lambda: current,
+        raw_width=1080,
+        raw_height=1920,
+    )
+    monkeypatch.setattr(
+        runner, "AdbClient", lambda *args: SimpleNamespace(display_density=lambda: 480)
+    )
+    monkeypatch.setattr(runner, "AdbFrameSource", lambda adb: source)
+    monkeypatch.setattr(runner, "AdbInput", lambda *args: object())
+    monkeypatch.setattr(runner, "CampaignCardCache", lambda *args: object())
+    monkeypatch.setattr(runner, "start_auto_battle", start_battle)
+    monkeypatch.setattr(runner, "retry_if_defeated", retry)
+    monkeypatch.setattr(
+        runner, "deploy_formation_direct", lambda *args, **kwargs: pytest.fail("Unexpected rebuild")
+    )
+
+    runner.run_campaign(
+        DesktopControl(),
+        events.append,
+        cache=SimpleNamespace(get=lambda: runtime),
+        editor=editor,
+        device=(tmp_path / "adb", "one", "AVD"),
+        output=tmp_path,
+        retry_after_error=False,
+    )
+
+    assert battles == expected_battles, events
+    if expected_battles:
+        assert [event["reason"] for event in events if event["event"] == "campaign_retry"] == [
+            "retry",
+            "retry",
+            "loss_limit",
+        ]
+        assert sum(e["event"] == "campaign_existing_lineup" for e in events) == 3
+    else:
+        assert any(e["event"] == "campaign_formation_missing" for e in events)
+    assert not any(e["event"] == "error" for e in events)
 
 
 @pytest.mark.parametrize(

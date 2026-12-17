@@ -47,17 +47,22 @@ def test_green_full_button_is_read_from_the_correct_chat_card():
     assert vision.confirm_point(frame) is None
 
 
-def test_disappearance_is_confirmed_only_for_the_same_chat_card():
+@pytest.mark.parametrize("screen", ["chat", "list"])
+def test_result_requires_status_on_the_same_rally_card(screen):
     vision = RallyVision(ROOT / "assets")
     frame = captured("chat_full")
     joined_bounds = Rect(279, 553, 94, 26)
-    visible_anchor = vision._anchor(frame.image, joined_bounds, "chat")
-    assert vision.result(frame, "chat", RallyTarget(joined_bounds, visible_anchor)) == "joined"
-    another_card = vision.joins(frame, "chat")[0]
-    assert vision.result(frame, "chat", RallyTarget(joined_bounds, another_card.anchor)) == "unknown"
+    visible_anchor = vision._anchor(frame.image, joined_bounds, screen)
+    joined = RallyTarget(joined_bounds, visible_anchor)
+    assert vision.result(frame, screen, joined) == "joined"
+    another_card = RallyTarget(joined_bounds, b"other rally")
+    assert vision.result(frame, screen, another_card) == "unknown"
+
+    frame.image[537:595, 190:469] = 140
+    assert vision.result(frame, screen, joined) == "unknown"
 
 
-def test_detail_confirms_green_join_disappearance_regardless_of_replacement_label():
+def test_detail_requires_positive_join_status():
     vision = RallyVision(ROOT / "assets")
     frame = captured("detail_pending_approval")
     assert vision.screen(frame) == "detail"
@@ -71,7 +76,7 @@ def test_detail_confirms_green_join_disappearance_regardless_of_replacement_labe
     assert vision.result(frame, "detail", prior) == "still_available"
 
     frame.image[857:937, 84:534] = 0
-    assert vision.result(frame, "detail", prior) == "joined"
+    assert vision.result(frame, "detail", prior) == "unknown"
 
 
 @pytest.mark.parametrize(

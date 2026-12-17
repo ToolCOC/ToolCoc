@@ -14,5 +14,6 @@ Các ảnh có tên PNG ở cột nguồn lấy từ thư mục `ttc/assets/temp
 | `assets/rally/slot_people.png` | `photo_2026-12-14_13-18-40.jpg` | Biểu tượng số người, dùng làm mốc đọc hai số ngay bên phải. |
 | `assets/rally/full_slots_label.png` | `photo_2026-12-14_13-18-40.jpg` | Mẫu chữ số và dấu gạch chéo từ **4/4**. Bộ đọc tách từng ký tự và tính theo sức chứa đọc được. |
 | `assets/rally/already_joined_label.png` | `photo_2026-12-14_13-18-40.jpg` | Chữ **Đã tham gia**, dùng để xác minh kết quả trên đúng rally. |
+| `assets/rally/pending_approval_label.png` | `tests/fixtures/rally/detail_pending_approval.png` | Chữ **Chờ chấp thuận** trên màn chi tiết sau khi game nhận lượt tham gia. |
 
 Nút **Close X** dùng `assets/common/btn_close.png` và mask có sẵn trong ToolCoc. Close X chỉ dùng để đóng màn hình đã biết.

@@ -155,6 +155,52 @@ def test_unconfirmed_join_does_not_retry_when_unchanged_chat_button_remains():
     assert sum(e.kind == "unconfirmed" for e in h.events) == 1
 
 
+@pytest.mark.parametrize("screen", ["detail", "list"])
+def test_join_waits_without_navigating_and_logs_an_unexpected_return_to_chat(screen):
+    h = Harness()
+    card = target(300, 30, (1, 4))
+    h.targets = (card,)
+    h.frame(0, "chat")
+    h.frame(0.1)
+    h.frame(0.3, screen)
+    h.frame(0.4)
+    h.targets = ()
+    h.frame(0.5)
+    h.frame(0.6)
+    assert h.taps == [(0.1, card.point), (0.4, card.point)]
+    assert not h.swipes
+
+    h.targets = (card,)
+    h.frame(0.7, "chat")
+    h.frame(0.8)
+    h.frame(3.0)
+    failure = next(event for event in h.events if event.kind == "unconfirmed")
+    assert "chat" in failure.message
+    assert h.runner.progress.joined == 0
+    assert len(h.taps) == 2
+
+
+def test_detail_join_confirms_the_original_card_if_game_returns_to_chat():
+    h = Harness()
+    card = target(300, 30)
+    h.targets = (card,)
+    h.frame(0, "chat")
+    h.frame(0.1)
+    h.targets = (target(875, 90),)
+    h.frame(0.3, "detail")
+    h.frame(0.4)
+    h.vision.result = lambda _, screen, rally: (
+        "joined" if screen == "chat" and rally == card else "unknown"
+    )
+    h.targets = ()
+    h.frame(0.5, "chat")
+    h.frame(0.6)
+    assert h.runner.progress.joined == 0
+    h.frame(0.7)
+    assert h.runner.progress.joined == 1
+    assert len(h.taps) == 2
+
+
 def test_rejected_join_tap_only_counts_after_successful_retry():
     h = Harness()
     button = target(300, 30)

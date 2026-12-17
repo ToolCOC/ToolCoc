@@ -118,7 +118,10 @@ def run_campaign(
             unlock_attempts = 0
             reward_dismissed = False
             battle_stage: str | None = None
+            last_started_stage: str | None = None
             deployed_signature: tuple[tuple[int, int, str], ...] | None = None
+            existing_lineup_stage: str | None = None
+            existing_lineup_losses = 0
             after_defeat = False
             pending_defeat = False
             while not control.stop_event.is_set():
@@ -310,7 +313,11 @@ def run_campaign(
                                     "event": "campaign_retry",
                                     "stage": None,
                                     "last_known_stage": battle_stage,
-                                    "losses": loss_tracker.count(),
+                                    "losses": (
+                                        existing_lineup_losses
+                                        if existing_lineup_stage is not None
+                                        else loss_tracker.count()
+                                    ),
                                     "reason": retry.reason,
                                     "frame": str(screenshot),
                                     "diagnosis": str(diagnosis),
@@ -320,7 +327,8 @@ def run_campaign(
                         battle_stage = retry.stage
                         after_defeat = True
                         pending_defeat = True
-                        deployed_signature = loss_tracker.deployed_signature()
+                        if existing_lineup_stage is None:
+                            deployed_signature = loss_tracker.deployed_signature()
                         transition_deadline = time.monotonic() + 60
                         continue
                     continue_point = runtime.continue_button.detect(frame.image)
@@ -486,12 +494,18 @@ def run_campaign(
                         return
                     stage_read_deadline = None
                     chapter, stage = stage_code
-                    lookup = runtime.formation(f"{chapter}-{stage}")
+                    code = f"{chapter}-{stage}"
+                    lookup = runtime.formation(code)
                     formation = lookup.formation
                     if editor is None:
                         editor = CampaignFormationSelection()
-                    editor.load(f"{chapter}-{stage}", lookup)
-                    if formation is None:
+                    editor.load(code, lookup)
+                    if formation is None and (
+                        editor.manual_enabled
+                        or lookup.errors
+                        or (last_started_stage == code and not pending_defeat)
+                        or runtime.count.read(frame.image) != 15
+                    ):
                         diagnosis = runtime.save_diagnosis(output, frame.image, "formation_missing")
                         emit(
                             {
@@ -503,23 +517,24 @@ def run_campaign(
                             }
                         )
                         return
-                    emit(
-                        {
-                            "event": "campaign_formation",
-                            "chapter": chapter,
-                            "stage": stage,
-                            "level": formation.level,
-                            "source_url": formation.source_url,
-                            "provider": lookup.provider,
-                            "errors": lookup.errors,
-                            "board": [
-                                [f"{unit.name} T{unit.tier}" if unit else "" for unit in row]
-                                for row in formation.board
-                            ],
-                        }
-                    )
+                    if formation is not None:
+                        emit(
+                            {
+                                "event": "campaign_formation",
+                                "chapter": chapter,
+                                "stage": stage,
+                                "level": formation.level,
+                                "source_url": formation.source_url,
+                                "provider": lookup.provider,
+                                "errors": lookup.errors,
+                                "board": [
+                                    [f"{unit.name} T{unit.tier}" if unit else "" for unit in row]
+                                    for row in formation.board
+                                ],
+                            }
+                        )
                     if editor.manual_enabled:
-                        emit({"event": "campaign_manual_ready", "stage": f"{chapter}-{stage}"})
+                        emit({"event": "campaign_manual_ready", "stage": code})
                         if resume is None:
                             resume = threading.Event()
                         while not control.stop_event.is_set():
@@ -529,12 +544,19 @@ def run_campaign(
                             emit({"event": "stopped"})
                             return
                     lookup = editor.active_lookup()
-                    signature = formation_signature(lookup)
+                    signature = formation_signature(lookup) if formation is not None else None
+                    if existing_lineup_stage != code:
+                        existing_lineup_losses = 0
                     if pending_defeat:
-                        formation_changed = (
-                            deployed_signature is not None and deployed_signature != signature
+                        formation_changed = signature is not None and (
+                            existing_lineup_stage is not None
+                            or (deployed_signature is not None and deployed_signature != signature)
                         )
-                        losses = 0 if formation_changed else loss_tracker.record()
+                        if signature is None:
+                            existing_lineup_losses += 1
+                            losses = existing_lineup_losses
+                        else:
+                            losses = 0 if formation_changed else loss_tracker.record()
                         reason = (
                             "formation_changed"
                             if formation_changed
@@ -545,7 +567,7 @@ def run_campaign(
                         emit(
                             {
                                 "event": "campaign_retry",
-                                "stage": f"{chapter}-{stage}",
+                                "stage": code,
                                 "losses": losses,
                                 "reason": reason,
                             }
@@ -554,18 +576,24 @@ def run_campaign(
                         if reason == "loss_limit":
                             return
                     elif (
-                        loss_tracker.deployed_signature() == signature and loss_tracker.count() >= 3
+                        signature is not None
+                        and loss_tracker.deployed_signature() == signature
+                        and loss_tracker.count() >= 3
                     ):
                         emit(
                             {
                                 "event": "campaign_retry",
-                                "stage": f"{chapter}-{stage}",
+                                "stage": code,
                                 "losses": 3,
                                 "reason": "loss_limit",
                             }
                         )
                         return
-                    if should_rebuild_formation(deployed_signature, signature):
+                    existing_lineup_stage = code if signature is None else None
+                    if signature is None:
+                        deployed_signature = None
+                        emit({"event": "campaign_existing_lineup", "stage": code})
+                    elif should_rebuild_formation(deployed_signature, signature):
                         emit(
                             {
                                 "event": "campaign_deploy_progress",
@@ -627,7 +655,7 @@ def run_campaign(
                         emit(
                             {
                                 "event": "campaign_formation_reused",
-                                "stage": f"{chapter}-{stage}",
+                                "stage": code,
                             }
                         )
                     after_defeat = False
@@ -635,7 +663,7 @@ def run_campaign(
                         emit({"event": "stopped"})
                         return
                     emit({"event": "campaign_battle_progress"})
-                    battle_stage = f"{chapter}-{stage}"
+                    battle_stage = code
                     battle = start_auto_battle(
                         source,
                         controller,
@@ -654,6 +682,7 @@ def run_campaign(
                         }
                     )
                     if battle.started:
+                        last_started_stage = code
                         battle_started_at = time.monotonic()
                         last_battle_evidence_at = battle_started_at
                         transition_deadline = None

@@ -784,6 +784,7 @@ def test_campaign_worker_prioritizes_defeat_over_close_button(tmp_path, monkeypa
 
 def test_campaign_worker_waits_for_stage_title_to_settle(tmp_path, monkeypatch):
     from gametool.features.campaign import runner as gui
+    from gametool.features.campaign.deployment.recall import CampaignDeploymentCountReader
     from gametool.features.campaign.vision import (
         CampaignHomeDetector,
         CampaignStageReader,
@@ -838,6 +839,7 @@ def test_campaign_worker_waits_for_stage_title_to_settle(tmp_path, monkeypatch):
         home=CampaignHomeDetector(root / "assets/campaign/home_reference.png"),
         stage=stage_reader,
         formation=formation,
+        count=CampaignDeploymentCountReader(root / "assets"),
         game_home_battle=SimpleNamespace(detect=lambda image: None),
         retry_button=SimpleNamespace(detect=lambda image: None),
         continue_button=SimpleNamespace(detect=lambda image: None),
@@ -851,11 +853,15 @@ def test_campaign_worker_waits_for_stage_title_to_settle(tmp_path, monkeypatch):
     monkeypatch.setattr(gui, "AdbFrameSource", Source)
     monkeypatch.setattr(gui, "AdbInput", lambda adb, source: SimpleNamespace(tap=lambda point: None))
     monkeypatch.setattr(gui, "CampaignRuntimeCache", lambda assets: SimpleNamespace(get=lambda: runtime))
+    monkeypatch.setattr(
+        gui, "start_auto_battle",
+        lambda *args: SimpleNamespace(started=False, frame=Frame(captures[1], 0.0, 2)),
+    )
 
     window.run_campaign_worker(device=(tmp_path / "adb", "one", "AVD"), output=tmp_path)
 
     assert requested == ["36-11"]
-    assert any(event["event"] == "campaign_formation_missing" for event in window.messages.queue)
+    assert {"event": "campaign_existing_lineup", "stage": "36-11"} in window.messages.queue
     assert not any(event["event"] == "campaign_stage_unknown" for event in window.messages.queue)
 
 

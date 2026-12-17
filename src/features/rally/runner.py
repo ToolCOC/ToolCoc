@@ -11,6 +11,7 @@ from gametool.core import Frame, FrameSource, InputController, Point
 from gametool.desktop.adapters import AdbDeviceOffline
 from gametool.features.rally.vision import (
     RallyNavigation,
+    RallyOutcome,
     RallyScreen,
     RallyTarget,
     RallyVision,
@@ -289,10 +290,17 @@ class RallyRunner:
         join = self.pending_join
         if join is None:
             return False
-        outcome = (
-            self.vision.result(frame, join.screen, join.target)
-            if observed == join.screen and self.observations >= 2 else "unknown"
-        )
+        outcome: RallyOutcome = "unknown"
+        returned_to_chat = observed == "chat" and self.observations >= 2
+        if observed == join.screen and self.observations >= 2:
+            outcome = self.vision.result(frame, join.screen, join.target)
+        elif (
+            returned_to_chat
+            and join.screen == "detail"
+            and self.chat_target is not None
+            and self.vision.result(frame, "chat", self.chat_target) == "joined"
+        ):
+            outcome = "joined"
         join.joined_observations = join.joined_observations + 1 if outcome == "joined" else 0
         if outcome == "joined" and join.joined_observations < 2:
             return True
@@ -321,12 +329,14 @@ class RallyRunner:
             candidate = self.vision.matching_join(frame, join.screen, join.target)
             self._remember_failed_join(join, candidate.slots if candidate and candidate.full else None)
             self._emit("skipped", "Rally không còn chỗ")
-        elif join.attempts > 5:
-            self._remember_failed_join(join)
-            self._emit("join_failed", "Lỗi: Không xác nhận được lượt Tham gia sau 5 lần thử lại")
         else:
             self._remember_failed_join(join)
-            self._emit("unconfirmed", "Chưa xác nhận được lượt tham gia")
+            if join.attempts > 5:
+                self._emit("join_failed", "Lỗi: Không xác nhận được lượt Tham gia sau 5 lần thử lại")
+            elif returned_to_chat:
+                self._emit("unconfirmed", "Chưa xác nhận được lượt Tham gia: game đã quay lại chat Liên Minh")
+            else:
+                self._emit("unconfirmed", "Chưa xác nhận được lượt Tham gia: hết thời gian chờ phản hồi của game")
         self.empty_since = None
         return False
 

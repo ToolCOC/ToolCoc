@@ -127,6 +127,16 @@ def handle_event(self: GameToolWindow, event: dict[str, Any]) -> bool:
                 module="campaign",
             )
             self.append_log("Chẩn đoán", event["diagnosis"], module="campaign")
+        case "campaign_existing_lineup":
+            self.campaign_stage_var.set(f"Màn {event['stage']} · Đội hình hiện tại")
+            self._campaign_source_url = ""
+            self.campaign_source_var.set("")
+            self._render_campaign_board()
+            self.append_log(
+                "Đội hình",
+                f"Màn {event['stage']} chưa có đề xuất. Dùng 15 Tatari đã triển khai.",
+                module="campaign",
+            )
         case "campaign_formation":
             code = f"{event['chapter']}-{event['stage']}"
             self.campaign_status_var.set(f"Đã nạp đội hình đề xuất cho màn {code}")

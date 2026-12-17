@@ -137,6 +137,12 @@ class RallyVision:
         self.confirm = TemplateMatcher.from_file(
             common / "btn_confirm.png", (0.48, 0.55, 0.60, 0.66, 0.73), 0.80
         )
+        self.already_joined = TemplateMatcher.from_file(
+            rally / "already_joined_label.png", (0.85, 0.95, 0.97, 1.0, 1.1, 1.2), 0.82
+        )
+        self.pending_approval = TemplateMatcher.from_file(
+            rally / "pending_approval_label.png", (0.55, 0.65, 0.8, 0.9, 1.0, 1.1), 0.82
+        )
         self.slots = RallySlotReader(rally)
 
     def chat_ready(self, frame: Frame) -> bool:
@@ -241,13 +247,18 @@ class RallyVision:
             if len(candidates) > 1:
                 return "unknown"
             candidate = candidates[0] if candidates else None
+            status_area = Rect(84, 857, 450, 80)
         else:
             if not same_rally_anchor(target.anchor, self._anchor(frame.image, target.bounds, screen)):
                 return "unknown"
             candidate = self.matching_join(frame, screen, target)
+            status_area = Rect(target.point.x - 117, target.bounds.y - 16, 234, target.bounds.h + 32)
         if candidate is not None:
             return "unavailable" if candidate.full else "still_available"
-        return "joined"
+        status = status_area.crop(frame.image)
+        if self.already_joined.match(status) or self.pending_approval.match(status):
+            return "joined"
+        return "unknown"
 
     def matching_join(self, frame: Frame, screen: RallyScreen, target: RallyTarget) -> RallyTarget | None:
         candidates = self.joins(frame, screen)

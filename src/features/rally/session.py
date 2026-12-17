@@ -135,7 +135,7 @@ def _run_session(
         evidence = {}
         if event.kind == "paused":
             pause_reason = event.message
-        if event.kind in ("paused", "join_failed"):
+        if event.kind in ("paused", "join_failed", "unconfirmed"):
             evidence = failure_trace(event.message)
         write_log_event(output, {**payload, **log_context(), **evidence})
         publish(payload)
