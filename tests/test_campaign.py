@@ -292,6 +292,31 @@ def test_campaign_stage_reader_decodes_title_at_top_of_deployment_screen():
     assert reader.read(image) == (35, 61)
 
 
+def test_campaign_stage_reader_decodes_single_digit_chapter():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_6-60_top_title.jpg"))
+    assert image is not None
+
+    assert CampaignStageReader(root / "assets").read(image) == (6, 60)
+
+
+def test_campaign_stage_reader_decodes_single_digit_chapter_and_stage():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_6-60_top_title.jpg"))
+    assert image is not None
+    image[19:38, 245:258] = 0  # Remove the trailing 0 from the title.
+
+    assert CampaignStageReader(root / "assets").read(image) == (6, 6)
+
+
+def test_campaign_stage_reader_decodes_28_26_from_deployment():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_28-26_top_title.png"))
+    assert image is not None
+
+    assert CampaignStageReader(root / "assets").read(image) == (28, 26)
+
+
 def test_campaign_stage_reader_decodes_35_71_after_battle():
     root = Path(__file__).resolve().parents[1]
     reader = CampaignStageReader(root / "assets")

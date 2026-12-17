@@ -1,8 +1,11 @@
+from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 from gametool.core import Frame, Point
 from gametool.features.campaign.retry import CampaignLossTracker, retry_if_defeated
+from gametool.features.campaign.vision import CampaignHomeDetector, CampaignStageReader
 
 
 def test_campaign_loss_tracker_counts_same_formation_across_stages_and_resets_on_change(tmp_path):
@@ -75,6 +78,38 @@ def test_campaign_retry_clicks_again_when_button_stays_visible(monkeypatch):
     assert result.stage == "32-10"
     assert [point for _, point in taps] == [Point(196, 831)] * 2
     assert taps[1][0] - taps[0][0] >= 2
+
+
+def test_campaign_retry_verifies_return_to_stage_28_26(monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_stage_28-26_top_title.png"))
+    assert image is not None
+    defeat = Frame(np.zeros_like(image), 0, 1)
+    home = Frame(image, 1, 2)
+    assets = root / "assets"
+    detector = CampaignHomeDetector(assets / "campaign/home_reference.png")
+    reader = CampaignStageReader(assets)
+    taps = []
+    clock = [0.0]
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr("gametool.features.campaign.retry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("gametool.features.campaign.retry.time.sleep", advance)
+
+    result = retry_if_defeated(
+        defeat,
+        SimpleNamespace(latest=lambda: home),
+        SimpleNamespace(tap=taps.append),
+        lambda image: Point(196, 831) if image is defeat.image else None,
+        detector.deployment_bar_visible,
+        reader.read,
+    )
+
+    assert result is not None
+    assert (result.reason, result.stage) == ("retry", "28-26")
+    assert taps == [Point(196, 831)]
 
 
 def test_campaign_retry_accepts_deployment_even_when_retry_matches(monkeypatch):

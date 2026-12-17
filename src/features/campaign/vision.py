@@ -288,12 +288,12 @@ class CampaignStageReader:
             for x, y, width, height, area in components[1:]
             if area >= dash_area and width >= 4 and height <= 3
         ]
-        if len(glyphs) not in (3, 4, 5) or len(dashes) != 1:
+        if len(dashes) != 1:
             return None
         dash = dashes[0]
         before_dash = sum(x + width <= dash for x, _, width, _ in glyphs)
         stage_digits = len(glyphs) - before_dash
-        if before_dash not in (2, 3) or stage_digits not in (1, 2):
+        if before_dash not in (1, 2, 3) or stage_digits not in (1, 2):
             return None
         values: list[str] = []
         for x, y, width, height in glyphs:
@@ -302,24 +302,35 @@ class CampaignStageReader:
             inverted = cv2.copyMakeBorder(
                 cv2.bitwise_not(crop), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=255
             )
-            component_count, _, component_stats, _ = cv2.connectedComponentsWithStats(
-                inverted
-            )
+            component_count, _, component_stats, _ = cv2.connectedComponentsWithStats(inverted)
             closed_loops = component_count - 2
-            scores = sorted(
-                (
-                    max(float(np.mean(normalized == template)) for template in templates),
-                    digit,
-                )
+            scores = {
+                digit: max(float(np.mean(normalized == template)) for template in templates)
                 for digit, templates in self.digits.items()
-                if (digit != "9" or closed_loops >= 1)
-                and (digit != "8" or closed_loops >= 2)
-            )
+                if (digit != "9" or closed_loops >= 1) and (digit != "8" or closed_loops >= 2)
+            }
+            if max(scores.values()) < minimum_score:
+                # Allow a one-pixel alignment correction without clipping any foreground.
+                padded = cv2.copyMakeBorder(normalized, 2, 2, 2, 2, cv2.BORDER_CONSTANT)
+                for digit in scores:
+                    squared_error = min(
+                        cv2.matchTemplate(
+                            padded,
+                            cv2.copyMakeBorder(template, 1, 1, 1, 1, cv2.BORDER_CONSTANT),
+                            cv2.TM_SQDIFF,
+                        ).min()
+                        for template in self.digits[digit]
+                        if template is not None
+                    )
+                    scores[digit] = 1.0 - float(squared_error) / (255**2 * normalized.size)
+            (second_score, second_digit), (best_score, best_digit) = sorted(
+                (score, digit) for digit, score in scores.items()
+            )[-2:]
             gap = minimum_gap if stage_digits == 2 else min(minimum_gap, 0.015)
-            if scores[-1][0] < minimum_score:
+            if best_score < minimum_score:
                 return None
-            if scores[-1][0] - scores[-2][0] < gap:
-                if (scores[-1][1], scores[-2][1]) != ("9", "0") or closed_loops != 1:
+            if best_score - second_score < gap:
+                if (best_digit, second_digit) != ("9", "0") or closed_loops != 1:
                     return None
                 holes = [
                     int(hole_height)
@@ -331,5 +342,5 @@ class CampaignStageReader:
                 ]
                 if len(holes) != 1 or holes[0] * 2 >= height:
                     return None
-            values.append(scores[-1][1])
+            values.append(best_digit)
         return int("".join(values[:before_dash])), int("".join(values[before_dash:]))
