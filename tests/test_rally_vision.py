@@ -108,5 +108,33 @@ def test_green_confirm_is_independent_of_the_popup_title():
 
 def test_attack_unavailable_popup_targets_confirm_button():
     vision = RallyVision(ROOT / "assets")
-    button = vision.confirm_point(captured("attack_unavailable"))
+    popup = vision.popup(captured("attack_unavailable"))
+    assert popup is not None and popup[0] == "confirm"
+    button = popup[1]
     assert button is not None and 260 <= button.x <= 280 and 594 <= button.y <= 617
+
+
+@pytest.mark.parametrize("height", [960, 1080])
+def test_map_tile_details_use_the_achievement_label_and_bottom_close(height):
+    vision = RallyVision(ROOT / "assets")
+    photo = cv2.imread(str(ROOT / "tests/fixtures/rally/map_tile_details.jpg"))
+    image = cv2.resize(FrameNormalizer().normalize(photo), (540, height))
+    frame = Frame(image, 0, 1)
+    popup = vision.popup(frame)
+    assert popup is not None and popup[0] == "map_tile"
+    close = popup[1]
+    assert close is not None and abs(close.x - 270) <= 4 and abs(close.y - height * 0.97) <= 5
+
+    image[: round(height * 0.75)] = 0
+    image[round(height * 0.80) : round(height * 0.94)] = 0
+    assert vision.popup(frame) == popup
+
+    image[round(height * 0.94) :, 240:300] = image[round(height * 0.94) :, 310:370]
+    assert vision.popup(frame) == ("map_tile", None)
+
+
+def test_map_close_icon_without_achievement_label_does_not_trigger_popup():
+    vision = RallyVision(ROOT / "assets")
+    frame = captured("sand_maze_map")
+    assert vision.nav_point(frame, "close_list") is not None
+    assert vision.popup(frame) is None

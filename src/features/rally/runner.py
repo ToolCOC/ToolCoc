@@ -12,6 +12,7 @@ from gametool.desktop.adapters import AdbDeviceOffline
 from gametool.features.rally.vision import (
     RallyNavigation,
     RallyOutcome,
+    RallyPopup,
     RallyScreen,
     RallyTarget,
     RallyVision,
@@ -21,6 +22,7 @@ from gametool.features.rally.vision import (
 JOIN_TIMEOUT_S = 2.5
 JOIN_RETRY_S = 1.0
 NAV_RETRY_S = 2.5
+POPUP_CLEAR_S = 0.25
 OPEN_CHAT_RETRY_S = 3.0
 UNKNOWN_TIMEOUT_S = 15.0
 CHAT_REVISIT_S = 90.0
@@ -49,11 +51,19 @@ class RallyEvent:
 
 @dataclass
 class Navigation:
-    action: RallyNavigation | Literal["open_card", "confirm"]
+    action: RallyNavigation | Literal["open_card"]
     screen: RallyScreen
     sent_at: float
     attempts: int = 1
     target: RallyTarget | None = None
+
+
+@dataclass
+class Popup:
+    kind: RallyPopup
+    sent_at: float
+    attempts: int = 0
+    clear_since: float | None = None
 
 
 @dataclass
@@ -103,7 +113,7 @@ class RallyRunner:
         self.observed: RallyScreen = "unknown"
         self.observations = 0
         self.navigation: Navigation | None = None
-        self.popup: Navigation | None = None
+        self.popup: Popup | None = None
         self.pending_join: Join | None = None
         self.chat_target: RallyTarget | None = None
         self.chat_seen: list[tuple[RallyTarget, float]] = []
@@ -179,29 +189,44 @@ class RallyRunner:
             "close_list": "Đang đóng danh sách",
         }[action])
 
-    def _confirm(self, frame: Frame) -> bool:
-        point = self.vision.confirm_point(frame)
-        if point is None:
-            if self.popup is not None:
-                self.popup = None
-                self.observed, self.observations = "unknown", 0
-                if self.navigation:
-                    self.navigation.sent_at = self.monotonic()
-                if self.pending_join:
-                    self.pending_join.sent_at = self.monotonic()
-                    self.pending_join.joined_observations = 0
-            return False
-        self.last_known_at = self.monotonic()
-        if self.popup is None:
-            if self._tap(point):
-                self.popup = Navigation("confirm", "unknown", self.sent_at)
-                self._emit("state", "Đang xác nhận popup")
-        elif self.monotonic() - self.popup.sent_at >= NAV_RETRY_S:
-            if self.popup.attempts >= 3:
-                self._pause("Không đóng được popup Xác nhận")
-            elif self._tap(point):
-                self.popup.attempts += 1
-                self.popup.sent_at = self.sent_at
+    def _handle_popup(self, frame: Frame) -> bool:
+        detected = self.vision.popup(frame)
+        popup = self.popup
+        now = self.monotonic()
+        # A missed label during the close animation must not rearm Confirm.
+        if detected is None or (popup and popup.kind == "map_tile" and detected[0] == "confirm"):
+            if popup is None:
+                return False
+            if popup.clear_since is None:
+                popup.clear_since = frame.timestamp
+            if frame.timestamp - popup.clear_since < POPUP_CLEAR_S:
+                return True
+            self.popup = None
+            self.observed, self.observations = "unknown", 0
+            if self.navigation:
+                self.navigation.sent_at = now
+            if self.pending_join:
+                self.pending_join.sent_at = now
+                self.pending_join.joined_observations = 0
+            return detected is not None
+
+        kind, point = detected
+        self.last_known_at = now
+        if popup is None or popup.kind != kind:
+            popup = self.popup = Popup(kind, now)
+        popup.clear_since = None
+        elapsed = now - popup.sent_at
+        retry_due = elapsed >= NAV_RETRY_S
+        if (retry_due and popup.attempts >= 3) or (point is None and elapsed >= UNKNOWN_TIMEOUT_S):
+            self._pause(
+                "Không đóng được popup Xác nhận" if kind == "confirm"
+                else "Không đóng được popup ô đất"
+            )
+        elif point is not None and (popup.attempts == 0 or retry_due) and self._tap(point):
+            if popup.attempts == 0:
+                self._emit("state", "Đang xác nhận popup" if kind == "confirm" else "Đang đóng popup ô đất")
+            popup.attempts += 1
+            popup.sent_at = self.sent_at
         return True
 
     def _observe(self, frame: Frame) -> RallyScreen:
@@ -245,7 +270,6 @@ class RallyRunner:
             "open_chat": ("chat",),
             "back": ("map", "chat"),
             "close_list": ("map", "chat"),
-            "confirm": (),
         }[nav.action]
         if observed in arrived and self.observations >= 2:
             if nav.action == "open_card" and nav.target:
@@ -453,7 +477,7 @@ class RallyRunner:
         fresh = frame is not None and frame.index > self.last_index and frame.timestamp > self.sent_at
         if frame is not None and fresh:
             self.last_index = frame.index
-            if self._confirm(frame):
+            if self._handle_popup(frame):
                 return
         if self.monotonic() - self.last_known_at >= UNKNOWN_TIMEOUT_S:
             self._pause("Không nhận diện được màn hình Tổng Tấn Công")

@@ -20,6 +20,7 @@ class Harness:
         self.index = 0
         self.scene = "map"
         self.confirm = None
+        self.map_tile = None
         self.targets = ()
         self.outcome = "unknown"
         self.signature = b"before"
@@ -38,7 +39,7 @@ class Harness:
                 self.vision, frame, scene, target,
             ),
             nav_point=lambda _frame, action: self.map_button if action == "open_chat" else Point(30, 900),
-            confirm_point=lambda _: self.confirm,
+            popup=lambda _: self.map_tile or (("confirm", self.confirm) if self.confirm else None),
             list_signature=lambda _: self.signature,
         )
         self.runner = RallyRunner(
@@ -340,8 +341,79 @@ def test_fresh_confirm_popup_is_processed_when_screen_timeout_expires():
     h.confirm = None
     h.frame(15.1, "chat")
     h.frame(15.2)
+    h.frame(15.4)
+    h.frame(15.5)
     assert h.runner.entered
     assert not h.runner.finished
+
+
+def test_confirm_retries_on_a_visible_button_after_a_short_detection_gap():
+    h = Harness()
+    button = Point(270, 606)
+    h.confirm = button
+    h.frame(0, "unknown")
+    h.confirm = None
+    h.frame(0.1)
+    h.frame(0.2)
+    h.confirm = button
+    h.frame(0.3)
+    h.frame(2.49)
+    h.frame(2.5)
+    assert h.taps == [(0, button), (2.5, button)]
+
+
+def test_map_tile_takes_priority_after_confirm_and_releases_map_when_clear():
+    h = Harness()
+    confirm, close = Point(270, 606), Point(270, 930)
+    h.confirm = confirm
+    h.frame(0, "unknown")
+    h.map_tile = ("map_tile", None)
+    h.frame(0.1, "map")
+    h.map_tile = ("map_tile", close)
+    h.frame(0.2, captured_at=0)
+    h.frame(0.3)
+    h.map_tile = None
+    h.frame(0.4)
+    h.map_tile = ("map_tile", close)
+    h.frame(0.5)
+    assert h.taps == [(0, confirm), (0.3, close)]
+
+    h.map_tile = h.confirm = None
+    h.frame(0.6)
+    h.frame(0.8)
+    h.frame(0.9)
+    h.frame(1.0)
+    assert h.taps[-1] == (1.0, h.map_button)
+
+
+def test_map_tile_without_close_button_blocks_navigation_and_pauses():
+    h = Harness()
+    h.map_tile = ("map_tile", None)
+    for at in (0, 0.5, 2.5, 15):
+        h.frame(at)
+    assert h.taps == []
+    assert h.events[-1].message == "Không đóng được popup ô đất"
+
+
+def test_closing_map_tile_preserves_pending_join_until_the_result_returns():
+    h = Harness()
+    button = target(885, 30)
+    h.runner.entered = True
+    h.targets = (button,)
+    h.frame(0, "detail")
+    h.frame(0.1)
+    h.map_tile = ("map_tile", Point(270, 930))
+    h.frame(1, "unknown")
+    h.frame(3)
+    h.map_tile = None
+    h.outcome = "joined"
+    h.frame(3.2, "detail")
+    h.frame(3.5)
+    h.frame(3.6)
+    assert h.runner.pending_join is not None
+    h.frame(3.7)
+    assert h.runner.progress.joined == 1
+    assert h.taps == [(0.1, button.point), (1, Point(270, 930)), (3.7, Point(30, 900))]
 
 
 def test_rejected_route_does_not_start_pending_action_and_stop_blocks_input():

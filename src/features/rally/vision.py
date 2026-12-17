@@ -11,6 +11,7 @@ from gametool.vision.templates import TemplateMatcher
 
 RallyScreen = Literal["chat", "detail", "list", "map", "unknown"]
 RallyOutcome = Literal["joined", "unavailable", "still_available", "unknown"]
+RallyPopup = Literal["confirm", "map_tile"]
 RallyNavigation = Literal["back", "close_list", "open_chat"]
 
 
@@ -128,6 +129,14 @@ class RallyVision:
             common / "btn_close.png", (0.85, 1.0, 1.15), 0.82,
             mask_path=common / "btn_close_mask.png", roi=Rect(195, 860, 150, 100)
         )
+        self.map_tile_label = TemplateMatcher.from_file(
+            rally / "map_best_achievement_label.png",
+            (0.9, 0.95, 1.0, 1.05, 1.1), 0.86, roi=Rect(130, 655, 280, 163),
+        )
+        self.map_tile_close = TemplateMatcher.from_file(
+            common / "btn_close.png", (0.75, 0.85, 0.95, 1.05, 1.15), 0.8,
+            mask_path=common / "btn_close_mask.png", roi=Rect(225, 890, 90, 70),
+        )
         self.list_header = TemplateMatcher.from_file(
             rally / "list_header.png", scales, 0.78, roi=Rect(0, 90, 235, 105)
         )
@@ -208,6 +217,13 @@ class RallyVision:
     def confirm_point(self, frame: Frame) -> Point | None:
         buttons = self._green_buttons(frame.image, Rect(22, 72, 496, 810), self.confirm)
         return buttons[0].center if len(buttons) == 1 else None
+
+    def popup(self, frame: Frame) -> tuple[RallyPopup, Point | None] | None:
+        if self.map_tile_label.match(frame.image):
+            close = self.map_tile_close.match(frame.image)
+            return "map_tile", close.rect.center if close else None
+        confirm = self.confirm_point(frame)
+        return ("confirm", confirm) if confirm is not None else None
 
     @staticmethod
     def _anchor(image: np.ndarray, bounds: Rect, screen: RallyScreen) -> bytes:
