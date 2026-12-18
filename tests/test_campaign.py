@@ -847,6 +847,24 @@ def test_campaign_roster_card_centers_follow_horizontal_scroll():
     assert [point.x for point in _visible_cards(shifted)[:5]] == [97, 186, 275, 364, 453]
 
 
+def test_campaign_roster_finds_water_families_under_interrupted_top_borders():
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / "tests/fixtures/campaign_17-43_water_roster.jpg"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    cards = _visible_cards(image)
+
+    for point, name, family in (
+        (Point(54, 645), "Waveflutter", "Dewgrub"),
+        (Point(143, 645), "Frostique", "Frostnip"),
+        (Point(54, 745), "Tideon", "Droppit"),
+    ):
+        assert point in cards
+        assert not _card_is_deployed(image, point)
+        card = _identify_roster_card(image, point, runtime.board, "water")
+        assert card is not None and (card.name, card.family) == (name, family)
+
+
 def test_campaign_roster_recognizes_zapup_after_scroll_on_stage_29_5():
     root = Path(__file__).resolve().parents[1]
     before = cv2.imread(

@@ -61,8 +61,9 @@ def _same_roster(first: np.ndarray, second: np.ndarray) -> bool:
 def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
     """Recover card centers even when level labels break their top borders."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    dark = gray[594, :] < 70
-    runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
+    top_border = gray[594, :] < 70
+    bottom_border = gray[694, :] < 70
+    runs = np.flatnonzero(np.diff(np.r_[False, top_border, False])).reshape(-1, 2)
     anchors = [
         (int(left) + int(right)) // 2
         for left, right in runs
@@ -77,8 +78,7 @@ def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
         ]
     if len(anchors) < 2:
         # Level labels can cover the top borders; use the second row instead.
-        dark = gray[694, :] < 70
-        runs = np.flatnonzero(np.diff(np.r_[False, dark, False])).reshape(-1, 2)
+        runs = np.flatnonzero(np.diff(np.r_[False, bottom_border, False])).reshape(-1, 2)
         anchors = [
             (int(left) + int(right)) // 2 - 1
             for left, right in runs
@@ -95,10 +95,15 @@ def _visible_cards(image: np.ndarray) -> tuple[Point, ...]:
     first = anchors[0]
     while first - 89 >= 35:
         first -= 89
+    # Both rows share column centers. A card border in either row can confirm
+    # a column even when level labels hide the other row's border.
     centers = [
         x
         for x in range(first, image.shape[1] - 34, 89)
-        if int(np.count_nonzero(dark[x - 35 : x + 35])) >= 15
+        if any(
+            np.count_nonzero(border[x - 35 : x + 35]) >= 15
+            for border in (top_border, bottom_border)
+        )
     ]
     return tuple(Point(x, y) for y in (645, 745) for x in centers)
 
