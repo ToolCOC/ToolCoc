@@ -1882,6 +1882,27 @@ def test_live_roster_identifies_zapantler_after_other_cards_are_deployed():
 
 
 @pytest.mark.parametrize(
+    ("point", "expected"),
+    [(Point(55, 645), "Boltallion"), (Point(233, 645), "Zapantler")],
+)
+def test_stage_53_60_confirms_lightning_roster_identity(point, expected, tmp_path):
+    from gametool.features.campaign.card_cache import CampaignCardCache
+    from gametool.features.campaign.deployment.direct import _confirmed_roster_card
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    before = cv2.imread(str(root / "tests/fixtures/campaign_53-60_lightning_roster_0180.jpg"))
+    after = cv2.imread(str(root / "tests/fixtures/campaign_53-60_lightning_roster_0192.jpg"))
+    assert before is not None and after is not None
+    runtime = CampaignRuntime(root / "assets")
+    cache = CampaignCardCache(tmp_path, "stage-53-60", root / "assets")
+
+    card = _confirmed_roster_card(before, after, point, runtime.board, "lightning", cache)
+
+    assert card == runtime.catalog.find_name(expected)[0]
+
+
+@pytest.mark.parametrize(
     ("point", "family"),
     [(Point(144, 745), "Voltfawn"), (Point(233, 745), "Zappur")],
 )

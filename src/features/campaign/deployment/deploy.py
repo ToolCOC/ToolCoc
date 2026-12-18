@@ -214,8 +214,20 @@ class CampaignCardFeatureMatcher:
             if transform is None or inliers is None:
                 continue
             scale = float(np.hypot(transform[0, 0], transform[0, 1]))
-            if 0.6 <= scale <= 2.1:
-                geometric_ranked.append((int(inliers.sum()), tatari))
+            if not 0.6 <= scale <= 2.5:
+                continue
+            support = int(inliers.sum())
+            if scale > 2.1:
+                # Zoomed portraits can be cropped by the card. Require
+                # consistent matches spread across the visible portrait.
+                locations = np.unique(card_points[inliers.ravel() != 0], axis=0)
+                if len(locations) < 10 or support / count < 0.8:
+                    continue
+                coverage = np.ptp(locations, axis=0) / (card.shape[1], card.shape[0])
+                if np.any(coverage < 0.2):
+                    continue
+                support = len(locations)
+            geometric_ranked.append((support, tatari))
         geometric_ranked.sort(reverse=True, key=lambda item: item[0])
         if geometric_ranked and geometric_ranked[0][0] >= 7 and (
             len(geometric_ranked) == 1
