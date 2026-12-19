@@ -164,18 +164,27 @@ class CampaignCardFeatureMatcher:
         card_keypoints, card_descriptors = self.sift.detectAndCompute(card, None)
         if card_descriptors is None or len(card_descriptors) < 2:
             return None
+        card_coordinates = np.asarray([keypoint.pt for keypoint in card_keypoints], dtype=np.float32)
         ranked: dict[str, tuple[int, TatariReference]] = {}
         geometric_candidates: list[tuple[int, TatariReference, np.ndarray, np.ndarray]] = []
+        color_candidate: tuple[np.ndarray, np.ndarray] | None = None
+        color_leads = color_best[0] >= 0.4 and color_best[0] - color_second[0] >= 0.045
         for tatari, descriptors, coordinates in self._templates(element):
             pairs = self.matcher.knnMatch(descriptors, card_descriptors, k=2)
             good = [first for first, second in pairs if first.distance < 0.75 * second.distance]
             count = len(good)
             if count >= 7:
                 source_points = coordinates[[match.queryIdx for match in good]]
-                card_points = np.asarray(
-                    [card_keypoints[match.trainIdx].pt for match in good], dtype=np.float32
-                )
+                card_points = card_coordinates[[match.trainIdx for match in good]]
                 geometric_candidates.append((count, tatari, source_points, card_points))
+            if color_leads and tatari == color_best[1] and count >= 5:
+                possible = [
+                    first for first, second in pairs if first.distance < 0.85 * second.distance
+                ]
+                color_candidate = (
+                    coordinates[[match.queryIdx for match in possible]],
+                    card_coordinates[[match.trainIdx for match in possible]],
+                )
             family = tatari.family.casefold()
             if family not in ranked or count > ranked[family][0]:
                 ranked[family] = (count, tatari)
@@ -198,8 +207,7 @@ class CampaignCardFeatureMatcher:
             best[0] >= 10
             and best[0] - second[0] >= 3
             and color_best[1].family == best[1].family
-            and color_best[0] >= 0.4
-            and color_best[0] - color_second[0] >= 0.045
+            and color_leads
         ):
             return best[1]
         # Similar blue sprites can tie on descriptor count. Require their
@@ -229,11 +237,24 @@ class CampaignCardFeatureMatcher:
                 support = len(locations)
             geometric_ranked.append((support, tatari))
         geometric_ranked.sort(reverse=True, key=lambda item: item[0])
-        if geometric_ranked and geometric_ranked[0][0] >= 7 and (
-            len(geometric_ranked) == 1
-            or geometric_ranked[0][0] - geometric_ranked[1][0] >= 4
-        ):
-            return geometric_ranked[0][1]
+        if geometric_ranked and geometric_ranked[0][0] >= 7:
+            if len(geometric_ranked) == 1 or geometric_ranked[0][0] - geometric_ranked[1][0] >= 4:
+                return geometric_ranked[0][1]
+            return None
+        if color_candidate is not None:
+            # Costumes and stars can hide fine details. Admit weaker descriptor
+            # pairs only for the color leader and verify their spatial agreement.
+            source_points, card_points = color_candidate
+            transform, inliers = cv2.estimateAffinePartial2D(
+                source_points, card_points, method=cv2.RANSAC, ransacReprojThreshold=8
+            )
+            if transform is not None and inliers is not None:
+                scale = float(np.hypot(transform[0, 0], transform[1, 0]))
+                locations = np.unique(card_points[inliers.ravel() != 0], axis=0)
+                if 0.6 <= scale <= 2.1 and transform[0, 0] >= 0.9 * scale and len(locations) >= 7:
+                    coverage = np.ptp(locations, axis=0) / (card.shape[1], card.shape[0])
+                    if np.all(coverage >= 0.2):
+                        return color_best[1]
         return None
 
 

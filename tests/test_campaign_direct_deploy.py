@@ -1882,6 +1882,25 @@ def test_live_roster_identifies_zapantler_after_other_cards_are_deployed():
 
 
 @pytest.mark.parametrize(
+    ("number", "row", "expected"),
+    [(1050, 645, "Zapup"), (1100, 645, "Zapup"), (1050, 745, "Wobbler")],
+)
+def test_stage_30_10_recognizes_cards_with_costumes_at_roster_end(number, row, expected):
+    from gametool.features.campaign.deployment.deploy import _identify_roster_card, _visible_cards
+    from gametool.features.campaign.runtime import CampaignRuntime
+
+    root = Path(__file__).resolve().parents[1]
+    image = cv2.imread(str(root / f"tests/fixtures/campaign_30-10_lightning_roster_{number}.jpg"))
+    assert image is not None
+    runtime = CampaignRuntime(root / "assets")
+    point = max((point for point in _visible_cards(image) if point.y == row), key=lambda p: p.x)
+
+    card = _identify_roster_card(image, point, runtime.board, "lightning")
+
+    assert card == runtime.catalog.find_name(expected)[0]
+
+
+@pytest.mark.parametrize(
     ("point", "expected"),
     [(Point(55, 645), "Boltallion"), (Point(233, 645), "Zapantler")],
 )
